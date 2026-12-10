@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Terminal</title>
+    <link rel="stylesheet" href="xterm.css" />
+    <style>
+      :root { color-scheme: light dark; --paper: #fbfcfc; }
+      @media (prefers-color-scheme: dark) { :root { --paper: #18191b; } }
+      html, body { height: 100%; margin: 0; overflow: hidden; background: var(--paper); }
+      #terminal { position: absolute; inset: 14px 6px 10px 18px; }
+      .xterm-viewport { scrollbar-width: none; }
+    </style>
+  </head>
+  <body>
+    <div id="terminal"></div>
+    <script src="terminal.js"></script>
+  </body>
+</html>

@@ -1,0 +1,2500 @@
+/*
+ * Aer shell.
+ * The page is the subject; everything else is drawn as thin outlines on a sky.
+ * State is shown with a rounded outline, never a fill. Sentence case throughout.
+ */
+
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("instrument-sans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: block;
+}
+
+:root {
+  --ink: #1b2933;
+  --ink-soft: #46545f;
+  --stroke: rgba(27, 41, 51, 0.2);
+  --stroke-strong: rgba(27, 41, 51, 0.62);
+  --radius-row: 11px;
+  --radius-card: 15px;
+  --radius-page: 12px;
+  --gap: 8px;
+  --rim: 11px;
+  --bar: 34px;
+  --sidebar: 248px;
+  font-family: "Instrument Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  user-select: none;
+  background: #dce7e8;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: start;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 1px;
+}
+
+button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.window {
+  --sky: #c3d9e6;
+  position: relative;
+  isolation: isolate;
+  height: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: var(--bar) minmax(0, 1fr);
+  padding: 0 var(--gap) var(--gap);
+  background:
+    radial-gradient(640px 380px at 12% 0%, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0) 70%),
+    radial-gradient(900px 520px at 96% 100%, #f4e4d6 0%, rgba(244, 228, 214, 0) 70%),
+    linear-gradient(180deg, var(--sky) 0%, color-mix(in srgb, var(--sky) 45%, #eceee8) 55%, #eceee8 100%);
+  -webkit-app-region: drag;
+}
+
+/*
+ * Compact: the sidebar is put away and the glass is the window's own edge,
+ * with no margin of sky around it. Touching the left edge slides the sidebar
+ * out over the page, as a pane of frosted glass, for as long as the pointer
+ * stays on it. The page underneath does not move or change size.
+ */
+.window.compact {
+  /* A thin frame, and corners that nest: the window is rounded by Windows at
+     8px, the frame is 5px thick, so the page inside turns at 3px. */
+  --rim: 5px;
+  --radius-page: 3px;
+  padding: 0;
+  background: #eef2f3; /* nothing of the sky may show at the window's corners */
+}
+
+/* Beside the sidebar there is no frame at all: the page sits straight on the sky. */
+.window:not(.compact) .glass {
+  padding: 0;
+  border-radius: var(--radius-page);
+  background: none;
+  box-shadow: none;
+}
+
+.window:not(.compact) .glass::after,
+.window:not(.compact) .tint {
+  display: none;
+}
+
+.window:not(.compact) .page {
+  box-shadow: 0 12px 30px -18px rgba(27, 41, 51, 0.35);
+}
+
+.window.peek .sidebar {
+  position: absolute;
+  z-index: 3;
+  /* Flush against the bar, the left edge and the bottom of the window. It is
+     measured from the grid row under the bar, so its top offset is zero. */
+  grid-column: 1 / -1;
+  inset: 0 auto 0 0;
+  width: calc(var(--sidebar) + 14px);
+  padding: 10px 10px 8px;
+  border: solid rgba(255, 255, 255, 0.75);
+  border-width: 1px 1px 0 0;
+  border-radius: 0 0 0 8px; /* square, but for the window's own bottom-left corner */
+  background: color-mix(in srgb, var(--sky) 30%, rgba(246, 249, 250, 0.72));
+  backdrop-filter: blur(30px) saturate(1.5);
+  box-shadow:
+    0 0 0 1px var(--stroke),
+    0 22px 56px -14px rgba(27, 41, 51, 0.4);
+  /* While it floats, none of it drags the window: the pointer has to count as
+     being on the sidebar everywhere, or it would close under the hand. */
+  -webkit-app-region: no-drag;
+}
+
+/* The pane counts as hovered from the very edge of the window and a little
+   past its own right side. Without this the pointer resting on the window's
+   edge is outside the pane, which closes it, which reopens it, and so on. */
+.window.peek .sidebar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -8px -18px -8px -8px;
+}
+
+.window.compact:not(.peek) .sidebar {
+  display: none;
+}
+
+.window.compact .stage {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+}
+
+.window.compact .top {
+  padding: 0 4px 0 6px;
+}
+
+.window.compact .tint {
+  padding-top: calc(var(--bar) + 2px);
+}
+
+.window.compact .glass {
+  padding-top: var(--bar); /* the frame's top side is the bar */
+  border-radius: 8px; /* the same curve Windows gives the window */
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.55),
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.95),
+    inset 0 -1.5px 0.5px rgba(27, 41, 51, 0.16);
+}
+
+.window.compact .glass::after {
+  display: none; /* the corner glints belong to a thicker rim */
+}
+
+.window.compact .page {
+  box-shadow: 0 0 0 1px rgba(27, 41, 51, 0.16);
+}
+
+/* The way back: the whole left margin and rim call the sidebar out, and a
+   small grip in the middle of it shows that there is something to pull. */
+.edge {
+  position: absolute;
+  z-index: 2;
+  inset: 0 auto 0 0;
+  width: var(--rim);
+  -webkit-app-region: no-drag;
+}
+
+.edge::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: calc(50% - 20px);
+  width: 4px;
+  height: 40px;
+  border: 1px solid var(--stroke-strong);
+  border-radius: 2px;
+}
+
+/* Sidebar */
+
+.sidebar {
+  grid-column: 1;
+  grid-row: 2;
+  width: var(--sidebar);
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 10px 2px 2px;
+}
+
+/* The window can be picked up by any empty part of the sidebar: only the
+   controls themselves are excluded, not the rows and gaps they sit in. */
+.sidebar button,
+.sidebar .tab,
+.sidebar .space-name,
+.sidebar input {
+  -webkit-app-region: no-drag;
+}
+
+/*
+ * Top bar. No strip of its own: the controls sit straight on whatever is
+ * behind them. Beside the sidebar that is the sky; in compact mode it is the
+ * glass frame, which carries the colours of the top of the page.
+ */
+.top {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  color: var(--ink);
+}
+
+.top button {
+  -webkit-app-region: no-drag;
+}
+
+.nav,
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.caption {
+  justify-self: end;
+}
+
+.nav button,
+.caption button {
+  width: 28px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.caption button {
+  width: 34px;
+}
+
+.nav button:hover:not(:disabled),
+.caption button:hover {
+  border-color: var(--stroke);
+}
+
+.caption .close:hover {
+  border-color: var(--stroke-strong);
+}
+
+.address-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.address {
+  position: relative;
+  width: clamp(180px, 30vw, 400px);
+  height: 24px;
+  padding: 0 14px;
+  font-size: 12.5px;
+  text-align: center;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.address:hover {
+  border-color: var(--stroke-strong);
+}
+
+/* While a page loads, a stroke of ink runs round the address's outline. */
+@property --turn {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.address.loading::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: conic-gradient(from var(--turn), transparent 0 62%, var(--ink) 100%);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+/* On a dark page the glass under the bar is dark, so the ink turns light. */
+.window.compact.on-dark .top {
+  --ink: #fff;
+  --ink-soft: rgba(255, 255, 255, 0.75);
+  --stroke: rgba(255, 255, 255, 0.32);
+  --stroke-strong: rgba(255, 255, 255, 0.75);
+}
+
+.favs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 1px;
+}
+
+.fav {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 500;
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-row);
+}
+
+.fav:hover,
+.fav.current {
+  border-color: var(--stroke-strong);
+}
+
+.fav img {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+}
+
+.tabs {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.space-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  height: 26px;
+  padding: 0 11px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink-soft);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-row);
+}
+
+input.space-name {
+  color: var(--ink);
+  border-color: var(--stroke);
+  user-select: text;
+}
+
+.rule {
+  flex: none;
+  height: 1px;
+  margin: 6px 11px;
+  background: var(--stroke);
+}
+
+.pinned,
+.today {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* An empty group shows itself only while a tab is being dragged, as somewhere to put it. */
+.slot {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--ink-soft);
+  border: 1px dashed var(--stroke);
+  border-radius: var(--radius-row);
+}
+
+.favs .slot {
+  grid-column: 1 / -1;
+}
+
+.target > .slot {
+  color: var(--ink);
+  border-color: var(--stroke-strong);
+}
+
+.pinned:has(.slot) .drop-line,
+.favs:has(.slot) .drop-line {
+  display: none;
+}
+
+/* Where a dragged tab would land. It takes no room, so nothing shifts under the pointer. */
+.drop-line {
+  flex: none;
+  height: 0;
+  margin: -1px 8px;
+  position: relative;
+}
+
+.drop-line::after {
+  content: "";
+  position: absolute;
+  inset: -1px 0;
+  border-radius: 1px;
+  background: var(--ink);
+}
+
+.fav.drop-before {
+  box-shadow: -4px 0 0 -2px var(--ink);
+}
+
+.favs.at-end .fav:last-of-type {
+  box-shadow: 4px 0 0 -2px var(--ink);
+}
+
+.lifted {
+  opacity: 0.3;
+}
+
+/* The right-click menu: a small pane of the same frosted glass, its rows outlined as they are pointed at. */
+.menu-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 7;
+  -webkit-app-region: no-drag;
+}
+
+.menu {
+  position: fixed;
+  width: 196px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  outline: none;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 14px;
+  background: rgba(250, 252, 253, 0.78);
+  backdrop-filter: blur(28px) saturate(1.5);
+  box-shadow:
+    0 0 0 1px rgba(20, 40, 60, 0.08),
+    0 18px 40px -16px rgba(20, 40, 60, 0.4);
+  transform-origin: 20px 0;
+}
+
+.menu-item {
+  height: 30px;
+  padding: 0 10px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid transparent;
+  border-radius: 9px;
+}
+
+.menu-item.picked {
+  border-color: var(--stroke-strong);
+}
+
+.menu-rule {
+  height: 1px;
+  margin: 4px 10px;
+  background: var(--stroke);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .menu {
+    animation: menu-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .menu-item {
+    transition: border-color 100ms ease;
+  }
+
+  @keyframes menu-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96) translateY(-4px);
+    }
+  }
+}
+
+/* The icon picker: the same frosted pane as the menu, holding a grid of outlines. */
+.picker {
+  position: fixed;
+  padding: 6px;
+  outline: none;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 14px;
+  background: rgba(250, 252, 253, 0.78);
+  backdrop-filter: blur(28px) saturate(1.5);
+  box-shadow:
+    0 0 0 1px rgba(20, 40, 60, 0.08),
+    0 18px 40px -16px rgba(20, 40, 60, 0.4);
+  transform-origin: 20px 100%;
+}
+
+.swatches {
+  display: flex;
+  justify-content: space-between;
+  padding: 1px;
+}
+
+.swatch {
+  width: 21px;
+  height: 21px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 50%;
+}
+
+.swatch span {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid var(--stroke-strong);
+}
+
+.swatch:hover {
+  border-color: var(--stroke);
+}
+
+.swatch.current {
+  border-color: var(--stroke-strong);
+}
+
+.themes {
+  display: flex;
+  gap: 2px;
+}
+
+.theme {
+  flex: 1;
+  height: 28px;
+  text-align: center;
+  color: var(--ink-soft);
+  border: 1px solid transparent;
+  border-radius: 9px;
+}
+
+.theme:hover {
+  color: var(--ink);
+  border-color: var(--stroke);
+}
+
+.theme.current {
+  color: var(--ink);
+  border-color: var(--stroke-strong);
+}
+
+.picker .menu-rule {
+  margin: 6px 8px;
+}
+
+.picker-grid {
+  max-height: 214px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.picker-item {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-soft);
+  border: 1px solid transparent;
+  border-radius: 9px;
+}
+
+.picker-item:hover {
+  color: var(--ink);
+  border-color: var(--stroke);
+}
+
+.picker-item.current {
+  color: var(--ink);
+  border-color: var(--stroke-strong);
+}
+
+.picker-none {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+}
+
+.glyph {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .picker {
+    animation: picker-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .picker-item {
+    transition:
+      border-color 100ms ease,
+      color 140ms ease;
+  }
+
+  @keyframes picker-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96) translateY(5px);
+    }
+  }
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 6;
+  height: 34px;
+  padding: 0 12px;
+  line-height: 32px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+  border: 1px solid var(--stroke-strong);
+  border-radius: var(--radius-row);
+  background: rgba(255, 255, 255, 0.6);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 10px 28px -12px rgba(20, 40, 60, 0.35);
+  pointer-events: none;
+  rotate: -1.2deg;
+  -webkit-app-region: no-drag;
+}
+
+.tab {
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-row);
+}
+
+.tab:hover {
+  border-color: var(--stroke);
+}
+
+
+/* With its history open, a tab becomes a card holding the pages it has been through. */
+/* Same corners as the row it grew from, so only its height changes. */
+.tab.open {
+  border-color: var(--stroke);
+}
+
+.tab.current {
+  border-color: var(--stroke-strong);
+}
+
+.tab-row {
+  display: flex;
+  align-items: stretch;
+}
+
+.tab-title {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 2px 0 11px;
+  border-radius: var(--radius-row);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab.current .tab-title {
+  font-weight: 500;
+}
+
+.tab-close {
+  width: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-row);
+  color: var(--ink-soft);
+  opacity: 0;
+}
+
+.tab:hover .tab-close,
+.tab-close:focus-visible {
+  opacity: 1;
+}
+
+.tab-close:hover {
+  color: var(--ink);
+}
+
+/* Folded to nothing unless its tab is open; see the motion rules for how it moves between the two. */
+.history {
+  height: 0;
+  overflow: hidden;
+  opacity: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 3px;
+}
+
+.tab.open .history {
+  height: auto;
+  opacity: 1;
+}
+
+.history-item:last-child {
+  margin-bottom: 3px;
+}
+
+.history-item {
+  min-height: 28px;
+  padding: 5px 9px 5px 19px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-item:hover {
+  border-color: var(--stroke);
+  color: var(--ink);
+}
+
+.history-item[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.new-tab {
+  flex: none;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  color: var(--ink-soft);
+  border: 1px solid transparent;
+  border-radius: var(--radius-row);
+}
+
+.new-tab:hover {
+  color: var(--ink);
+  border-color: var(--stroke);
+}
+
+.spaces {
+  height: 26px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px;
+}
+
+.space-dot,
+.space-add {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  color: var(--ink-soft);
+}
+
+.build {
+  margin-left: auto;
+  padding-right: 6px;
+  font-size: 11px;
+  color: var(--ink-soft);
+  user-select: text;
+}
+
+.space-dot span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--stroke-strong);
+}
+
+.space-dot:hover,
+.space-add:hover {
+  border-color: var(--stroke);
+}
+
+.space-dot.current {
+  border-color: var(--stroke-strong);
+}
+
+/* Stage: the page in its glass */
+
+.stage {
+  /* Placed by the grid; it comes before the sidebar and the bar in the document. */
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/*
+ * The page sits in a rim of thick glass. The glass has no colour of its own:
+ * it shows the edge of the page mirrored and softened inside it, the way a
+ * heavy pane does, so its tint is always whatever the page is showing.
+ */
+.glass {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: var(--rim);
+  border-radius: calc(var(--radius-page) + var(--rim));
+  /* A sheen across the pane: brightest where light enters, top left. */
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.5) 0%,
+    rgba(255, 255, 255, 0.16) 24%,
+    rgba(255, 255, 255, 0.08) 68%,
+    rgba(255, 255, 255, 0.3) 100%
+  );
+  box-shadow:
+    /* outer edge: a bright bevel on top, a dark one beneath */
+    inset 0 0 0 1px rgba(255, 255, 255, 0.55),
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.95),
+    inset 0 -1.5px 0.5px rgba(27, 41, 51, 0.16),
+    /* the body of the glass curving away from each edge */
+    inset 0 0 7px 1px rgba(255, 255, 255, 0.45),
+    /* its shadow on the sky */
+    0 1px 2px rgba(27, 41, 51, 0.08),
+    0 16px 36px -18px rgba(27, 41, 51, 0.38);
+}
+
+/* Light caught on two opposite corners of the rim. */
+.glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(
+    from 270deg,
+    rgba(255, 255, 255, 0) 0deg,
+    #fff 37deg,
+    rgba(255, 255, 255, 0) 80deg,
+    rgba(255, 255, 255, 0) 180deg,
+    rgba(255, 255, 255, 0.85) 217deg,
+    rgba(255, 255, 255, 0) 255deg,
+    rgba(255, 255, 255, 0) 360deg
+  );
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+/* What the glass shows: two layers that cross-fade as the page changes,
+   each cut down to the rim. */
+.tint {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  padding: calc(var(--rim) + 2px);
+  border-radius: inherit;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+}
+
+.tint.on {
+  opacity: 1;
+}
+
+.tint canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-page);
+  background: rgba(255, 255, 255, 0.55) center / cover no-repeat;
+  box-shadow:
+    /* where the page meets the glass: a fine dark seam, then a lit inner bevel */
+    0 0 0 1px rgba(27, 41, 51, 0.2),
+    0 0 0 2px rgba(255, 255, 255, 0.35),
+    0 1px 1px 2px rgba(255, 255, 255, 0.5);
+  /* The glass rim around it drags the window; the page itself must not. */
+  -webkit-app-region: no-drag;
+}
+
+.page-mark {
+  font-size: 34px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  color: rgba(27, 41, 51, 0.5);
+}
+
+/* Command bar, drawn over a still picture of the page */
+
+.bar-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 20vh;
+  background: rgba(220, 231, 232, 0.3);
+  -webkit-app-region: no-drag;
+}
+
+.bar {
+  width: min(560px, calc(100% - 48px));
+  padding: 5px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid var(--stroke-strong);
+  border-radius: 20px;
+}
+
+.bar input {
+  width: 100%;
+  height: 40px;
+  padding: 0 13px;
+  font: inherit;
+  font-size: 15px;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  user-select: text;
+}
+
+.bar input:focus-visible {
+  outline: none;
+}
+
+.bar input::placeholder {
+  color: var(--ink-soft);
+}
+
+.bar-rows {
+  max-height: 46vh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 3px;
+}
+
+.bar-row {
+  flex: none;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 15px;
+}
+
+.bar-row.picked {
+  border-color: var(--stroke-strong);
+}
+
+.bar-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-hint {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tab,
+  .fav,
+  .address,
+  .nav button,
+  .caption button,
+  .new-tab {
+    transition: border-color 120ms ease;
+  }
+
+  .tint {
+    transition: opacity 320ms linear;
+  }
+
+  .window.peek .sidebar {
+    animation: peek-in 170ms ease-out;
+  }
+
+  .address.loading::after {
+    animation: turn 1.1s linear infinite;
+  }
+
+  @keyframes turn {
+    to {
+      --turn: 360deg;
+    }
+  }
+
+  @keyframes peek-in {
+    from {
+      opacity: 0;
+      transform: translateX(-14px);
+    }
+  }
+}
+
+/*
+ * Scroll fades. A list that scrolls dissolves at whichever end has more to
+ * show, and is crisp at an end it has reached. The fade is driven by the
+ * list's own scroll position, with no script; a list too short to scroll has
+ * no scroll position, so it gets no fade at all.
+ */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.tabs,
+.picker-grid,
+.bar-rows {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent 100%);
+  animation:
+    fade-start linear both,
+    fade-end linear both;
+  animation-timeline: scroll(self), scroll(self);
+  animation-range:
+    0 28px,
+    calc(100% - 28px) 100%;
+}
+
+@keyframes fade-start {
+  from {
+    --fade-start: 0px;
+  }
+  to {
+    --fade-start: 26px;
+  }
+}
+
+@keyframes fade-end {
+  from {
+    --fade-end: 26px;
+  }
+  to {
+    --fade-end: 0px;
+  }
+}
+
+/*
+ * Motion. Things arrive with a short fade and a few pixels of travel, and
+ * settle on a curve that starts quickly and lands softly. Nothing loops and
+ * nothing bounces. All of it is switched off for anyone who asks for less.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    /* One spring for anything that moves between two places: quick away, a breath past its mark, then still. */
+    --settle: linear(0, 0.19 6%, 0.53 14%, 0.8 22%, 0.945 30%, 1.006 38%, 1.021 46%, 1.016 56%, 1.005 70%, 1);
+    interpolate-size: allow-keywords;
+  }
+
+  /* The window arrives once, when Aer opens. */
+  .top,
+  .sidebar,
+  .stage {
+    animation: arrive 520ms var(--settle) both;
+  }
+
+  .stage {
+    animation-delay: 60ms;
+  }
+
+  @keyframes arrive {
+    from {
+      opacity: 0;
+    }
+  }
+
+  /* Rows fade in where they appear: a new tab, another space's tabs, a favourite. */
+  .tab,
+  .fav,
+  .new-tab,
+  .space-name {
+    transition:
+      border-color 140ms ease,
+      opacity 260ms ease,
+      transform 320ms var(--settle);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-5px);
+    }
+  }
+
+  /* A tab's history grows out of the row and folds back into it. */
+  .history {
+    transition:
+      height 260ms var(--settle),
+      opacity 200ms ease;
+  }
+
+  .tab.open .history {
+    @starting-style {
+      height: 0;
+      opacity: 0;
+    }
+  }
+
+  .history-item,
+  .bar-row,
+  .space-dot,
+  .space-add,
+  .address,
+  .nav button,
+  .caption button {
+    transition:
+      border-color 140ms ease,
+      color 240ms ease,
+      opacity 200ms ease,
+      transform 160ms var(--settle);
+  }
+
+  .tab-close {
+    transition:
+      opacity 160ms ease,
+      color 140ms ease;
+  }
+
+  /* Anything pressed gives a little. */
+  .nav button:active:not(:disabled),
+  .caption button:active,
+  .fav:active,
+  .space-dot:active,
+  .space-add:active,
+  .address:active {
+    transform: scale(0.97);
+  }
+
+  /* The bar's ink changes with the page behind it; let it turn, not flip. */
+  .top {
+    transition: color 320ms ease;
+  }
+
+  .address-text {
+    transition:
+      opacity 280ms ease,
+      transform 320ms var(--settle);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(3px);
+    }
+  }
+
+  /* The docked sidebar fades in beside the page when it is brought back. */
+  .window:not(.compact) .sidebar {
+    transition:
+      opacity 260ms ease,
+      transform 320ms var(--settle);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateX(-10px);
+    }
+  }
+
+  /* The edge grip appears quietly once the sidebar is put away. */
+  .edge::after {
+    transition: opacity 400ms ease 200ms;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  /* Command bar: the page dims as the bar drops into place, and results follow. */
+  .bar-layer {
+    animation: dim 220ms ease both;
+  }
+
+  .bar {
+    animation: drop 300ms var(--settle) both;
+  }
+
+  .bar-row {
+    animation: follow 260ms var(--settle) both;
+  }
+
+  @keyframes dim {
+    from {
+      background-color: transparent;
+    }
+  }
+
+  @keyframes drop {
+    from {
+      opacity: 0;
+      transform: translateY(-10px) scale(0.98);
+    }
+  }
+
+  @keyframes follow {
+    from {
+      opacity: 0;
+      transform: translateY(-3px);
+    }
+  }
+
+  /* An empty tab's mark breathes in. */
+  .page-mark {
+    animation: arrive 700ms ease both;
+  }
+}
+
+/* The command bar is frosted: the page behind it blurs instead of showing through as ghost text. */
+.bar {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(26px) saturate(1.4);
+  box-shadow: 0 24px 60px -20px rgba(27, 41, 51, 0.38);
+}
+
+/*
+ * Dark. The same drawing in the same outlines, in a deep shade of the space's
+ * own colour: the sky keeps its hue and loses its light. The ink turns pale
+ * and the panes of glass turn to smoked glass of the same shade.
+ */
+:root.dark {
+  color-scheme: dark;
+  --ink: #e9eaec;
+  --ink-soft: #a4a7ab;
+  --stroke: rgba(233, 234, 236, 0.16);
+  --stroke-strong: rgba(233, 234, 236, 0.58);
+}
+
+.dark body {
+  background: #18191b;
+}
+
+.dark .window {
+  --night: oklch(from var(--sky) 0.215 calc(c * 0.8) h);
+  --night-deep: oklch(from var(--sky) 0.175 calc(c * 0.7) h);
+  --pane: oklch(from var(--sky) 0.27 calc(c * 0.7) h / 0.86);
+  background: linear-gradient(180deg, var(--night) 0%, var(--night-deep) 100%);
+}
+
+.dark .window.compact {
+  background: var(--night-deep);
+}
+
+/* In compact the bar lies on glass that shows the page: dark ink over a light page, even at night. */
+.dark .window.compact:not(.on-dark) .top {
+  --ink: #1b2933;
+  --ink-soft: #46545f;
+  --stroke: rgba(27, 41, 51, 0.2);
+  --stroke-strong: rgba(27, 41, 51, 0.62);
+}
+
+.dark .window.peek .sidebar {
+  border-color: rgba(255, 255, 255, 0.13);
+  background: var(--pane);
+  box-shadow: 0 22px 56px -14px rgba(0, 0, 0, 0.7);
+}
+
+.dark .glass {
+  background: none;
+}
+
+.dark .window:not(.compact) .page {
+  box-shadow: 0 12px 30px -18px rgba(0, 0, 0, 0.8);
+}
+
+.dark .page {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+.dark .page-mark {
+  color: rgba(233, 234, 236, 0.4);
+}
+
+.dark .window.compact .glass {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.28),
+    inset 0 -1.5px 0.5px rgba(0, 0, 0, 0.4);
+}
+
+.dark .window.compact .page {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+
+.dark .menu,
+.dark .picker,
+.dark .bar {
+  border-color: rgba(255, 255, 255, 0.13);
+  background: var(--pane);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.45),
+    0 18px 40px -16px rgba(0, 0, 0, 0.8);
+}
+
+.dark .drag-ghost {
+  background: oklch(from var(--sky) 0.33 calc(c * 0.7) h / 0.8);
+  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.8);
+}
+
+.dark .bar-layer {
+  background: rgba(10, 10, 11, 0.35);
+}
+
+/* Black: dark with the colour taken out, flat and nearly black. */
+.black .window {
+  --night: #111112;
+  --night-deep: #111112;
+  --pane: rgba(28, 28, 29, 0.88);
+}
+
+.black .drag-ghost {
+  background: rgba(44, 44, 46, 0.8);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .window {
+    transition: background-color 300ms ease;
+  }
+}
+
+/* The colour pad: any hue across, from grey at the foot to full strength at the top. */
+.pad {
+  position: relative;
+  height: 46px;
+  margin: 6px 1px 0;
+  border-radius: 9px;
+  border: 1px solid var(--stroke);
+  background:
+    linear-gradient(to bottom, transparent, oklch(0.87 0 0)),
+    linear-gradient(to right in oklch longer hue, oklch(0.87 0.1 0), oklch(0.87 0.1 360));
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.pad-mark {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  border: 1.5px solid #1b2933;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+}
+
+.picker-grid {
+  max-height: 176px;
+}
+
+.theme {
+  font-size: 12px;
+}
+
+/* A space's icon is drawn at the size the set was designed to hold up at, in a slightly larger button. */
+.space-dot,
+.space-add {
+  width: 26px;
+  height: 26px;
+}
+
+.spaces {
+  height: 28px;
+}
+
+.space-dot.current {
+  color: var(--ink);
+}
+
+.space-name .glyph {
+  margin-left: -2px;
+}
+
+/* The top bar speaking: find in page, and a site asking for something. Same pill as the address. */
+.find,
+.ask {
+  width: clamp(240px, 34vw, 440px);
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 13px;
+  font-size: 12.5px;
+  border: 1px solid var(--stroke-strong);
+  border-radius: 12px;
+  -webkit-app-region: no-drag;
+}
+
+.find input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  outline: none;
+  user-select: text;
+}
+
+.find input::placeholder {
+  color: var(--ink-soft);
+}
+
+.find-count {
+  flex: none;
+  padding: 0 6px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.find button {
+  width: 20px;
+  height: 18px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-soft);
+  border: 1px solid transparent;
+  border-radius: 9px;
+}
+
+.find button:hover:not(:disabled),
+.ask button:hover {
+  color: var(--ink);
+  border-color: var(--stroke);
+}
+
+.ask {
+  width: auto;
+  max-width: min(640px, 60vw);
+}
+
+.ask-text {
+  min-width: 0;
+  padding-right: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ask button {
+  flex: none;
+  height: 18px;
+  padding: 0 9px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  border-radius: 9px;
+}
+
+.address.note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Downloads: a short list at the foot of the sidebar, each with a hairline of progress. */
+.downloads {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.download {
+  position: relative;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-row);
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+
+.download.done {
+  color: var(--ink);
+}
+
+.download:hover {
+  border-color: var(--stroke-strong);
+}
+
+.download-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.download-state {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.download-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 1.5px;
+  background: var(--ink);
+  transition: width 200ms linear;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .find,
+  .ask,
+  .download {
+    transition: border-color 140ms ease;
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(3px);
+    }
+  }
+}
+
+/* Small actions on a tab's row: sound, and the way back to where it was pinned. */
+.tab-act {
+  width: 22px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-soft);
+  border-radius: var(--radius-row);
+}
+
+.tab-act:hover {
+  color: var(--ink);
+}
+
+.tab-rename {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 2px 0 11px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  outline: none;
+  user-select: text;
+}
+
+.tab:has(.tab-rename) {
+  border-color: var(--stroke-strong);
+}
+
+/* Split view: two pages in the one frame, with a seam between them that can be dragged. */
+.divider {
+  flex: none;
+  width: 8px;
+  cursor: col-resize;
+  position: relative;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.divider::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 14px);
+  left: 3px;
+  width: 2px;
+  height: 28px;
+  border-radius: 1px;
+  background: var(--stroke-strong);
+  opacity: 0.5;
+}
+
+.divider:hover::after {
+  opacity: 1;
+}
+
+.page {
+  min-width: 0;
+}
+
+/* The half that is not in charge is marked only by being a touch quieter at its edge. */
+.window:not(.compact) .page.focus {
+  box-shadow:
+    0 0 0 1px var(--stroke-strong),
+    0 12px 30px -18px rgba(27, 41, 51, 0.35);
+}
+
+.tab.beside {
+  border-color: var(--stroke);
+  border-style: dashed;
+}
+
+/* Folders in the pinned group: a name that opens onto its tabs, set in a little from the edge. */
+.folder {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.folder-row {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  font: inherit;
+  color: var(--ink-soft);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-row);
+  outline: none;
+}
+
+.folder-row span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folder-row:hover,
+.folder.open > .folder-row {
+  color: var(--ink);
+}
+
+.folder-row:hover,
+input.folder-row {
+  border-color: var(--stroke);
+}
+
+input.folder-row {
+  color: var(--ink);
+  user-select: text;
+}
+
+.folder-row.target {
+  border-color: var(--stroke-strong);
+}
+
+.folder-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 13px;
+  padding-left: 5px;
+  border-left: 1px solid var(--stroke);
+}
+
+.folder-tabs:empty {
+  display: none;
+}
+
+/* Settings: a short list of choices in the same pane as the icon picker. */
+.setting {
+  padding: 4px 1px 6px;
+}
+
+.setting + .setting {
+  border-top: 1px solid var(--stroke);
+  padding-top: 8px;
+}
+
+.setting-label {
+  display: block;
+  padding: 0 7px 5px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.settings .theme {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+/* The sidebar's edge can be dragged to make it wider or narrower. */
+.window:not(.compact) .sidebar {
+  position: relative;
+}
+
+.sidebar-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.window.compact:not(.peek) .sidebar-grip {
+  display: none;
+}
+
+.settings .theme {
+  flex: 1 1 auto;
+  padding: 0 6px;
+}
+
+.arc-import {
+  width: 100%;
+  border-color: var(--stroke) !important;
+  color: var(--ink) !important;
+}
+
+.arc-import:hover {
+  border-color: var(--stroke-strong) !important;
+}
+
+/* Tabs picked together, with Ctrl or Shift. */
+.tab.selected {
+  border-color: var(--stroke-strong);
+  border-style: dashed;
+}
+
+/* A peek: the pinned tab dims to a still picture and the link's page floats over it. */
+.page {
+  position: relative;
+}
+
+.glance-veil {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(20, 28, 36, 0.32);
+  backdrop-filter: blur(3px);
+}
+
+.glance-slot {
+  position: absolute;
+  inset: 3.5% 7% 0;
+  border-radius: 12px 12px 0 0;
+  background: rgba(255, 255, 255, 0.6);
+  box-shadow:
+    0 0 0 1px var(--stroke-strong),
+    0 24px 60px -18px rgba(10, 20, 30, 0.6);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .glance-veil {
+    animation: arrive 220ms ease both;
+  }
+}
+
+/* Extension buttons in the top bar: quiet until pointed at, like the rest of the bar. */
+.actions {
+  display: flex;
+  align-items: center;
+  margin-right: 6px;
+  -webkit-app-region: no-drag;
+}
+
+browser-action-list::part(action) {
+  width: 24px;
+  height: 24px;
+  margin: 0 1px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background-color: transparent;
+  background-size: 15px;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0.85;
+}
+
+browser-action-list::part(action):hover {
+  border-color: var(--stroke);
+  opacity: 1;
+}
+
+.extension {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 4px 0 7px;
+  font-size: 12px;
+}
+
+.extension span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.extension button {
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-soft);
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.extension button:hover {
+  color: var(--ink);
+  border-color: var(--stroke);
+}
+
+.settings {
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+/* The boost editor: a small sheet of the user's own CSS for one site. */
+.boost textarea {
+  width: 100%;
+  height: 190px;
+  margin: 2px 0 6px;
+  padding: 8px 9px;
+  resize: none;
+  font: 11.5px/1.5 "Cascadia Code", Consolas, monospace;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--stroke);
+  border-radius: 9px;
+  outline: none;
+  user-select: text;
+  scrollbar-width: none;
+}
+
+.boost textarea:focus {
+  border-color: var(--stroke-strong);
+}
+
+.boost textarea::placeholder {
+  color: var(--ink-soft);
+}
+
+.boost .setting-label {
+  padding-top: 4px;
+}
+
+/*
+ * Quieter rows. A tab is its site's mark and its name; only the one in front
+ * is in full ink, the rest sit back until pointed at, and a tab that is
+ * asleep shows it by its mark alone. Favourites are small squares, not bars.
+ */
+.fav {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 10px;
+}
+
+.favs .slot {
+  width: 100%;
+}
+
+.tab-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+}
+
+.tab:hover .tab-title,
+.tab.current .tab-title,
+.tab.beside .tab-title {
+  color: var(--ink);
+}
+
+.tab-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mark {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border-radius: 4px;
+  object-fit: contain;
+}
+
+.mark.letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ink-soft);
+  border: 1px solid var(--stroke);
+}
+
+.tab.current .mark.letter {
+  color: var(--ink);
+  border-color: var(--stroke-strong);
+}
+
+.tab.asleep .mark {
+  opacity: 0.45;
+}
+
+.tab-rename {
+  padding-left: 34px;
+}
+
+.new-tab {
+  color: color-mix(in srgb, var(--ink-soft) 62%, transparent);
+}
+
+.build {
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tab-title,
+  .mark {
+    transition:
+      color 160ms ease,
+      opacity 200ms ease,
+      border-color 160ms ease;
+  }
+}
+
+/* A tab's earlier pages line up under its name, not under its mark. */
+.history-item {
+  padding-left: 30px;
+}
+
+/* The initial in a mark's tile is centred on the letter itself, not on its line. */
+.mark.letter {
+  display: grid;
+  place-items: center;
+  font-size: 9.5px;
+  letter-spacing: 0;
+}
+
+.mark.letter > span {
+  display: block;
+  text-box: trim-both cap alphabetic;
+}
+
+.fav > span {
+  display: block;
+  text-box: trim-both cap alphabetic;
+  text-transform: none;
+}
+
+/* What a terminal is up to, at the end of its row: a turning ring while it works, a firm ring when it wants you. */
+.tab-state {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  margin-right: 5px;
+  border-radius: 50%;
+}
+
+.tab-state.busy {
+  border: 1.5px solid var(--stroke);
+  border-top-color: var(--ink-soft);
+}
+
+.tab-state.wants {
+  border: 2.5px solid var(--ink);
+}
+
+.tab:has(.tab-state.wants) .tab-title {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tab-state.busy {
+    animation: spin 0.9s linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      rotate: 360deg;
+    }
+  }
+}
+
+/*
+ * Work, as against pages. An agent or a terminal is a card that is always
+ * outlined, taller than a page's row, with a prompt for a mark and a second
+ * line in a fixed-width face saying where it is and what it is doing.
+ */
+.work-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--stroke);
+}
+
+.tab.work {
+  border-color: var(--stroke);
+  border-radius: 13px;
+}
+
+.tab.work:hover {
+  border-color: var(--stroke-strong);
+}
+
+.tab.work.current {
+  border-color: var(--ink);
+}
+
+.tab.work .tab-title {
+  height: 46px;
+  gap: 10px;
+  padding-left: 9px;
+}
+
+.tab.work .tab-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+}
+
+.work-name,
+.work-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.work-name {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.work-sub {
+  font: 10.5px/1.2 "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  color: var(--ink-soft);
+  letter-spacing: -0.01em;
+}
+
+.mark.work-mark {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-soft);
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+}
+
+.tab.work.current .work-mark,
+.tab.work:has(.tab-state.wants) .work-mark {
+  color: var(--ink);
+  border-color: var(--stroke-strong);
+}
+
+.tab.work .tab-state {
+  margin-right: 7px;
+}
+
+.tab.work .tab-close {
+  align-self: center;
+  height: 28px;
+}
+
+/*
+ * The agent's panel. A column of its own to the right of the page, so the
+ * page stays whole beside it. Like the rest of the shell it is drawn in
+ * outlines: what you said is a stroked card, what it did is a quiet line.
+ */
+.window.with-agent {
+  grid-template-columns: auto minmax(0, 1fr) clamp(300px, 26vw, 380px);
+}
+
+.agent {
+  grid-column: 3;
+  grid-row: 2;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-left: var(--gap);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-app-region: no-drag;
+  animation: agent-in 0.28s var(--settle, ease-out);
+}
+
+@keyframes agent-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+
+.agent button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  cursor: default;
+}
+
+.agent-head {
+  flex: none;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 8px;
+}
+
+.agent-title {
+  flex: 1;
+  color: var(--ink-soft);
+}
+
+.agent-head button {
+  width: 26px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.agent-head button:hover,
+.caption button.on {
+  border-color: var(--stroke);
+}
+
+.agent-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 8px 14px;
+}
+
+.agent-empty {
+  margin: auto 6px;
+  color: var(--ink-soft);
+  text-wrap: balance;
+}
+
+.agent-you {
+  align-self: flex-end;
+  max-width: 92%;
+  padding: 7px 11px;
+  border: 1px solid var(--stroke-strong);
+  border-radius: var(--radius-card);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-said {
+  padding: 0 3px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.agent-note {
+  padding: 0 3px;
+  color: var(--ink-soft);
+}
+
+.agent-step {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 3px;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.agent-step-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-step-note {
+  flex: none;
+  max-width: 50%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.7;
+}
+
+/* A ring that is open while the step runs and closes when it is done. */
+.agent-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  translate: 0 -1px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.agent-step.running .agent-dot {
+  border-right-color: transparent;
+  animation: agent-turn 0.9s linear infinite;
+}
+
+.agent-step.failed .agent-dot {
+  border-radius: 1px;
+  rotate: 45deg;
+}
+
+@keyframes agent-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+
+.agent-ask,
+.agent-key {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--stroke-strong);
+  border-radius: var(--radius-card);
+}
+
+.agent-ask.answered {
+  border-color: var(--stroke);
+}
+
+.agent-ask p,
+.agent-key p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-ask-kind,
+.agent-ask-done {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.agent-ask-row {
+  display: flex;
+  gap: 6px;
+}
+
+.agent-ask-row button,
+.agent-go {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 13px;
+}
+
+.agent-ask-row button:hover,
+.agent-go:hover:not(:disabled) {
+  border-color: var(--stroke-strong);
+}
+
+.agent-go:disabled {
+  opacity: 0.45;
+}
+
+.agent input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--stroke);
+  border-radius: 13px;
+  outline: none;
+}
+
+.agent input:focus {
+  border-color: var(--stroke-strong);
+}
+
+.agent-key {
+  flex: none;
+  margin: 0 8px 8px;
+}
+
+.agent-form {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 2px;
+  padding: 9px 10px 8px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-card);
+}
+
+.agent-form:focus-within {
+  border-color: var(--stroke-strong);
+}
+
+.agent-form textarea {
+  resize: none;
+  min-height: 38px;
+  max-height: 160px;
+  padding: 0 2px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  outline: none;
+  field-sizing: content;
+}
+
+.agent-form textarea::placeholder,
+.agent input::placeholder {
+  color: var(--ink-soft);
+  opacity: 0.8;
+}
+
+.agent-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-efforts {
+  display: flex;
+  gap: 1px;
+  min-width: 0;
+}
+
+.agent-efforts button {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.agent-efforts button.current {
+  border-color: var(--stroke);
+  color: var(--ink);
+}
+
+.agent-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.agent-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  text-align: left;
+}
+
+/* The same ring as a step: filled in the middle when on. */
+.agent-box {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.agent-check.on .agent-box {
+  box-shadow: inset 0 0 0 2px var(--pane, transparent), inset 0 0 0 9px currentColor;
+}
+
+.agent-link {
+  padding: 0;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--stroke);
+}
+
+.group-name {
+  padding: 0 10px 2px;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+}
+
+.agent-engine {
+  flex: none;
+  display: flex;
+  gap: 10px;
+}
+
+.agent-check.on .agent-box {
+  box-shadow: none;
+  background: radial-gradient(currentColor 0 1.8px, transparent 2.4px);
+}
+
+/* On a Mac the window keeps its three round buttons at the top left; the
+   shell's own controls start to the right of them. */
+.window.mac .nav {
+  margin-left: 68px;
+}

@@ -1,0 +1,77 @@
+{
+  "name": "aer",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Aer, a personal browser: a custom shell on Chromium.",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "shot": "node build.mjs && electron . --aer-shot",
+    "installer": "node build.mjs && electron-builder --win nsis",
+    "chromium": "node build.mjs && node dist/host.cjs",
+    "test:chromium": "node --test --test-concurrency=1 --test-timeout=200000 test/chromium/aer.test.mjs test/chromium/host.test.mjs",
+    "installer:mac": "node build.mjs && electron-builder --mac dmg"
+  },
+  "devDependencies": {
+    "@fontsource-variable/instrument-sans": "^5.3.1",
+    "electron": "github:castlabs/electron-releases#v45.5.0+wvcus",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "iconoir": "^7.12.2",
+    "preact": "^11.3.0",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "@ghostery/adblocker-electron": "^2.20.3",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron-chrome-extensions": "^4.10.0",
+    "electron-chrome-web-store": "^0.13.0",
+    "koffi": "^3.5.0",
+    "node-pty": "^1.1.0"
+  },
+  "author": "Aer",
+  "build": {
+    "appId": "app.aer.browser",
+    "productName": "Aer",
+    "electronDist": "node_modules/electron/dist",
+    "electronVersion": "45.5.0",
+    "npmRebuild": false,
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "include": "installer.nsh",
+      "shortcutName": "Aer"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg"
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false
+    }
+  }
+}

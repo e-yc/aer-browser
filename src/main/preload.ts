@@ -1,0 +1,103 @@
+import { contextBridge, ipcRenderer } from "electron";
+import { injectBrowserAction } from "electron-chrome-extensions/browser-action";
+
+// The row of extension buttons in the top bar is an element this provides.
+injectBrowserAction();
+
+// The whole surface the shell may use. Everything the shell knows about the
+// engine goes through here.
+const on = (channel: string) => (handler: (payload: any) => void) => {
+  const listener = (_e: unknown, payload: any) => handler(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
+
+// The small window for links from other apps has three things to say for itself.
+contextBridge.exposeInMainWorld("aerLittle", {
+  keep: () => ipcRenderer.send("little:keep"),
+  close: () => ipcRenderer.send("little:close"),
+  onUpdate: on("little:update"),
+});
+
+contextBridge.exposeInMainWorld("aer", {
+  platform: typeof process === "undefined" ? "win32" : process.platform,
+  loadTab: (id: string, url: string | null) => ipcRenderer.invoke("tab:load", { id, url }),
+  activateTab: (id: string | null) => ipcRenderer.invoke("tab:activate", id),
+  closeTab: (id: string, keepHistory = false) => ipcRenderer.invoke("tab:close", { id, keepHistory }),
+  freezePage: () => ipcRenderer.invoke("page:freeze"),
+  thawPage: () => ipcRenderer.invoke("page:thaw"),
+  hidePage: () => ipcRenderer.invoke("page:hide"),
+  popupMenu: (items: { id?: string; label?: string; separator?: boolean }[]) => ipcRenderer.invoke("menu:popup", items),
+  copyText: (text: string) => ipcRenderer.send("clipboard:write", text),
+  navigate: (id: string, input: string) => ipcRenderer.invoke("tab:navigate", { id, input }),
+  command: (id: string, command: string) => ipcRenderer.invoke("tab:command", { id, command }),
+  history: (id: string) => ipcRenderer.invoke("tab:history", id),
+  goToIndex: (id: string, index: number) => ipcRenderer.invoke("tab:go-to-index", { id, index }),
+  setPageBounds: (bounds: { x: number; y: number; width: number; height: number }) => ipcRenderer.send("page:bounds", bounds),
+  windowControl: (action: "minimise" | "maximise" | "close") => ipcRenderer.send("window:control", action),
+  loadSession: () => ipcRenderer.invoke("session:load"),
+  saveSession: (data: unknown) => ipcRenderer.send("session:save", data),
+  onTabUpdate: on("tab:update"),
+  onTabOpened: on("tab:opened"),
+  onShortcut: on("shortcut"),
+  onShotHover: on("shot:hover"),
+  onTint: on("page:tint"),
+  setSidebarMode: (mode: "shown" | "compact" | "peek") => ipcRenderer.send("sidebar:mode", mode),
+  setTheme: (theme: "light" | "dark" | "black" | "auto") => ipcRenderer.send("theme:set", theme),
+  onEdgeTouched: on("edge:touched"),
+  onPageEntered: on("page:entered"),
+  onPageMenu: on("page:menu"),
+  find: (id: string, text: string, forward: boolean, fresh: boolean) => ipcRenderer.send("find", { id, text, forward, fresh }),
+  stopFind: (id: string) => ipcRenderer.send("find:stop", id),
+  onFindResult: on("find:result"),
+  onPermissionAsk: on("permission:ask"),
+  answerPermission: (ask: string, ok: boolean) => ipcRenderer.send("permission:answer", { ask, ok }),
+  onDownload: on("download:update"),
+  downloadAct: (id: string, file: string, action: "open" | "show" | "cancel") => ipcRenderer.send("download:act", { id, file, action }),
+  searchHistory: (query: string) => ipcRenderer.invoke("history:search", query),
+  onNote: on("note"),
+  connectClaude: () => ipcRenderer.invoke("mcp:connect"),
+  onCramped: on("attached:cramped"),
+  listWindows: () => ipcRenderer.invoke("windows:list"),
+  attachWindow: (hwnd: string) => ipcRenderer.invoke("windows:attach", hwnd),
+  createTask: (repo: string, name: string) => ipcRenderer.invoke("task:create", { repo, name }),
+  removeTask: (repo: string, dir: string) => ipcRenderer.invoke("task:remove", { repo, dir }),
+  setTerminal: (id: string, options: { cwd?: string; run?: string; base?: string }) => ipcRenderer.send("term:options", { id, options }),
+  listAgents: () => ipcRenderer.invoke("agents:list"),
+  pickFolder: () => ipcRenderer.invoke("folder:pick"),
+  onTabActivity: on("tab:activity"),
+  onTabAttention: on("tab:attention"),
+  fetchFavicon: (url: string) => ipcRenderer.invoke("favicon:fetch", url),
+  onLoginOffer: on("login:offer"),
+  answerLogin: (offer: string, ok: boolean) => ipcRenderer.send("login:answer", { offer, ok }),
+  listLogins: () => ipcRenderer.invoke("logins:list"),
+  removeLogin: (id: string) => ipcRenderer.invoke("logins:remove", id),
+  getBoost: (host: string) => ipcRenderer.invoke("boost:get", host),
+  setBoost: (host: string, css: string) => ipcRenderer.send("boost:set", { host, css }),
+  listExtensions: () => ipcRenderer.invoke("extensions:list"),
+  removeExtension: (id: string) => ipcRenderer.invoke("extensions:remove", id),
+  onTabAdopted: on("tab:adopted"),
+  onTabSelect: on("tab:select"),
+  onTabRemove: on("tab:remove"),
+  setProfile: (id: string, partition: string) => ipcRenderer.send("tab:profile", { id, partition }),
+  recentHistory: () => ipcRenderer.invoke("history:recent"),
+  clearHistory: () => ipcRenderer.send("history:clear"),
+  arcAvailable: () => ipcRenderer.invoke("arc:available"),
+  readArc: () => ipcRenderer.invoke("arc:read"),
+  setGlance: (glance: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null) => ipcRenderer.send("page:glance", glance),
+  onGlance: on("glance:open"),
+  setPinned: (ids: string[]) => ipcRenderer.send("tabs:pinned", ids),
+  setSettings: (settings: { search: string; pip: boolean; glance: boolean; block: boolean; little: boolean }) => ipcRenderer.send("settings:set", settings),
+  setCompanion: (companion: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null) => ipcRenderer.send("page:companion", companion),
+  onSplitFocus: on("split:focus"),
+  agentState: () => ipcRenderer.invoke("agent:state"),
+  setAgentKey: (key: string) => ipcRenderer.invoke("agent:key", key),
+  setAgentEngine: (engine: string) => ipcRenderer.invoke("agent:engine", engine),
+  agentSend: (request: { task: string; prompt: string; effort: string; confirm: boolean; tab: string | null }) => ipcRenderer.send("agent:send", request),
+  agentAnswer: (ask: string, answer: string) => ipcRenderer.send("agent:answer", { ask, answer }),
+  agentStop: (task: string) => ipcRenderer.send("agent:stop", task),
+  agentForget: (task: string) => ipcRenderer.send("agent:forget", task),
+  agentMemory: () => ipcRenderer.send("agent:memory"),
+  onAgentEvent: on("agent:event"),
+  onTabAgent: on("tab:agent"),
+});

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Changes</title>
+    <style>
+      :root { color-scheme: light dark; --ink: #1b2933; --soft: #6b7781; --paper: #fbfcfc; --stroke: rgba(27, 41, 51, 0.14); --add: rgba(44, 122, 69, 0.11); --del: rgba(181, 56, 58, 0.1); --addink: #23693a; --delink: #a02f31; }
+      @media (prefers-color-scheme: dark) { :root { --ink: #e3e5e8; --soft: #8d9197; --paper: #18191b; --stroke: rgba(233, 234, 236, 0.13); --add: rgba(142, 207, 154, 0.12); --del: rgba(232, 143, 143, 0.12); --addink: #8ecf9a; --delink: #e88f8f; } }
+      html, body { margin: 0; background: var(--paper); color: var(--ink); }
+      body { font: 13.5px/1.5 "Instrument Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; padding: 34px 40px 20vh; }
+      header { display: flex; align-items: baseline; gap: 14px; max-width: 1100px; margin: 0 auto 22px; }
+      h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; margin: 0; }
+      #summary { color: var(--soft); flex: 1; }
+      button { font: inherit; color: inherit; height: 26px; padding: 0 12px; background: none; border: 1px solid var(--stroke); border-radius: 13px; cursor: pointer; }
+      button:hover { border-color: var(--soft); }
+      section { max-width: 1100px; margin: 0 auto 18px; border: 1px solid var(--stroke); border-radius: 12px; overflow: hidden; }
+      section > h2 { font: 500 12.5px/1 inherit; font-family: inherit; margin: 0; padding: 11px 14px; border-bottom: 1px solid var(--stroke); display: flex; gap: 10px; }
+      section > h2 span { color: var(--soft); font-weight: 400; }
+      pre { margin: 0; padding: 6px 0; overflow-x: auto; font: 12.5px/1.55 "Cascadia Mono", "Cascadia Code", Consolas, monospace; scrollbar-width: none; }
+      pre div { padding: 0 14px; white-space: pre; min-width: max-content; }
+      .add { background: var(--add); color: var(--addink); }
+      .del { background: var(--del); color: var(--delink); }
+      .hunk { color: var(--soft); padding-top: 6px; padding-bottom: 2px; }
+      #empty { max-width: 1100px; margin: 12vh auto; color: var(--soft); text-align: center; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Changes</h1>
+      <span id="summary"></span>
+      <button id="refresh">Refresh</button>
+    </header>
+    <main id="files"></main>
+    <script>
+      // What an agent (or you) changed in a folder, since the task began or since the last commit.
+      const files = document.getElementById("files");
+      const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+      async function show() {
+        const data = await aerDiff.get();
+        files.replaceChildren();
+        if (!data || data.error) { files.append(el("p", "", "")); document.getElementById("summary").textContent = (data && data.error) || "Nothing to show"; return; }
+        let added = 0, removed = 0, count = 0, body = null;
+        const open = (name, note) => {
+          const section = el("section");
+          const head = el("h2", "", name);
+          if (note) head.append(el("span", "", note));
+          body = el("pre");
+          section.append(head, body);
+          files.append(section);
+          count++;
+        };
+        for (const line of data.diff.split("\n")) {
+          if (line.startsWith("diff --git ")) { open(line.replace(/^diff --git a\/(.*) b\/.*$/, "$1")); continue; }
+          if (!body || /^(index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode)/.test(line)) continue;
+          if (line.startsWith("@@")) body.append(el("div", "hunk", line));
+          else if (line.startsWith("+")) { added++; body.append(el("div", "add", line)); }
+          else if (line.startsWith("-")) { removed++; body.append(el("div", "del", line)); }
+          else body.append(el("div", "", line || " "));
+        }
+        for (const file of data.untracked) {
+          open(file.file, "new file");
+          for (const line of file.text.split("\n")) { added++; body.append(el("div", "add", "+" + line)); }
+        }
+        document.title = "Changes · " + data.name;
+        document.getElementById("summary").textContent = count ? data.name + (data.branch ? " on " + data.branch : "") + " · " + count + (count === 1 ? " file" : " files") + ", +" + added + " −" + removed : data.name + " · no changes";
+        if (!count) files.append(el("p", "", "")).id = "empty", (document.getElementById("empty").textContent = "Nothing has changed here yet.");
+      }
+      document.getElementById("refresh").onclick = show;
+      addEventListener("focus", show);
+      show();
+    </script>
+  </body>
+</html>

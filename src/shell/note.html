@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Note</title>
+    <style>
+      :root { color-scheme: light dark; --ink: #1b2933; --soft: #8a96a0; --paper: #fbfcfc; }
+      @media (prefers-color-scheme: dark) { :root { --ink: #e9eaec; --soft: #7d8186; --paper: #18191b; } }
+      html, body { min-height: 100%; margin: 0; }
+      body { background: var(--paper); color: var(--ink); font: 17px/1.65 "Instrument Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+      main { max-width: 680px; margin: 0 auto; padding: 12vh 32px 30vh; outline: none; white-space: pre-wrap; word-break: break-word; min-height: 50vh; }
+      main:empty::before { content: "Write something down"; color: var(--soft); }
+      main::first-line { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; }
+    </style>
+  </head>
+  <body>
+    <main contenteditable="plaintext-only" spellcheck="true" autofocus></main>
+    <script>
+      // A note is kept by its id, which is the part of the address after the #.
+      const key = "note:" + (location.hash.slice(1) || "scratch");
+      const page = document.querySelector("main");
+      page.textContent = localStorage.getItem(key) || "";
+      const name = () => (document.title = (page.textContent.trim().split("\n")[0] || "Note").slice(0, 80));
+      name();
+      let timer = 0;
+      page.addEventListener("input", () => {
+        name();
+        clearTimeout(timer);
+        timer = setTimeout(() => localStorage.setItem(key, page.textContent), 250);
+      });
+      addEventListener("pagehide", () => localStorage.setItem(key, page.textContent));
+      page.focus();
+    </script>
+  </body>
+</html>

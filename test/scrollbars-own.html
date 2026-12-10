@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Scrollbar test, site with its own</title>
+<style>html::-webkit-scrollbar { width: 14px; height: 14px; } html::-webkit-scrollbar-thumb { background: #e88fb0; border-radius: 7px; }</style>
+<style>
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; padding: 40px; transition: background 0.3s, color 0.3s; }
+  body.dark { background: #0d0f12; color: #e8eaed; }
+  .wide { width: 3200px; height: 220px; border-radius: 16px; background: linear-gradient(90deg, #c3d9e6, #f4e4d6, #d9d5ea, #cfe0d2); display: flex; align-items: center; justify-content: space-between; padding: 0 30px; box-sizing: border-box; color: #223; }
+  pre, .list { max-width: 560px; border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 12px; padding: 14px; }
+  pre { overflow-x: auto; }
+  .list { height: 160px; overflow-y: auto; }
+  .tall { height: 2400px; }
+  button { font: inherit; padding: 6px 14px; border-radius: 10px; border: 1px solid rgba(127, 127, 127, 0.6); background: none; color: inherit; }
+</style>
+<h1>A site that styles its own scrollbar</h1>
+<p>This page is wider and taller than the window. <button onclick="document.body.classList.toggle('dark')">Switch light and dark</button></p>
+<div class="wide"><span>Left end of a 3200px block</span><span>Middle</span><span>Right end</span></div>
+<h2>A code block that scrolls sideways on its own</h2>
+<pre>const line = "a very long line of code that will not wrap and so must scroll horizontally inside its own box, independent of the page around it, on and on and on";</pre>
+<h2>A list that scrolls on its own</h2>
+<div class="list"><p>One</p><p>Two</p><p>Three</p><p>Four</p><p>Five</p><p>Six</p><p>Seven</p><p>Eight</p><p>Nine</p><p>Ten</p></div>
+<div class="tall"></div>
+<p>The bottom of the page.</p>
