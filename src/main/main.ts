@@ -11,7 +11,9 @@ import * as pty from "node-pty";
 import * as attached from "./attach";
 import { AgentTask, makeClient, type AgentEvent, type Effort } from "./agent";
 import { ClaudeCodeTask } from "./claude-code";
+import { confirmStarted, watchForUpdate } from "./hot-update";
 import { recall, remember } from "./memory";
+import { TerminalActivity } from "./terminal-activity";
 import { arcSidebarFile, connectClaude, launcherName, readArc, writeLauncher, ZAP_JS } from "./work";
 import { execFile, execFileSync } from "node:child_process";
 
@@ -316,7 +318,8 @@ function historyOf(id: string): History {
 // With nothing happening the checks back off, and stop while Aer is not in use.
 
 type RGB = [number, number, number];
-const EDGE_REACH = 10; // how close to the page's left edge the pointer must come to call the sidebar out
+const EDGE_REACH = 10; // how close to the page's edge, on the sidebar's side, the pointer must come to call the sidebar out
+let sidebarSide: "left" | "right" = "left";
 const TINT_DEPTH = 20; // how far into the page each strip reaches
 const TINT_DEPTH_TOP = 40; // deeper along the top, where the strip fills the top bar
 const TINT_MIN_GAP_MS = 320;
@@ -934,7 +937,7 @@ const git = (cwd: string, args: string[]) =>
       execFile("git", args, { cwd, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => done({ ok: !error, out: error ? String(stderr || error.message) : String(stdout) })),
     );
   });
-const lastActivity = new Map<string, number>();
+const activity = new Map<number, TerminalActivity>(); // per terminal page: whether something in it is working
 // The coding agents found on this machine, by the command that starts each.
 const AGENTS = [
   { command: "claude", name: "Claude Code" },
@@ -973,16 +976,14 @@ function watchTerminals() {
       env: { ...process.env, TERM_PROGRAM: "Aer", COLORTERM: "truecolor", AER_BROWSER: agentAddress, AER_TOKEN: agentToken, ...(agentBin ? { PATH: agentBin + path.delimiter + (process.env.PATH ?? ""), Path: agentBin + path.delimiter + (process.env.Path ?? process.env.PATH ?? "") } : {}) } as Record<string, string>,
     });
     shells.set(wc.id, shell);
+    activity.get(wc.id)?.end();
+    const working = new TerminalActivity((on, ranFor) => send("tab:working", { id: tabId, working: on, ranFor }));
+    activity.set(wc.id, working);
     shell.onData(data => {
       if (wc.isDestroyed()) return;
       wc.send("term:data", data);
       terminalOutput.set(tabId, ((terminalOutput.get(tabId) ?? "") + data).slice(-60000));
-      // Tell the shell, at most once a second, that this terminal is producing output.
-      const now = Date.now();
-      if (now - (lastActivity.get(tabId) ?? 0) > 1000) {
-        lastActivity.set(tabId, now);
-        send("tab:activity", tabId);
-      }
+      working.output();
     });
     // A command given with the tab (an agent, say) is typed once, the first time its shell starts.
     if (options.run) {
@@ -992,10 +993,13 @@ function watchTerminals() {
     }
     shell.onExit(() => {
       if (shells.get(wc.id) === shell) shells.delete(wc.id);
+      working.end();
       if (!wc.isDestroyed()) wc.send("term:exit");
     });
     const end = () => {
       if (shells.get(wc.id) === shell) shells.delete(wc.id);
+      working.end();
+      if (activity.get(wc.id) === working) activity.delete(wc.id);
       try {
         shell.kill();
       } catch {
@@ -1067,9 +1071,15 @@ function watchTerminals() {
     const picked = await dialog.showOpenDialog(win, { title: "Project folder", properties: ["openDirectory"] });
     return picked.canceled ? null : picked.filePaths[0];
   });
-  ipcMain.on("term:write", (event, data: string) => terminalPage(event) && typeof data === "string" && shells.get(event.sender.id)?.write(data));
+  ipcMain.on("term:write", (event, data: string) => {
+    if (!terminalPage(event) || typeof data !== "string") return;
+    activity.get(event.sender.id)?.touch();
+    shells.get(event.sender.id)?.write(data);
+  });
   ipcMain.on("term:resize", (event, size: { cols: number; rows: number }) => {
-    if (terminalPage(event)) shells.get(event.sender.id)?.resize(Math.max(20, size.cols | 0), Math.max(5, size.rows | 0));
+    if (!terminalPage(event)) return;
+    activity.get(event.sender.id)?.touch();
+    shells.get(event.sender.id)?.resize(Math.max(20, size.cols | 0), Math.max(5, size.rows | 0));
   });
 }
 
@@ -1310,7 +1320,7 @@ function createView(id: string, url: string | null) {
     if (sidebarMode === "peek" && (type === "mouseMove" || type === "mouseEnter")) {
       sidebarMode = "compact";
       send("page:entered", null);
-    } else if (sidebarMode === "compact" && type === "mouseMove" && (input as Electron.MouseInputEvent).x <= EDGE_REACH) {
+    } else if (sidebarMode === "compact" && type === "mouseMove" && (sidebarSide === "right" ? (input as Electron.MouseInputEvent).x >= view.getBounds().width - EDGE_REACH : (input as Electron.MouseInputEvent).x <= EDGE_REACH)) {
       // The window's outer few pixels belong to Windows for resizing, so the
       // shell cannot rely on seeing the pointer there; the page's own left
       // edge counts as touching the edge too.
@@ -1550,6 +1560,7 @@ function registerBridge() {
     glanceLinks = settings.glance !== false;
     blocking = (settings as { block?: boolean }).block !== false;
     littleLinks = (settings as { little?: boolean }).little !== false;
+    sidebarSide = (settings as { side?: string }).side === "right" ? "right" : "left";
     applyBlocking();
     if (settings.search && SEARCH[settings.search]) searchWith = settings.search;
     pictureInPicture = settings.pip !== false;
@@ -1786,7 +1797,12 @@ function registerBridge() {
     if (action === "maximise") win.isMaximized() ? win.unmaximize() : win.maximize();
     if (action === "close") win.close();
   });
+  ipcMain.on("update:restart", () => {
+    app.relaunch();
+    app.quit();
+  });
   ipcMain.handle("session:load", () => {
+    confirmStarted();
     if (SHOT_MODE) return shotSession();
     try {
       const data = JSON.parse(fs.readFileSync(sessionFile(), "utf8"));
@@ -2585,6 +2601,7 @@ app.whenReady().then(async () => {
   for (const event of ["focus", "show", "restore"] as const) win.on(event as "focus", () => wakeTint());
   win.on("maximize", () => send("window:state", { maximised: true }));
   win.on("unmaximize", () => send("window:state", { maximised: false }));
+  if (!SHOT_MODE) watchForUpdate(stamp => send("update:ready", stamp));
   if (SHOT_MODE) {
     win.webContents.on("console-message", (_e, _level, message) => console.log("AER_SHOT_CONSOLE", message));
     takeShots();

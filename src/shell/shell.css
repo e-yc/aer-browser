@@ -1963,20 +1963,29 @@ browser-action-list::part(action):hover {
   object-fit: contain;
 }
 
+/* No icon of its own: the initial on a flat tile of the shell's ink, thinned, so it sits right in every theme. */
 .mark.letter {
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 9px;
-  font-weight: 600;
+  font-weight: 650;
   line-height: 1;
   color: var(--ink-soft);
-  border: 1px solid var(--stroke);
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
 }
 
-.tab.current .mark.letter {
+.tab.current .mark.letter,
+.fav.current .mark.letter {
   color: var(--ink);
-  border-color: var(--stroke-strong);
+}
+
+/* In a favourite's square the tile is the size an icon would be. */
+.fav .mark.letter {
+  width: 18px;
+  height: 18px;
+  font-size: 11px;
+  border-radius: 5px;
 }
 
 .tab.asleep .mark {
@@ -1993,6 +2002,21 @@ browser-action-list::part(action):hover {
 
 .build {
   opacity: 0.6;
+}
+
+.build.update {
+  opacity: 1;
+  margin-right: 4px;
+  padding: 2px 8px;
+  color: var(--ink);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-row);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.build.update:hover {
+  border-color: var(--stroke-strong);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -2065,22 +2089,21 @@ browser-action-list::part(action):hover {
 }
 
 /*
- * Work, as against pages. An agent or a terminal is a card that is always
- * outlined, taller than a page's row, with a prompt for a mark and a second
- * line in a fixed-width face saying where it is and what it is doing.
+ * Work, as against pages. An agent or a terminal is a row that is always
+ * outlined, the height of a page's row, with a prompt for a mark and, after
+ * its name, where it is working in a fixed-width face.
  */
 .work-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-bottom: 8px;
-  margin-bottom: 6px;
+  gap: 3px;
+  padding-bottom: 7px;
+  margin-bottom: 5px;
   border-bottom: 1px solid var(--stroke);
 }
 
 .tab.work {
   border-color: var(--stroke);
-  border-radius: 13px;
 }
 
 .tab.work:hover {
@@ -2091,61 +2114,48 @@ browser-action-list::part(action):hover {
   border-color: var(--ink);
 }
 
-.tab.work .tab-title {
-  height: 46px;
-  gap: 10px;
-  padding-left: 9px;
-}
-
 .tab.work .tab-name {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  white-space: normal;
+  align-items: baseline;
+  gap: 7px;
 }
 
 .work-name,
 .work-sub {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* The name keeps its room; where it is working takes what is left. */
 .work-name {
+  flex: 0 1 auto;
   color: var(--ink);
   font-weight: 500;
 }
 
 .work-sub {
+  flex: 1 1 0;
   font: 10.5px/1.2 "Cascadia Mono", "Cascadia Code", Consolas, monospace;
   color: var(--ink-soft);
   letter-spacing: -0.01em;
 }
 
 .mark.work-mark {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border-radius: 0;
   color: var(--ink-soft);
-  border: 1px solid var(--stroke);
-  border-radius: 8px;
 }
 
 .tab.work.current .work-mark,
 .tab.work:has(.tab-state.wants) .work-mark {
   color: var(--ink);
-  border-color: var(--stroke-strong);
 }
 
-.tab.work .tab-state {
-  margin-right: 7px;
-}
-
-.tab.work .tab-close {
-  align-self: center;
-  height: 28px;
+/* An agent's own mark keeps its colours; one drawn in ink follows the row's. */
+.mark.agent-mark {
+  border-radius: 0;
+  color: var(--ink);
 }
 
 /*
@@ -2497,4 +2507,332 @@ browser-action-list::part(action):hover {
    shell's own controls start to the right of them. */
 .window.mac .nav {
   margin-left: 68px;
+}
+
+/*
+ * Layouts. Three choices in Settings, each a class on the window: the sidebar
+ * on the right, the address at the head of the sidebar instead of in a bar,
+ * and the tabs in a row across the top. With the sidebar put away the window
+ * is the same compact one in every layout.
+ */
+
+/* The sidebar on the right: the same columns, turned round. */
+.window.side-right:not(.compact) {
+  grid-template-columns: minmax(0, 1fr) auto;
+
+  .stage {
+    grid-column: 1;
+  }
+
+  .sidebar {
+    grid-column: 2;
+    padding: 4px 2px 2px 10px;
+  }
+
+  .sidebar-grip {
+    right: auto;
+    left: 0;
+  }
+
+  &.with-agent {
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 26vw, 380px) auto;
+
+    .agent {
+      grid-column: 2;
+    }
+
+    .sidebar {
+      grid-column: 3;
+    }
+  }
+}
+
+/* Put away, it is called out from the right edge and slides in from there. */
+.window.side-right .edge {
+  inset: 0 0 0 auto;
+}
+
+.window.side-right .edge::after {
+  left: auto;
+  right: 2px;
+}
+
+.window.side-right.peek .sidebar {
+  inset: 0 0 0 auto;
+  border-width: 1px 0 0 1px;
+  border-radius: 0 0 8px 0;
+}
+
+.window.side-right.peek .sidebar::before {
+  inset: -8px -8px -8px -18px;
+}
+
+.window.side-right.peek .sidebar-grip {
+  right: auto;
+  left: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .window.side-right.peek .sidebar {
+    animation-name: peek-in-right;
+  }
+
+  @keyframes peek-in-right {
+    from {
+      opacity: 0;
+      transform: translateX(14px);
+    }
+  }
+}
+
+/*
+ * The address in the sidebar. The bar's row shrinks to a margin, the page
+ * takes its height, and the sidebar runs the full height of the window with
+ * the page controls and the address at its head.
+ */
+.window.bar-side {
+  grid-template-rows: var(--gap) minmax(0, 1fr);
+
+  .sidebar {
+    grid-row: 1 / -1;
+  }
+
+  /* Written to outweigh the padding a sidebar on the right sets for itself. */
+  &:not(.compact) .sidebar {
+    padding-top: 0;
+  }
+
+  /* Only the window's own buttons are left in the bar, at its far end. */
+  .top .caption {
+    grid-column: 3;
+  }
+}
+
+/* Off a Mac the window's buttons still need their row; beside a sidebar on the left it runs above the page alone. */
+.window.bar-side:not(.mac) {
+  grid-template-rows: var(--bar) minmax(0, 1fr);
+}
+
+.window.bar-side:not(.mac):not(.side-right) .top {
+  grid-column: 2 / -1;
+}
+
+.window.bar-side.side-right:not(.mac) .sidebar {
+  grid-row: 2;
+}
+
+/* A Mac's three buttons stay at the top left: with the sidebar on the right they need a strip of their own above the page. */
+.window.bar-side.side-right.mac {
+  grid-template-rows: 28px minmax(0, 1fr);
+}
+
+.window.mac.side-right .side-bar .nav {
+  margin-left: 0;
+}
+
+.side-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* The height of the bar it replaces, so the controls line up with a Mac's buttons. */
+.side-bar-row {
+  min-height: var(--bar);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 2px;
+}
+
+.side-bar-row .caption {
+  margin-left: auto;
+}
+
+.side-bar .address,
+.side-bar .find,
+.side-bar .ask {
+  width: 100%;
+  max-width: none;
+  min-height: 30px;
+  border-radius: var(--radius-row);
+}
+
+.side-bar .address {
+  padding: 0 11px;
+  text-align: start;
+}
+
+.side-bar .address.note {
+  justify-content: flex-start;
+}
+
+/* A question has more to say than a sidebar is wide: it wraps, with its answers beneath it. */
+.side-bar .ask {
+  height: auto;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding: 6px 6px 6px 11px;
+}
+
+.side-bar .ask-text {
+  flex: 1 1 100%;
+  white-space: normal;
+}
+
+/*
+ * Tabs across the top: the sidebar's own contents laid out in one row under
+ * the bar. Nothing is drawn twice, so every tab, group and control is the one
+ * the sidebar has, at a row's height.
+ */
+.window.tabs-top:not(.compact) {
+  grid-template-rows: var(--bar) 38px minmax(0, 1fr);
+
+  .stage,
+  .agent {
+    grid-row: 3;
+  }
+
+  .sidebar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 0 2px 6px;
+  }
+
+  .space-name {
+    max-width: 140px;
+    padding: 0 8px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .favs {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
+  .fav {
+    width: 30px;
+    height: 30px;
+  }
+
+  /* The row of tabs fills what is left; the day's tabs narrow first and then scroll. */
+  .tabs {
+    min-width: 0;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    overflow: hidden;
+    mask-image: none;
+    animation: none;
+  }
+
+  .pinned,
+  .today,
+  .folder,
+  .folder-tabs {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .pinned {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .today {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tab {
+    flex: 0 1 190px;
+    min-width: 104px;
+  }
+
+  .pinned .tab {
+    flex-basis: 150px;
+    min-width: 44px;
+  }
+
+  .tab-title {
+    height: 30px;
+  }
+
+  /* Agents and terminals stand in the same row as the pages; their outline still sets them apart. */
+  .work-group {
+    display: contents;
+  }
+
+  /* What needs a second line, or room to unfold, stays with the sidebar. */
+  .group-name,
+  .work-sub,
+  .history,
+  .sidebar-grip {
+    display: none;
+  }
+
+  .rule {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+  }
+
+  .folder-row {
+    flex: none;
+  }
+
+  .folder-tabs {
+    margin-left: 2px;
+    padding-left: 4px;
+  }
+
+  .slot {
+    height: 28px;
+    padding: 0 12px;
+  }
+
+  /* Only its plus is left. */
+  .new-tab {
+    width: 30px;
+    min-height: 30px;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+    font-size: 0;
+  }
+
+  /* Where a dragged tab would land is a line standing between two tabs. */
+  .drop-line {
+    width: 0;
+    height: 22px;
+    margin: 0 -1px;
+  }
+
+  .drop-line::after {
+    inset: 0 -1px;
+  }
+
+  .downloads {
+    flex-direction: row;
+  }
+
+  .download {
+    width: 130px;
+  }
+
+  .spaces {
+    flex: none;
+  }
+
+  .build {
+    margin-left: 6px;
+  }
 }

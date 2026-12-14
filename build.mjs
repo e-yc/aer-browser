@@ -1,6 +1,7 @@
 import { build } from "esbuild";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 // Every build gets the next number, shown in the sidebar so it is plain which
 // build is running. The counter is local to this machine (build-number.txt).
@@ -13,12 +14,26 @@ number += 1;
 writeFileSync("build-number.txt", String(number));
 const stamp = `${version}b${number}`;
 console.log("Aer " + stamp);
+// A hot update carries only Aer's own code, so it fits an installed app only
+// if both were built against the same modules: the lockfile stands for those.
+const base = createHash("sha256").update(readFileSync("package-lock.json")).digest("hex").slice(0, 16);
+
+// node-pty's prebuilt spawn-helper ships without its execute bit, and its own
+// install script may not run, so every terminal fails with "posix_spawnp failed".
+if (process.platform !== "win32") {
+  for (const arch of ["darwin-arm64", "darwin-x64"]) {
+    const helper = join("node_modules", "node-pty", "prebuilds", arch, "spawn-helper");
+    if (existsSync(helper)) chmodSync(helper, 0o755);
+  }
+}
 
 const common = { bundle: true, sourcemap: true, logLevel: "warning", define: { __AER_BUILD__: JSON.stringify(stamp) } };
 
 // The extension libraries find their own preload scripts beside themselves at
 // run time, so the engine loads them from node_modules instead of bundling them.
 await build({ ...common, entryPoints: ["src/main/main.ts"], outdir: "dist", platform: "node", format: "cjs", external: ["electron", "electron-chrome-extensions", "electron-chrome-web-store", "@ghostery/adblocker-electron", "node-pty", "koffi"] });
+await build({ ...common, entryPoints: ["src/main/boot.ts"], outdir: "dist", platform: "node", format: "cjs", external: ["electron"] });
+writeFileSync("dist/build.json", JSON.stringify({ stamp, number, base }));
 await build({ ...common, entryPoints: ["src/main/preload.ts", "src/main/page.ts"], outdir: "dist", platform: "node", format: "cjs", external: ["electron"] });
 await build({ ...common, entryPoints: ["src/shell/app.tsx"], outfile: "dist/shell/app.js", platform: "browser", format: "iife", jsx: "automatic", jsxImportSource: "preact" });
 

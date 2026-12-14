@@ -16,6 +16,7 @@ import * as path from "node:path";
 import { AgentTask, makeClient, type AgentEvent, type Effort } from "../main/agent";
 import { ClaudeCodeTask } from "../main/claude-code";
 import { recall, remember } from "../main/memory";
+import { TerminalActivity } from "../main/terminal-activity";
 import * as pty from "node-pty";
 import { arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, ZAP_JS } from "../main/work";
 
@@ -184,11 +185,13 @@ function setBoost(site: string, css: string) {
 const shells = new Map<string, pty.IPty>(); // by the terminal page's target
 const terminalOptions = new Map<string, { cwd?: string; run?: string; base?: string }>(); // by the shell's tab id
 const terminalOutput = new Map<string, string>();
-const lastActivity = new Map<string, number>();
+const activity = new Map<string, TerminalActivity>();
 const plain = (text: string) => text.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").replace(/\x1b[@-Z\\-_]/g, "").replace(/\r(?!\n)/g, "");
 const endShell = (target: string) => {
   const running = shells.get(target);
   shells.delete(target);
+  activity.get(target)?.end();
+  activity.delete(target);
   try {
     running?.kill();
   } catch {
@@ -206,6 +209,7 @@ const tabOfPage = async (page: Page) => {
 
 async function fromTerminal(page: Page, channel: string, payload: any) {
   const running = shells.get(page.target);
+  if (channel === "term:write" || channel === "term:resize") activity.get(page.target)?.touch();
   if (channel === "term:write") return void running?.write(String(payload));
   if (channel === "term:resize") return void running?.resize(Math.max(20, payload.cols | 0), Math.max(5, payload.rows | 0));
   if (channel === "term:bell") return tellShell("tab:attention", await tabOfPage(page));
@@ -223,19 +227,18 @@ async function fromTerminal(page: Page, channel: string, payload: any) {
     env: { ...process.env, TERM_PROGRAM: "Aer", COLORTERM: "truecolor", AER_BROWSER: address, AER_TOKEN: token, PATH: data + path.delimiter + (process.env.PATH ?? ""), Path: data + path.delimiter + (process.env.Path ?? process.env.PATH ?? "") } as Record<string, string>,
   });
   shells.set(page.target, made);
+  const working = new TerminalActivity((on, ranFor) => tellShell("tab:working", { id: tab, working: on, ranFor }));
+  activity.set(page.target, working);
   made.onData(text => {
     if (shells.get(page.target) !== made) return;
     void evaluate(page, `aerTermIn("data", ${JSON.stringify(text)})`).catch(() => {});
     terminalOutput.set(page.target, ((terminalOutput.get(page.target) ?? "") + text).slice(-60000));
-    const now = Date.now();
-    if (now - (lastActivity.get(page.target) ?? 0) > 1000) {
-      lastActivity.set(page.target, now);
-      tellShell("tab:activity", tab);
-    }
+    working.output();
   });
   made.onExit(() => {
     if (shells.get(page.target) !== made) return;
     shells.delete(page.target);
+    working.end();
     void evaluate(page, `aerTermIn("exit")`).catch(() => {});
   });
   // A command given with the tab (an agent, say) is typed once, the first time its shell starts.

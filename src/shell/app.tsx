@@ -2,6 +2,7 @@ import { h, render } from "preact";
 import type * as preact from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ICONS } from "./icons";
+import { AGENT_MARKS } from "./agent-marks";
 import { AgentPanel } from "./agent";
 
 // "fav" tabs are shared by every space; "pin" and "tab" belong to one space.
@@ -17,7 +18,7 @@ type Tab = {
   agent?: string; // for a terminal started with a coding agent: the agent's name
   base?: string; // for a review: the commit the changes are measured from
   task?: { repo: string; path: string; branch: string; base: string }; // for an agent given a working copy of its own
-  busy?: boolean; // a terminal that is producing output
+  busy?: boolean; // a terminal with something working in it, as the engine judges
   wants?: boolean; // a terminal that rang for attention, or finished a long run, while out of sight
   seen?: number; // when it was last looked at, for putting idle tabs away
   byAgent?: boolean; // opened by an agent rather than by the person
@@ -44,8 +45,10 @@ type LoginOffer = { offer: string; host: string; user: string; update: boolean }
 type Folder = { id: string; name: string; spaceId: string; open: boolean; parent?: string };
 type Archived = { url: string; title: string; at: number };
 // An ordinary tab left alone this long is put away in the archive, where the command bar can still find it.
-type Settings = { search: "google" | "duckduckgo" | "bing" | "kagi"; archiveHours: number; pip: boolean; glance: boolean; block: boolean; little: boolean; sidebarWidth: number };
-const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, glance: true, block: true, little: true, sidebarWidth: 248 };
+// The layout: tabs in a sidebar or across the top, the sidebar on either
+// side, and the address in a bar of its own or at the head of the sidebar.
+type Settings = { search: "google" | "duckduckgo" | "bing" | "kagi"; archiveHours: number; pip: boolean; glance: boolean; block: boolean; little: boolean; sidebarWidth: number; tabs: "side" | "top"; side: "left" | "right"; address: "top" | "sidebar" };
+const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top" };
 type Drag = { id: string; label: string; x: number; y: number; width: number; drop: Drop | null };
 // What was under the pointer when the page was right-clicked.
 type PageMenu = { id: string; x: number; y: number; link: string; image: string; selection: string; editable: boolean; canCopy: boolean; canPaste: boolean; scroll: "aer" | "site" | "detected"; host: string; boosted: boolean };
@@ -77,7 +80,7 @@ declare const aer: {
   onShotHover(handler: (id: string) => void): () => void;
   onTint(handler: (tint: Tint | null) => void): () => void;
   setSidebarMode(mode: "shown" | "compact" | "peek"): void;
-  setSettings(settings: { search: string; pip: boolean; glance: boolean; block: boolean; little: boolean }): void;
+  setSettings(settings: { search: string; pip: boolean; glance: boolean; block: boolean; little: boolean; side: "left" | "right" }): void;
   setGlance(glance: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null): void;
   onGlance(handler: (link: { url: string; parentId: string }) => void): () => void;
   setPinned(ids: string[]): void;
@@ -96,7 +99,7 @@ declare const aer: {
   removeTask(repo: string, dir: string): Promise<{ error?: string }>;
   listAgents(): Promise<{ command: string; name: string }[]>;
   pickFolder(): Promise<string | null>;
-  onTabActivity(handler: (id: string) => void): () => void;
+  onTabWorking(handler: (change: { id: string; working: boolean; ranFor: number }) => void): () => void;
   onTabAttention(handler: (id: string) => void): () => void;
   getBoost(host: string): Promise<string>;
   setBoost(host: string, css: string): void;
@@ -125,6 +128,8 @@ declare const aer: {
   onNote(handler: (text: string) => void): () => void;
   setCompanion(companion: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null): void;
   onSplitFocus(handler: (id: string) => void): () => void;
+  onUpdateReady(handler: (stamp: string) => void): () => void;
+  restartToUpdate(): void;
 };
 
 // A strip of the page along each of its four edges, as small RGBA pictures.
@@ -204,6 +209,8 @@ function hostOf(url: string): string {
 }
 
 // A terminal or an agent, as against a web page: work that runs, not a place that is visited.
+// Work that ran at least this long is worth a mark when it ends out of sight.
+const LONG_RUN_MS = 6000;
 const isWork = (tab: Tab) => tab.url.startsWith("aer://terminal") || tab.url.startsWith("aer://window");
 const labelOf = (tab: Tab) => tab.name || tab.title || hostOf(tab.url) || "New tab";
 // A pinned tab that has wandered off the address it was pinned at.
@@ -222,6 +229,28 @@ function Glyph({ name, size = 17 }: { name: string; size?: number }) {
   const body = ICONS[name];
   if (!body) return null;
   return <svg class="glyph" aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={size > 15 ? 1.5 : 1.7} stroke-linecap="round" stroke-linejoin="round" dangerouslySetInnerHTML={{ __html: body }} />;
+}
+
+// A terminal wears the mark of the agent it was started with, or else a terminal's own.
+function WorkMark({ tab }: { tab: Tab }) {
+  const agent = tab.agent ? AGENT_MARKS[tab.agent] : undefined;
+  if (agent) return <svg class="mark agent-mark" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" dangerouslySetInnerHTML={{ __html: agent }} />;
+  // A window with a prompt in it, drawn to the mark's own 15 pixels so its lines stay crisp.
+  return (
+    <svg class="mark work-mark" aria-hidden="true" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="1.1" y="2.1" width="12.8" height="10.8" rx="2.6" />
+      <path d="M4.3 5.9 6.3 7.5 4.3 9.1M7.7 9.3h2.9" />
+    </svg>
+  );
+}
+
+// A site with no icon of its own gets its initial on a plain tile, the same for every site.
+function LetterMark({ tab }: { tab: Tab }) {
+  return (
+    <span class="mark letter">
+      <span>{(hostOf(tab.url) || labelOf(tab)).slice(0, 1).toUpperCase()}</span>
+    </span>
+  );
 }
 
 function App() {
@@ -429,9 +458,25 @@ function App() {
   function placePicker(el: HTMLDivElement | null) {
     if (!el) return;
     const side = asideRef.current!.getBoundingClientRect();
-    el.style.left = side.left + 6 + "px";
-    el.style.width = Math.min(side.width - 12, 236) + "px";
-    el.style.bottom = window.innerHeight - side.bottom + 34 + "px";
+    if (strip) {
+      // Hung under the row of tabs: settings at its far end, where their button is.
+      el.style.width = "236px";
+      el.style.left = (el.classList.contains("settings") ? side.right - 242 : side.left + 6) + "px";
+      el.style.top = side.bottom + 2 + "px";
+      el.style.bottom = "auto";
+      el.style.maxHeight = window.innerHeight - side.bottom - 14 + "px";
+      el.style.overflowY = "auto";
+      el.style.transformOrigin = "20px 0";
+    } else {
+      el.style.left = Math.max(6, Math.min(side.left + 6, window.innerWidth - 242)) + "px";
+      el.style.width = Math.min(side.width - 12, 236) + "px";
+      el.style.top = "auto";
+      el.style.bottom = window.innerHeight - side.bottom + 34 + "px";
+      // Settings have grown past a short window's height: the pane scrolls rather than run off the top.
+      el.style.maxHeight = side.bottom - 42 + "px";
+      el.style.overflowY = "auto";
+      el.style.transformOrigin = "";
+    }
     if (!el.contains(document.activeElement)) el.focus();
   }
   useEffect(() => {
@@ -452,6 +497,8 @@ function App() {
   const findRef = useRef<HTMLInputElement>(null);
   const [asks, setAsks] = useState<{ ask: string; host: string; what: string }[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  // The stamp of a newer build waiting for a restart.
+  const [update, setUpdate] = useState<string | null>(null);
   const [downloads, setDownloads] = useState<Download[]>([]);
   const [suggest, setSuggest] = useState<Entry[]>([]);
   function closeFind() {
@@ -483,6 +530,7 @@ function App() {
         clearTimeout(noteTimer);
         noteTimer = window.setTimeout(() => setNote(null), 1100);
       }),
+      aer.onUpdateReady(setUpdate),
     ];
     return () => off.forEach(stop => stop());
   }, []);
@@ -505,9 +553,23 @@ function App() {
   function dropAt(x: number, y: number, id: string): Drop | null {
     const aside = asideRef.current!;
     const box = aside.getBoundingClientRect();
-    if (x < box.left - 40 || x > box.right + 40 || y < box.top || y > box.bottom) return null;
     const others = (selector: string) =>
       [...aside.querySelectorAll<HTMLElement>(selector)].filter(el => el.dataset.id !== id).map(el => ({ id: el.dataset.id!, r: el.getBoundingClientRect() }));
+    if (strip) {
+      // Across the top the groups follow one another along the row, so only x tells them apart.
+      if (y < box.top - 30 || y > box.bottom + 30 || x < box.left || x > box.right) return null;
+      const before = (selector: string) => others(selector).find(({ r }) => x < r.left + r.width / 2)?.id ?? null;
+      const favEnd = aside.querySelector(".favs")?.getBoundingClientRect().right;
+      if (favEnd !== undefined && x < favEnd + 3) return { kind: "fav", beforeId: before(".fav") };
+      for (const head of aside.querySelectorAll<HTMLElement>(".folder-row")) {
+        const r = head.getBoundingClientRect();
+        if (x >= r.left && x <= r.right) return { kind: "pin", beforeId: null, folder: head.dataset.folder };
+      }
+      const pinEnd = aside.querySelector(".pinned")?.getBoundingClientRect().right;
+      const along: Kind = pinEnd !== undefined && x < pinEnd + 4 ? "pin" : "tab";
+      return { kind: along, beforeId: before(along === "pin" ? ".pinned .tab" : ".today .tab") };
+    }
+    if (x < box.left - 40 || x > box.right + 40 || y < box.top || y > box.bottom) return null;
     const favZone = aside.querySelector(".favs")?.getBoundingClientRect();
     if (favZone && y < favZone.bottom + 3) {
       const hit = others(".fav").find(({ r }) => y < r.top || (y < r.bottom && x < r.left + r.width / 2));
@@ -712,6 +774,12 @@ function App() {
     if (next) switchSpace(next.id);
   }
 
+  // A mouse's wheel turns only one way; across the top that way is along the row of tabs.
+  function scrollStrip(event: WheelEvent) {
+    const row = asideRef.current?.querySelector(".today");
+    if (row && Math.abs(event.deltaY) > Math.abs(event.deltaX)) row.scrollLeft += event.deltaY;
+  }
+
   const patch = (id: string, change: Partial<Tab>) => setTabs(list => list.map(t => (t.id === id ? { ...t, ...change } : t)));
 
   // The tabs you can reach in the current space, in sidebar order.
@@ -844,9 +912,32 @@ function App() {
     setAgentHand({ text, send, n: Date.now() });
   };
   const set = (change: Partial<Settings>) => setSettings(now => ({ ...now, ...change }));
+  // Put away, the sidebar is the same in every layout: the bar on top, and a list that peeks out from the side.
+  const strip = settings.tabs === "top" && sidebar;
+  const sideRight = settings.side === "right" && !strip;
+  const barSide = settings.address === "sidebar" && sidebar && !strip;
   useEffect(() => {
-    if (ready) aer.setSettings({ search: settings.search, pip: settings.pip, glance: settings.glance, block: settings.block, little: settings.little });
-  }, [settings.search, settings.pip, settings.glance, settings.block, settings.little, ready]);
+    if (ready) aer.setSettings({ search: settings.search, pip: settings.pip, glance: settings.glance, block: settings.block, little: settings.little, side: settings.side });
+  }, [settings.search, settings.pip, settings.glance, settings.block, settings.little, settings.side, ready]);
+  // A change of layout can move the page without resizing it, which nothing else would report.
+  useEffect(() => sendLayout(), [strip, sideRight, barSide]);
+  // Across the top a menu or a picker has no sidebar to stay within, so the
+  // page is a still picture for as long as one is open. The thaw waits for the
+  // freeze, or a menu closed at once would leave the page hidden.
+  const stripOverlay = strip && ((!!menu && !menu.anywhere) || settingsOpen || picking !== null);
+  const stripFreeze = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    if (stripOverlay && !stripFreeze.current && !state.current.bar && !peekFrozen.current && !glanceRef.current) stripFreeze.current = freeze(true);
+    else if (!stripOverlay && stripFreeze.current) {
+      const frozen = stripFreeze.current;
+      stripFreeze.current = null;
+      void frozen.then(() => !state.current.bar && !peekFrozen.current && thaw());
+    }
+  }, [stripOverlay]);
+  // The tab in front is kept in view as the row of tabs scrolls.
+  useEffect(() => {
+    if (strip && activeId) asideRef.current?.querySelector(`.today .tab[data-id="${activeId}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [strip, activeId]);
 
   // A glance: a link followed out of a pinned tab opens in a page floating
   // over a still picture of that tab, to be kept as a tab of its own or put away.
@@ -975,33 +1066,21 @@ function App() {
     if (roomTried.current !== activeId) roomTried.current = null;
   }, [activeId]);
 
-  // The agents installed here, and what the terminals are up to: one that is
-  // producing output is busy; one that rings, or goes quiet after a long run
-  // while out of sight, wants attention until it is looked at.
+  // The agents installed here, and what the terminals are up to. The engine
+  // says when one is working; one that rings, or finishes a long run, while
+  // out of sight wants attention until it is looked at.
   const [agents, setAgents] = useState<{ command: string; name: string }[]>([]);
   useEffect(() => void aer.listAgents().then(setAgents), []);
   useEffect(() => {
-    const quiet = new Map<string, number>();
-    const since = new Map<string, number>();
+    // Either half of a split is in sight, not only the one with the focus.
+    const inSight = (id: string) => state.current.activeId === id || (!!state.current.split?.includes(id) && !!state.current.activeId && state.current.split.includes(state.current.activeId));
     const off = [
-      aer.onTabActivity(id => {
-        const tab = state.current.tabs.find(t => t.id === id);
-        if (!tab) return;
-        if (!tab.busy) {
-          since.set(id, Date.now());
-          patch(id, { busy: true });
-        }
-        clearTimeout(quiet.get(id));
-        quiet.set(
-          id,
-          window.setTimeout(() => {
-            const long = Date.now() - (since.get(id) ?? Date.now()) > 6000;
-            patch(id, { busy: false, ...(long && state.current.activeId !== id ? { wants: true } : {}) });
-          }, 2600),
-        );
+      aer.onTabWorking(({ id, working, ranFor }) => {
+        if (!state.current.tabs.some(t => t.id === id)) return;
+        patch(id, { busy: working, ...(!working && ranFor > LONG_RUN_MS && !inSight(id) ? { wants: true } : {}) });
       }),
       aer.onTabAttention(id => {
-        if (state.current.activeId !== id) patch(id, { wants: true });
+        if (!inSight(id)) patch(id, { wants: true });
       }),
     ];
     return () => off.forEach(stop => stop());
@@ -1072,9 +1151,9 @@ function App() {
   }
   function dragSidebar(event: PointerEvent) {
     const grip = event.currentTarget as HTMLElement;
-    const left = asideRef.current!.getBoundingClientRect().left;
+    const { left, right } = asideRef.current!.getBoundingClientRect();
     grip.setPointerCapture(event.pointerId);
-    const move = (e: PointerEvent) => set({ sidebarWidth: Math.round(Math.min(420, Math.max(200, e.clientX - left))) });
+    const move = (e: PointerEvent) => set({ sidebarWidth: Math.round(Math.min(420, Math.max(200, sideRight ? right - e.clientX : e.clientX - left))) });
     const up = () => {
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("pointerup", up);
@@ -1600,24 +1679,12 @@ function App() {
           ) : (
             <button class="tab-title" role="tab" title={tab.title} aria-selected={tab.id === activeId} onClick={e => pick(e, tab)} onDblClick={() => setRenamingTab(tab.id)}>
               {/* The site's own mark, or its initial in a small outlined tile. */}
-              {isWork(tab) ? (
-                <span class="mark work-mark">
-                  <Icon d="M3 3.5 5.8 6 3 8.5M6.8 8.5h2.4" />
-                </span>
-              ) : tab.favicon ? (
-                <img class="mark" src={tab.favicon} alt="" draggable={false} onError={() => patch(tab.id, { favicon: "" })} />
-              ) : (
-                <span class="mark letter">
-                  <span>{(hostOf(tab.url) || labelOf(tab)).slice(0, 1).toUpperCase()}</span>
-                </span>
-              )}
+              {isWork(tab) ? <WorkMark tab={tab} /> : tab.favicon ? <img class="mark" src={tab.favicon} alt="" draggable={false} onError={() => patch(tab.id, { favicon: "" })} /> : <LetterMark tab={tab} />}
               {isWork(tab) ? (
                 <span class="tab-name">
                   <span class="work-name">{tab.name || tab.agent || labelOf(tab)}</span>
-                  {/* Where it is working, and what it is up to. */}
-                  <span class="work-sub">
-                    {[tab.name && tab.agent, tab.task?.branch ?? (tab.cwd ? tab.cwd.split(/[\/]/).pop() : null), tab.url.startsWith("aer://window") ? "attached program" : !tab.loaded ? "asleep" : tab.wants ? "wants you" : tab.busy ? "working" : "idle"].filter(Boolean).join(" · ")}
-                  </span>
+                  {/* Where it is working, first, as the row is short. What it is doing is the ring at its end. */}
+                  <span class="work-sub">{[tab.task?.branch ?? (tab.cwd ? tab.cwd.split(/[\\/]/).pop() : null), tab.name && tab.agent, tab.url.startsWith("aer://window") ? "attached program" : !tab.loaded ? "asleep" : null].filter(Boolean).join(" · ")}</span>
                 </span>
               ) : (
                 <span class="tab-name">{labelOf(tab)}</span>
@@ -1670,109 +1737,122 @@ function App() {
 
   // One slim bar across the top of the window: page controls on the left, the
   // address in the middle, window buttons on the right.
-  const top = (
-    <header class="top">
-      <div class="nav">
-        <button title={sidebar ? "Hide sidebar" : "Show sidebar"} aria-label={sidebar ? "Hide sidebar" : "Show sidebar"} onClick={() => setSidebar(shown => !shown)}>
-          <Icon d="M2.5 2.5h7v7h-7zM5 2.5v7" />
+  const navEl = (
+    <div class="nav">
+      <button title={sidebar ? "Hide sidebar" : "Show sidebar"} aria-label={sidebar ? "Hide sidebar" : "Show sidebar"} onClick={() => setSidebar(shown => !shown)}>
+        <Icon d="M2.5 2.5h7v7h-7zM5 2.5v7" />
+      </button>
+      <button title="Back" aria-label="Back" disabled={!active?.canGoBack} onClick={() => active && aer.command(active.id, "back")}>
+        <Icon d="M7.5 2.5 4 6l3.5 3.5" />
+      </button>
+      <button title="Forward" aria-label="Forward" disabled={!active?.canGoForward} onClick={() => active && aer.command(active.id, "forward")}>
+        <Icon d="M4.5 2.5 8 6 4.5 9.5" />
+      </button>
+      <button title="Reload" aria-label="Reload" disabled={!active} onClick={() => active && aer.command(active.id, "reload")}>
+        <Icon d="M9.5 6a3.5 3.5 0 1 1-1.1-2.5M9.5 2.5v2h-2" />
+      </button>
+    </div>
+  );
+  // Whatever the bar has to say: a question, find in page, a note, or else the address.
+  const addressEl = glance && !asks.length ? (
+      <div class="ask" role="group" aria-label="Peek">
+        <span class="ask-text">Peek · {hostOf(glance.url)}</span>
+        <button onClick={() => closeGlance(true)}>Open as tab</button>
+        <button onClick={() => closeGlance(false)}>Close</button>
+      </div>
+    ) : loginOffers.length > 0 && !asks.length ? (
+      <div class="ask" role="alertdialog" aria-label="Save password">
+        <span class="ask-text">
+          {loginOffers[0].update ? "Update" : "Save"} password{loginOffers[0].user ? " for " + loginOffers[0].user : ""} on {loginOffers[0].host.replace(/^www\./, "")}?
+        </span>
+        <button onClick={() => answerLogin(true)}>{loginOffers[0].update ? "Update" : "Save"}</button>
+        <button onClick={() => answerLogin(false)}>Not now</button>
+      </div>
+    ) : asks.length > 0 ? (
+      <div class="ask" role="alertdialog" aria-label="Permission request">
+        <span class="ask-text">
+          {asks[0].host} wants to {WANTS[asks[0].what] ?? "use " + asks[0].what}
+        </span>
+        <button onClick={() => answer(true)}>Allow</button>
+        <button onClick={() => answer(false)}>Block</button>
+      </div>
+    ) : find ? (
+      <div class="find" role="search">
+        <input
+          ref={findRef}
+          value={find.text}
+          spellcheck={false}
+          aria-label="Find in page"
+          placeholder="Find in page"
+          onInput={e => {
+            const text = (e.target as HTMLInputElement).value;
+            setFind({ text, matches: 0, active: 0 });
+            if (active) aer.find(active.id, text, true, true);
+          }}
+          onKeyDown={e => {
+            if (e.key === "Escape") closeFind();
+            if (e.key === "Enter" && active && find.text) aer.find(active.id, find.text, !e.shiftKey, false);
+          }}
+        />
+        <span class="find-count">{find.text ? find.active + " of " + find.matches : ""}</span>
+        <button title="Previous" aria-label="Previous match" disabled={!find.matches} onClick={() => active && aer.find(active.id, find.text, false, false)}>
+          <Icon d="M2.5 7.5 6 4l3.5 3.5" />
         </button>
-        <button title="Back" aria-label="Back" disabled={!active?.canGoBack} onClick={() => active && aer.command(active.id, "back")}>
-          <Icon d="M7.5 2.5 4 6l3.5 3.5" />
+        <button title="Next" aria-label="Next match" disabled={!find.matches} onClick={() => active && aer.find(active.id, find.text, true, false)}>
+          <Icon d="M2.5 4.5 6 8l3.5-3.5" />
         </button>
-        <button title="Forward" aria-label="Forward" disabled={!active?.canGoForward} onClick={() => active && aer.command(active.id, "forward")}>
-          <Icon d="M4.5 2.5 8 6 4.5 9.5" />
-        </button>
-        <button title="Reload" aria-label="Reload" disabled={!active} onClick={() => active && aer.command(active.id, "reload")}>
-          <Icon d="M9.5 6a3.5 3.5 0 1 1-1.1-2.5M9.5 2.5v2h-2" />
+        <button title="Close" aria-label="Close find" onClick={closeFind}>
+          <Icon d="M3 3l6 6M9 3l-6 6" />
         </button>
       </div>
-      {glance && !asks.length ? (
-        <div class="ask" role="group" aria-label="Peek">
-          <span class="ask-text">Peek · {hostOf(glance.url)}</span>
-          <button onClick={() => closeGlance(true)}>Open as tab</button>
-          <button onClick={() => closeGlance(false)}>Close</button>
-        </div>
-      ) : loginOffers.length > 0 && !asks.length ? (
-        <div class="ask" role="alertdialog" aria-label="Save password">
-          <span class="ask-text">
-            {loginOffers[0].update ? "Update" : "Save"} password{loginOffers[0].user ? " for " + loginOffers[0].user : ""} on {loginOffers[0].host.replace(/^www\./, "")}?
-          </span>
-          <button onClick={() => answerLogin(true)}>{loginOffers[0].update ? "Update" : "Save"}</button>
-          <button onClick={() => answerLogin(false)}>Not now</button>
-        </div>
-      ) : asks.length > 0 ? (
-        <div class="ask" role="alertdialog" aria-label="Permission request">
-          <span class="ask-text">
-            {asks[0].host} wants to {WANTS[asks[0].what] ?? "use " + asks[0].what}
-          </span>
-          <button onClick={() => answer(true)}>Allow</button>
-          <button onClick={() => answer(false)}>Block</button>
-        </div>
-      ) : find ? (
-        <div class="find" role="search">
-          <input
-            ref={findRef}
-            value={find.text}
-            spellcheck={false}
-            aria-label="Find in page"
-            placeholder="Find in page"
-            onInput={e => {
-              const text = (e.target as HTMLInputElement).value;
-              setFind({ text, matches: 0, active: 0 });
-              if (active) aer.find(active.id, text, true, true);
-            }}
-            onKeyDown={e => {
-              if (e.key === "Escape") closeFind();
-              if (e.key === "Enter" && active && find.text) aer.find(active.id, find.text, !e.shiftKey, false);
-            }}
-          />
-          <span class="find-count">{find.text ? find.active + " of " + find.matches : ""}</span>
-          <button title="Previous" aria-label="Previous match" disabled={!find.matches} onClick={() => active && aer.find(active.id, find.text, false, false)}>
-            <Icon d="M2.5 7.5 6 4l3.5 3.5" />
+    ) : note ? (
+      <div class="address note">{note}</div>
+    ) : (
+      <button class={"address" + (active?.loading ? " loading" : "")} title={active?.url || undefined} onClick={() => openBar(active ? "edit" : "new")}>
+        {/* Keyed by what it says, so a new address fades in instead of snapping. */}
+        <span key={active?.url ? hostOf(active.url) || active.url : ""} class="address-text">
+          {active?.url ? hostOf(active.url) || active.url : "Search or enter address"}
+        </span>
+      </button>
+    );
+  const captionEl = (
+    <div class="caption">
+      {h("browser-action-list", { class: "actions", alignment: "bottom right" })}
+      <button class={agentOpen ? "on" : ""} title={"Agent (" + MOD + "E)"} aria-label="Agent" aria-pressed={agentOpen} onClick={() => setAgentOpen(open => !open)}>
+        <Glyph name="spark" size={14} />
+      </button>
+      {/* A Mac window keeps its own three buttons, at the other end. */}
+      {!ON_MAC && (
+        <>
+          <button title="Minimise" aria-label="Minimise window" onClick={() => aer.windowControl("minimise")}>
+            <Icon d="M2.5 6h7" />
           </button>
-          <button title="Next" aria-label="Next match" disabled={!find.matches} onClick={() => active && aer.find(active.id, find.text, true, false)}>
-            <Icon d="M2.5 4.5 6 8l3.5-3.5" />
+          <button title="Maximise" aria-label="Maximise window" onClick={() => aer.windowControl("maximise")}>
+            <Icon d="M3 3h6v6H3z" />
           </button>
-          <button title="Close" aria-label="Close find" onClick={closeFind}>
+          <button class="close" title="Close" aria-label="Close window" onClick={() => aer.windowControl("close")}>
             <Icon d="M3 3l6 6M9 3l-6 6" />
           </button>
-        </div>
-      ) : note ? (
-        <div class="address note">{note}</div>
-      ) : (
-        <button class={"address" + (active?.loading ? " loading" : "")} title={active?.url || undefined} onClick={() => openBar(active ? "edit" : "new")}>
-          {/* Keyed by what it says, so a new address fades in instead of snapping. */}
-          <span key={active?.url ? hostOf(active.url) || active.url : ""} class="address-text">
-            {active?.url ? hostOf(active.url) || active.url : "Search or enter address"}
-          </span>
-        </button>
+        </>
       )}
-      <div class="caption">
-        {h("browser-action-list", { class: "actions", alignment: "bottom right" })}
-        <button class={agentOpen ? "on" : ""} title={"Agent (" + MOD + "E)"} aria-label="Agent" aria-pressed={agentOpen} onClick={() => setAgentOpen(open => !open)}>
-          <Glyph name="spark" size={14} />
-        </button>
-        {/* A Mac window keeps its own three buttons, at the other end. */}
-        {!ON_MAC && (
-          <>
-            <button title="Minimise" aria-label="Minimise window" onClick={() => aer.windowControl("minimise")}>
-              <Icon d="M2.5 6h7" />
-            </button>
-            <button title="Maximise" aria-label="Maximise window" onClick={() => aer.windowControl("maximise")}>
-              <Icon d="M3 3h6v6H3z" />
-            </button>
-            <button class="close" title="Close" aria-label="Close window" onClick={() => aer.windowControl("close")}>
-              <Icon d="M3 3l6 6M9 3l-6 6" />
-            </button>
-          </>
-        )}
-      </div>
+    </div>
+  );
+  // One slim bar across the top of the window. With the address in the
+  // sidebar only the window's own buttons are left in it, and a Mac, which
+  // keeps those elsewhere, has no bar at all.
+  const top = !barSide ? (
+    <header class="top">
+      {navEl}
+      {addressEl}
+      {captionEl}
     </header>
+  ) : ON_MAC ? null : (
+    <header class="top">{captionEl}</header>
   );
 
   return (
     <div
-      class={"window" + (sidebar ? "" : peek ? " compact peek" : " compact") + (agentOpen ? " with-agent" : "") + (ON_MAC ? " mac" : "")}
+      class={"window" + (sidebar ? "" : peek ? " compact peek" : " compact") + (agentOpen ? " with-agent" : "") + (ON_MAC ? " mac" : "") + (strip ? " tabs-top" : "") + (sideRight ? " side-right" : "") + (barSide ? " bar-side" : "")}
       onContextMenuCapture={(e: MouseEvent) => {
         e.preventDefault();
         pointer.current = { x: e.clientX, y: e.clientY };
@@ -1815,7 +1895,16 @@ function App() {
       {top}
       {agentOpen && <AgentPanel activeId={activeId} hand={agentHand} onClose={() => setAgentOpen(false)} />}
       {!sidebar && !peek && <button class="edge" title="Show sidebar" aria-label="Show sidebar" onMouseEnter={() => startPeek()} onClick={() => setSidebar(true)} />}
-      <aside class="sidebar" ref={asideRef} onMouseLeave={() => peek && !dragging.current && endPeek()} onWheel={swipeSpaces}>
+      <aside class="sidebar" ref={asideRef} onMouseLeave={() => peek && !dragging.current && endPeek()} onWheel={strip ? scrollStrip : swipeSpaces}>
+        {barSide && (
+          <div class="side-bar">
+            <div class="side-bar-row">
+              {navEl}
+              {ON_MAC && captionEl}
+            </div>
+            {addressEl}
+          </div>
+        )}
         {renaming ? (
           <input
             class="space-name"
@@ -1853,7 +1942,7 @@ function App() {
                 onClick={() => !dragging.current && activate(tab.id)}
                 onContextMenu={() => tabMenu(tab)}
               >
-                {tab.favicon ? <img src={tab.favicon} alt="" width="18" height="18" draggable={false} onError={() => patch(tab.id, { favicon: "" })} /> : <span>{labelOf(tab).slice(0, 1).toUpperCase()}</span>}
+                {tab.favicon ? <img src={tab.favicon} alt="" width="18" height="18" draggable={false} onError={() => patch(tab.id, { favicon: "" })} /> : <LetterMark tab={tab} />}
               </button>
             ))}
             {favs.length === 0 && <span class="slot">Favourites</span>}
@@ -1950,7 +2039,13 @@ function App() {
           <button class="space-add" aria-label="New space" onClick={addSpace}>
             <Icon d="M6 2.5v7M2.5 6h7" />
           </button>
-          <span class="build" title="The build of Aer that is running">{__AER_BUILD__}</span>
+          {update ? (
+            <button class="build update" title={"Build " + update + " is ready. Restarting closes terminals and agents that are running."} onClick={() => aer.restartToUpdate()}>
+              Restart to update
+            </button>
+          ) : (
+            <span class="build" title="The build of Aer that is running">{__AER_BUILD__}</span>
+          )}
           <button
             class="space-add"
             title="Settings"
@@ -2000,6 +2095,9 @@ function App() {
                 ["Links out of pinned tabs open as a peek", "glance", [[true, "On"], [false, "Off"]]],
                 ["Links from other apps open in", "little", [[true, "A small window"], [false, "A tab"]]],
                 ["Appearance", "theme", [["light", "Light"], ["dark", "Dark"], ["black", "Black"], ["auto", "Auto"]]],
+                ["Tabs", "tabs", [["side", "In a sidebar"], ["top", "Across the top"]]],
+                ["Sidebar on the", "side", [["left", "Left"], ["right", "Right"]]],
+                ["Address", "address", [["top", "In a bar on top"], ["sidebar", "In the sidebar"]]],
               ] as [string, string, [string | number | boolean, string][]][]
             ).map(([label, key, options]) => (
               <div key={key} class="setting" role="group" aria-label={label}>
