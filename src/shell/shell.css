@@ -3271,32 +3271,31 @@ img.live-art {
 
 .live-picture {
   position: relative;
-  height: 134px;
-  overflow: hidden;
+  height: 92px;
+  display: grid;
+  place-items: center;
 }
 
-/* A picture is shown whole. What it leaves empty is filled with itself, out of focus. */
 .live-picture img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.live-picture .live-behind {
+  height: 68px;
+  max-width: calc(100% - 22px);
   object-fit: cover;
-  scale: 1.25;
-  filter: blur(16px) saturate(1.2);
-  opacity: 0.75;
+  border-radius: 5px;
 }
 
 .live-picture.call {
+  height: 134px;
+  overflow: hidden;
   background: color-mix(in srgb, var(--ink) 8%, transparent);
 }
 
 .live-picture.call img {
-  object-fit: cover;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  border-radius: 0;
 }
 
 .live-corner {
@@ -3307,13 +3306,33 @@ img.live-art {
   height: 28px;
   display: grid;
   place-items: center;
+  border: 1px solid transparent;
   border-radius: 8px;
-  color: #16191b;
-  background: rgba(255, 255, 255, 0.86);
+  color: var(--ink);
 }
 
 .live-corner:hover {
-  background: #fff;
+  border-color: var(--stroke);
+}
+
+/*
+ * What a card is about, on a small ledge of paper that comes out over its
+ * lines (ledge.ts). Every drawing is as tall as the tallest, and empty below.
+ */
+.ledge {
+  position: relative;
+  overflow: hidden;
+}
+
+.ledge canvas {
+  display: block;
+}
+
+/* The picture has gone up there, and is not shown twice. The words begin where the scrubber does. */
+.live-card.open:has(> .live-fold > :is(.ledge, .live-picture:not(.call))) img.live-art {
+  width: 5px;
+  margin-right: -9px;
+  opacity: 0;
 }
 
 .live-scrub {
@@ -3394,7 +3413,8 @@ img.live-art {
   height: 0;
   overflow: hidden;
   opacity: 0;
-  padding: 0 11px 0 34px;
+  --inset: 34px;
+  padding: 0 11px 0 var(--inset);
   font-size: 12px;
   color: var(--ink-soft);
 }
@@ -3402,6 +3422,15 @@ img.live-art {
 .tab.open .panel {
   height: auto;
   opacity: 1;
+}
+
+/* The drawing is as wide as the card and its ledge as wide as the words, and its shadow ends just over the first line. */
+.panel > .ledge {
+  margin: -2px -11px -2px calc(-1 * var(--inset));
+}
+
+.panel-line.on > :first-child {
+  color: var(--ink);
 }
 
 .panel > :last-child {
@@ -3602,7 +3631,7 @@ img.live-art {
 }
 
 .fav-panel .panel {
-  padding: 0 11px;
+  --inset: 11px;
 }
 
 .fav-panel.open .panel > :first-child {
@@ -3663,6 +3692,21 @@ img.live-art {
       margin 300ms var(--settle),
       opacity 180ms ease,
       border-color 140ms ease;
+  }
+
+  img.live-art {
+    transition:
+      width 300ms var(--settle),
+      margin 300ms var(--settle),
+      opacity 140ms ease;
+  }
+
+  /* A panel is made as it is first opened, and grows out of its row then too, or on from the one before it. */
+  .tab.open .panel {
+    @starting-style {
+      height: var(--from, 0);
+      opacity: 0;
+    }
   }
 
   /* A card arrives as it leaves: out of nothing, at its own place in the row of them. */

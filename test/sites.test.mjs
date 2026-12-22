@@ -9,7 +9,7 @@ const load = async (path, again = "") => {
   const { outputFiles } = await build({ entryPoints: [path], bundle: true, write: false, format: "esm", platform: "node", jsx: "automatic", jsxImportSource: "preact", logLevel: "error" });
   return import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text + "\n//" + again).toString("base64"));
 };
-const [mail, kit, github, calendars, shops, journeys, news, index, ics, host, cards] = await Promise.all(["src/sites/mail.ts", "src/sites/kit.ts", "src/sites/github.ts", "src/sites/calendar.ts", "src/sites/shops.ts", "src/sites/journeys.ts", "src/sites/news.ts", "src/sites/index.ts", "src/host/calendar.ts", "src/host/sites.ts", "src/shell/cards.tsx"].map(path => load(path)));
+const [mail, kit, github, calendars, shops, journeys, figures, news, index, ics, host, cards, ledge] = await Promise.all(["src/sites/mail.ts", "src/sites/kit.ts", "src/sites/github.ts", "src/sites/calendar.ts", "src/sites/shops.ts", "src/sites/journeys.ts", "src/sites/figures.ts", "src/sites/news.ts", "src/sites/index.ts", "src/host/calendar.ts", "src/host/sites.ts", "src/shell/cards.tsx", "src/shell/ledge.ts"].map(path => load(path)));
 
 const MINUTE = 60_000;
 
@@ -89,9 +89,21 @@ test("a flight is told by the clocks of each place, and only what matters about 
   assert.deepEqual([down.tag, down.state, down.follow, down.live, down.lines[0][1]], ["landed", "wants", false, undefined, "Landed"]);
   const off = told({ cancelled: true });
   assert.deepEqual([off.tag, off.state, off.live, off.lines.length], ["cancelled", "wants", undefined, 2]);
+  // Its model stands at the gate until it is up, falls short of the end until it is down, and is not there for one that goes elsewhere.
+  assert.deepEqual([leaving, told({}, "13:30"), flying, told(up, "21:10"), down, off, told({ ...up, diverted: true }, "17:20")].map(r => r.model?.at), [0, 0, 0.5, 0.97, 1, undefined, undefined]);
   // With the page's data goes everything around it, and a page without any says nothing.
   assert.equal(journeys.flightIn(`<p>}</p><script>var trackpollBootstrap = ${JSON.stringify({ flights: { "BAW117-1": flight({}) } })};</script><script>var other = {};</script>`).iataIdent, "BA117");
   assert.equal(journeys.flightIn("<p>No such flight</p>"), null);
+});
+
+test("a parcel is as far along as its carrier's words put it", () => {
+  for (const [text, at] of [["Delivered", 1], ["Delivered, front door", 1], ["Out for delivery", 0.85], ["Arriving today by 9 PM", 0.85], ["Label created, not yet in system", 0.08], ["Preparing your order", 0.08], ["In transit to next facility", 0.45], ["Departed Köln", 0.45], ["Zugestellt", undefined]]) assert.equal(journeys.stageOf(text), at, text);
+});
+
+test("the sky is known by the name of its picture, an hour by how it is written, and the sun by the hour", () => {
+  for (const [name, sky] of [["Sunny", "clear"], ["Clear Night", "clear"], ["Mostly Clear Day", "some"], ["Partly Cloudy Night", "some"], ["Mostly Cloudy", "clouds"], ["Cloudy", "clouds"], ["Fog", "clouds"], ["Light Rain", "rain"], ["Scattered Thunderstorms", "rain"], ["Rain and Snow", "snow"], ["Snow Showers", "snow"], ["Icy", "snow"], ["Not Available", undefined], ["", undefined]]) assert.equal(figures.skyOf(name), sky, name);
+  for (const [text, hour] of [["4 pm", 16], ["12 am", 0], ["12 pm", 12], ["7:21 am", 7.35], ["4:54 pm", 16.9], ["16:00", 16], ["9", 9]]) assert.equal(figures.hourOf(text), hour, text);
+  for (const [hour, day, part] of [[7, true, 0], [12, true, 0.5], [17, false, 0], [24, false, 0.5], [3.5, false, 0.75]]) assert.deepEqual(ledge.course(hour, [7, 17]), { day, part }, String(hour));
 });
 
 test("two addresses are one page when they name the same thing", () => {
@@ -243,6 +255,17 @@ test("what a page says is cut to size, and only addresses of the web are passed 
   assert.equal(host.tidy({ follow: "z".repeat(300) }).follow.length, 120);
   for (const [given, kept] of [[true, true], [false, false], ["", undefined], [undefined, undefined], [null, undefined], [1, true]]) assert.equal(host.tidy({ follow: given }).follow, kept, String(given));
   assert.equal(host.tidy("text"), null);
+});
+
+test("a model is passed on only if it can be drawn from what it says", () => {
+  const model = raw => host.tidy({ site: "a", model: raw }).model;
+  assert.deepEqual(model({ on: "parcel", at: 0.5, more: "no" }), { on: "parcel", at: 0.5 });
+  for (const at of [-0.1, 1.1, NaN, "0.5", null, undefined]) assert.equal(model({ on: "flight", at }), undefined, String(at));
+  const sky = { on: "weather", hours: [[9.5, "some"], [12, "rain"]], sun: [7.3, 16.9] };
+  assert.deepEqual(model(sky), sky);
+  assert.equal(model({ ...sky, hours: Array(20).fill([9, "clear"]) }).hours.length, 8);
+  for (const wrong of [{ hours: [] }, { hours: "noon" }, { hours: [null] }, { hours: [[25, "some"]] }, { hours: [[9.5, "some"], [12, "frogs"]] }, { sun: [16.9, 7.3] }, { sun: [7.3] }, { sun: 7.3 }, { on: "boat" }]) assert.equal(model({ ...sky, ...wrong }), undefined, JSON.stringify(wrong));
+  assert.equal(model("flight"), undefined);
 });
 
 // What stands at the foot of the sidebar.

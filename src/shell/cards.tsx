@@ -5,10 +5,11 @@
 // foot of the sidebar for what is under way, a panel under a tab's row for
 // what its page has to say, and a word at the row's end.
 import type * as preact from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Pull } from "../sites/github";
 import { accountOf, bare, clock, gist } from "../sites/kit";
-import type { Act, Choice, Live as Thing, Meeting, Report } from "../sites/types";
+import type { Act, Choice, Live as Thing, Meeting, Model, Report } from "../sites/types";
+import { ledgesReady, Stage, tallOf, type Subject } from "./ledge";
 
 // What a tab's page may let the shell do. `seconds` goes with the seeking ones:
 // the place to go to for seek-to and scrub-to, and how far for the other two.
@@ -149,6 +150,8 @@ export function useSites(tabs: Tab[], peek: string | undefined, apart: (tab: Tab
         if (report) kept.reports.set(id, report);
         else kept.reports.delete(id);
         if (report?.trail) kept.trails.set(id, report);
+        // Before the pointer gets there.
+        if (report?.model) ledgesReady();
         if ((before?.state === "busy" && report?.state !== "busy") || (report?.state === "wants" && before?.state !== "wants")) ended(id);
         // Asked something new, it no longer wants a look for what it said before.
         if (report?.state === "busy" && before?.state !== "busy") latest.current.callOff(id);
@@ -160,6 +163,7 @@ export function useSites(tabs: Tab[], peek: string | undefined, apart: (tab: Tab
           const now = Date.now();
           kept.media.set(id, { ...media, at: now, paused: media.playing ? undefined : (before?.paused ?? now) });
           kept.before.delete(id);
+          if (media.artwork) ledgesReady();
         } else {
           kept.media.delete(id);
           if (before?.controllable && before.playing) kept.before.set(id, before);
@@ -320,7 +324,64 @@ function Art({ picture, tab, code }: { picture?: string; tab?: Tab; code?: boole
   return <span class="live-art">{code ? <Glyph name="key" /> : tab?.favicon ? <img src={tab.favicon} alt="" width="17" height="17" draggable={false} /> : <span class="live-initial">{(tab ? hostOf(tab.url) : "").slice(0, 1).toUpperCase()}</span>}</span>;
 }
 
+type LedgeProps = {
+  /** What it is about, so that a thing on its way sets out from where it was last seen. */
+  of: string;
+  subject: Subject;
+  open: boolean;
+  /** What lies over it. */
+  children?: preact.ComponentChildren;
+};
+/** What a card is about, on a ledge that comes out as the card opens (see ledge.ts). Where none can be made, a picture is there by itself. */
+function Ledge({ of, subject, open, children }: LedgeProps) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const stage = useRef<Stage | null>(null);
+  // Settled as the card opens. One that rose while it was being looked at would push the rest about.
+  const stands = useRef({ open: false, up: false }).current;
+  if (open && !stands.open) stands.up = ledgesReady();
+  stands.open = open;
+  useLayoutEffect(() => {
+    if (!open || !stands.up) return;
+    const el = canvas.current!;
+    if (!stage.current || stage.current.closed) stage.current = new Stage(el, of, subject);
+    else stage.current.turn(true);
+    const now = stage.current, card = el.closest<HTMLElement>("[data-rest]");
+    const look = (e: MouseEvent) => {
+      const r = el.parentElement!.getBoundingClientRect();
+      now.facing(((e.clientX - r.left) / r.width) * 2 - 1, (r.top + r.height / 2 - e.clientY) / 120);
+    };
+    card?.addEventListener("mousemove", look);
+    return () => {
+      card?.removeEventListener("mousemove", look);
+      now.turn(false);
+    };
+  }, [open]);
+  useEffect(() => stage.current?.tell(subject), Object.values(subject).flat());
+  if (!stands.up)
+    return "picture" in subject ? (
+      <div class="live-picture">
+        <img src={subject.picture} alt="" draggable={false} />
+        {children}
+      </div>
+    ) : null;
+  return (
+    <div class="ledge" style={{ height: tallOf(subject) + "px" }}>
+      <canvas ref={canvas} aria-hidden="true" />
+      {children}
+    </div>
+  );
+}
+/** What stands there for a site's model, with the sky as it is at one of the lines. */
+function standing(model: Model, line = 0): Subject {
+  if (model.on !== "weather") return model;
+  const [at, sky] = model.hours[line] ?? model.hours[0]; // which is now
+  return { on: "weather", at, sky, sun: model.sun };
+}
+
 type CardProps = {
+  /** What it goes by, and whether the pointer rests on it. */
+  of: string;
+  open: boolean;
   art: preact.ComponentChildren;
   title: string;
   sub?: string;
@@ -335,31 +396,11 @@ type CardProps = {
   children?: preact.ComponentChildren;
   onGo: () => void;
   onMenu: () => void;
-  onOpen?: (open: boolean) => void;
 };
-function Card({ art, title, sub, hint = "Go to " + title, at, gone, due, fold, children, onGo, onMenu, onOpen }: CardProps) {
-  const [open, setOpen] = useState(false);
-  const timer = useRef(0);
-  const el = useRef<HTMLDivElement>(null);
-  function turn(to: boolean) {
-    clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => {
-      // Something held down inside it, the scrubber say, holds the card open too.
-      if (!to && el.current?.querySelector("input:active")) return turn(false);
-      setOpen(to);
-    }, to ? 260 : 160);
-  }
+function Card({ of, open, art, title, sub, hint = "Go to " + title, at, gone, due, fold, children, onGo, onMenu }: CardProps) {
   const showing = open && !gone && !!fold;
-  useEffect(() => onOpen?.(showing), [showing]);
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current);
-      onOpen?.(false);
-    },
-    [],
-  );
   return (
-    <div ref={el} class={"live-card" + (showing ? " open" : "") + (gone ? " gone" : "") + (due ? " due" : "")} inert={gone} style={{ "--at": at ?? 0 }} onMouseEnter={() => turn(true)} onMouseLeave={() => turn(false)} onContextMenu={onMenu}>
+    <div data-rest={of} class={"live-card" + (showing ? " open" : "") + (gone ? " gone" : "") + (due ? " due" : "")} inert={gone} style={{ "--at": at ?? 0 }} onContextMenu={onMenu}>
       {fold && (
         <div class="live-fold" inert={!showing}>
           {fold}
@@ -382,7 +423,7 @@ function Card({ art, title, sub, hint = "Go to " + title, at, gone, due, fold, c
 
 // ---- each kind of card
 
-type Common = { gone: boolean; onGo: () => void; onMenu: () => void };
+type Common = Pick<CardProps, "of" | "open" | "onGo" | "onMenu"> & { gone: boolean };
 
 function MediaCard({ tab, media, acts, press, title, ...common }: Common & { tab: Tab; media: Heard; acts: Act[]; press: (act: Act) => void; title: string }) {
   const now = useNow(media.playing && media.duration ? 1000 : 0);
@@ -404,11 +445,14 @@ function MediaCard({ tab, media, acts, press, title, ...common }: Common & { tab
   const fold = (media.artwork || length > 0 || before || after || float) && (
     <>
       {media.artwork ? (
-        <div class="live-picture">
-          <img class="live-behind" src={media.artwork} alt="" draggable={false} />
-          <img src={media.artwork} alt="" draggable={false} />
+        <Ledge
+          key={String(!!media.video)}
+          of={tab.url}
+          subject={media.video ? { on: "film", picture: media.artwork } : { on: "song", picture: media.artwork, playing: !!media.playing && !muted }}
+          open={common.open && !common.gone}
+        >
           {corner}
-        </div>
+        </Ledge>
       ) : null}
       <div class="live-scrub">
         {before}
@@ -463,7 +507,7 @@ const USES = { microphone: "your microphone", camera: "your camera", screen: "a 
 function CallCard({ tab, media, report, since, press, title, ...common }: Common & { tab: Tab; media?: Heard; report?: Report; since: number; press: (act: Act) => void; title: string }) {
   const now = useNow(1000);
   const [picture, setPicture] = useState("");
-  const [open, setOpen] = useState(false);
+  const open = common.open && !common.gone;
   useEffect(() => {
     if (!open) return;
     const off = aer.onCardPicture(got => got.id === tab.id && setPicture(got.image));
@@ -488,7 +532,6 @@ function CallCard({ tab, media, report, since, press, title, ...common }: Common
       art={<Art picture={open ? undefined : media?.artwork} tab={tab} />}
       title={call?.title || (inCall && media?.title) || title}
       sub={inCall ? span((now - since) / 1000) + (media?.capturing.includes("screen") ? " · sharing your screen" : "") : "Using " + list}
-      onOpen={setOpen}
       fold={
         <div class="live-picture call">
           {picture && <img src={picture} alt="" draggable={false} />}
@@ -530,11 +573,19 @@ function MeetingCard({ meeting, join, ...common }: Common & { meeting: Meeting; 
   );
 }
 
-function ThingCard({ tab, thing, acts, press, title, ...common }: Common & { tab?: Tab; thing: Thing; acts: Act[]; press: (act: Act) => void; title: string }) {
+function ThingCard({ tab, thing, model, acts, press, title, ...common }: Common & { tab?: Tab; thing: Thing; model?: Model; acts: Act[]; press: (act: Act) => void; title: string }) {
   const now = useNow(thing.until ? 1000 : 0);
   const rest = thing.until ? Math.max(0, (thing.until - now) / 1000) : 0;
   return (
-    <Card {...common} art={<Art tab={tab} code={!!codeOf(thing)} />} title={thing.title || title} sub={[thing.sub, thing.until ? (rest > 3600 ? left(rest) : span(rest)) : ""].filter(Boolean).join(" ")} at={thing.at} due={!!thing.until && rest < 60}>
+    <Card
+      {...common}
+      art={<Art tab={tab} code={!!codeOf(thing)} />}
+      title={thing.title || title}
+      sub={[thing.sub, thing.until ? (rest > 3600 ? left(rest) : span(rest)) : ""].filter(Boolean).join(" ")}
+      at={thing.at}
+      due={!!thing.until && rest < 60}
+      fold={model && tab && ledgesReady() && <Ledge key={model.on} of={tab.url} subject={standing(model)} open={common.open && !common.gone} />}
+    >
       {acts.slice(0, 2).map(a => (
         <Word key={a.id} onClick={() => press(a)}>
           {a.name}
@@ -629,6 +680,8 @@ type LiveProps = {
   front: string[];
   /** In a row with the tabs, across the top. */
   strip: boolean;
+  /** The one the pointer rests on. */
+  rested?: string;
   sites: Sites;
   quietSites: string[];
   go: (id: string) => void;
@@ -640,7 +693,7 @@ type LiveProps = {
   menu: (items: MenuItem[]) => Promise<string | null>;
   hush: (host: string) => void;
 };
-export function Live({ tabs, front, strip, sites, quietSites, go, open, close, press, nameOf, say, menu, hush }: LiveProps) {
+export function Live({ tabs, front, strip, rested, sites, quietSites, go, open, close, press, nameOf, say, menu, hush }: LiveProps) {
   // A meeting's hour comes and a paused song's goes without anything being said.
   const now = useNow(15_000);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -702,7 +755,8 @@ export function Live({ tabs, front, strip, sites, quietSites, go, open, close, p
 
   const draw = (entry: Entry, over: boolean) => {
     const { key, kind, tab, media, report, meeting, thing, offer, news } = entry;
-    if (kind === "offer") return <OfferCard key={key} gone={over} offer={offer!} onGo={() => open(written(offer!))} onMenu={() => {}} />;
+    const it = { of: key, open: rested === key };
+    if (kind === "offer") return <OfferCard key={key} {...it} gone={over} offer={offer!} onGo={() => open(written(offer!))} onMenu={() => {}} />;
     if (kind === "news") {
       // Its icon may be known from another tab at the same site.
       const like = tab ?? { ...(tabs.find(t => t.favicon && hostOf(t.url) === hostOf(news!.url)) ?? { title: "" }), id: "", url: news!.url };
@@ -716,9 +770,9 @@ export function Live({ tabs, front, strip, sites, quietSites, go, open, close, p
       };
       // The page in front shows it by itself, unless it has stood open since before.
       const shown = !!tab && news!.news !== news!.unread && front.includes(tab.id) && gist(sites.kept.reports.get(tab.id) ?? { site: "" }) === news!.now;
-      return <Card key={key} gone={over || shown} art={<Art tab={like} />} title={news!.title} sub={news!.news} due onGo={see} onMenu={() => void cardMenu(entry)} />;
+      return <Card key={key} {...it} gone={over || shown} art={<Art tab={like} />} title={news!.title} sub={news!.news} due onGo={see} onMenu={() => void cardMenu(entry)} />;
     }
-    const common = { gone: over || (!!tab && kind !== "meeting" && front.includes(tab.id)), onMenu: () => void cardMenu(entry), onGo: () => (tab ? go(tab.id) : meeting?.join ? open(meeting.join) : report?.items?.[0]?.url && open(report.items[0].url)) };
+    const common = { ...it, gone: over || (!!tab && kind !== "meeting" && front.includes(tab.id)), onMenu: () => void cardMenu(entry), onGo: () => (tab ? go(tab.id) : meeting?.join ? open(meeting.join) : report?.items?.[0]?.url && open(report.items[0].url)) };
     const title = tab ? nameOf(tab) : "";
     if (kind === "call") return <CallCard key={key} {...common} tab={tab!} media={media} report={report} since={entry.since!} press={a => press(tab!.id, a)} title={title} />;
     if (kind === "media") return <MediaCard key={key} {...common} tab={tab!} media={media!} acts={(report?.acts ?? []).filter(a => a.card)} press={a => press(tab!.id, a)} title={title} />;
@@ -731,7 +785,7 @@ export function Live({ tabs, front, strip, sites, quietSites, go, open, close, p
     const code = codeOf(thing!);
     const waiting = !!code && front.some(id => sites.kept.reports.get(id)?.wantsCode);
     const acts = code ? [{ id: "code", name: waiting ? "Fill in" : "Copy" }] : (thing!.acts ?? []);
-    return <ThingCard key={key} {...common} tab={tab} thing={thing!} acts={acts} press={a => (code ? void useCode(entry, code) : tab && press(tab.id, a))} title={title} />;
+    return <ThingCard key={key} {...common} tab={tab} thing={thing!} model={report?.model} acts={acts} press={a => (code ? void useCode(entry, code) : tab && press(tab.id, a))} title={title} />;
   };
   if (!entries.length && !leaving.current.size) return null;
   return (
@@ -749,8 +803,9 @@ const drafts = new Map<string, string>();
 export const isWriting = () => !!(document.activeElement as HTMLInputElement | null)?.matches?.(".panel-field") && !!(document.activeElement as HTMLInputElement).value.trim();
 
 type PanelProps = {
-  /** The tab it belongs to. */
+  /** The tab it belongs to, and the page that is in it. */
   of: string;
+  page: string;
   report?: Report;
   /** The search it came through. */
   trail?: Report;
@@ -765,9 +820,13 @@ type PanelProps = {
   onHold: (held: boolean) => void;
 };
 export const hasPanel = (report?: Report, trail?: Report) => !!(trail || (report && (report.lines?.length || report.said || report.items?.length || report.acts?.some(a => !a.card) || report.reply || report.meetings?.length || (report.state === "busy" && report.since))));
-export function Panel({ of, report, trail, open, meetings, onVisit, onAct, onReply, onJoin, onHold }: PanelProps) {
+export function Panel({ of, page, report, trail, open, meetings, onVisit, onAct, onReply, onJoin, onHold }: PanelProps) {
   const working = report?.state === "busy" && !!report.since;
   const now = useNow(open && working ? 1000 : 0);
+  // Going to a line that is an hour of the day shows the sky as it will be then. One that
+  // slides under a hand at rest has not been gone to.
+  const [line, setLine] = useState(-1);
+  const model = report?.model, hours = model?.on === "weather" ? model.hours.length : 0;
   // A search is stepped through from the pages it leads to; its list takes the place of the page's own.
   const list = trail ?? report;
   // About as many letters as a row of an ordinary sidebar has room for. With more, what goes with a title goes under it.
@@ -776,6 +835,7 @@ export function Panel({ of, report, trail, open, meetings, onVisit, onAct, onRep
   const reply = report?.reply ?? (drafts.get(of)?.trim() ? "Reply" : "");
   return (
     <div class="panel" inert={!open}>
+      {model && <Ledge key={model.on} of={page} subject={standing(model, line)} open={open} />}
       {working && (
         <div class="panel-line">
           <span>Working</span>
@@ -783,7 +843,7 @@ export function Panel({ of, report, trail, open, meetings, onVisit, onAct, onRep
         </div>
       )}
       {report?.lines?.map(([name, value], n) => (
-        <div key={n} class="panel-line">
+        <div key={n} class={"panel-line" + (n === line && n < hours ? " on" : "")} onMouseMove={e => (e.movementX || e.movementY) && setLine(n)} onMouseLeave={() => setLine(-1)}>
           <span title={name}>{name}</span>
           <span title={value}>{value}</span>
         </div>

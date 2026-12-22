@@ -131,18 +131,21 @@ async function hold(tab, target) {
   await send("Page.enable", {}, tab.session);
   await send("Page.addScriptToEvaluateOnNewDocument", { source: MODEL }, tab.session);
   await size(tab);
-  const watch = setInterval(async () => {
-    if (tabs.get(tab.id) !== tab) return clearInterval(watch);
+  void watch(tab);
+}
+// One look at a time: of two under way, the earlier could be passed on last, and stay.
+async function watch(tab) {
+  for (; tabs.get(tab.id) === tab; await new Promise(r => setTimeout(r, 200))) {
     // Muting a tab makes Chromium let go of what it plays, so the shell hears of nothing.
     const { title, media } = await run(tab.session, `({ title: document.title, media: ${tab.muted ? null : `window.__aerMedia ? __aerMedia.changed(${JSON.stringify(tab.media ? 1 : 0)}) : undefined`} })`).catch(() => ({}));
     // DevTools says nothing of a title that a page changes by itself.
     if (title && title !== tab.shown) ((tab.shown = title), await report(tab));
-    if (media === undefined || (media === null && !tab.media)) return;
+    if (media === undefined || (media === null && !tab.media)) continue;
     const audible = tab.media?.playing;
     tab.media = media;
     await emit("media:update", { id: tab.id, media });
     if (audible !== media?.playing) await report(tab);
-  }, 200);
+  }
 }
 const size = tab => bounds && quiet(send("Emulation.setDeviceMetricsOverride", { width: bounds.width, height: bounds.height, deviceScaleFactor: 0, mobile: false }, tab.session));
 const inward = url => url.replace(/^aer:\/\/(terminal|diff)\/?/, (_, page) => outside + page + ".html");

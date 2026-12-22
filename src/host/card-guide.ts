@@ -20,6 +20,7 @@ read() runs whenever the page changes, so it must be quick. It may be async. It 
   state      "busy" while the site works on something, "wants" when it needs the person
   since      when that work began, in milliseconds, for a clock beside it
   lines      [[name, value], ...], up to 8 facts
+  model      for something on its way, a small paper model over the lines: { on: "flight", at } is a plane on its route and { on: "parcel", at } a box going to a door, at being how far along from 0 to 1. For the weather, { on: "weather", hours: [[9.5, "some"], ...], sun: [7.3, 16.9] }: the hour each line is about and its sky, one of clear, some, clouds, rain and snow, then sunrise and sunset
   said       a passage to read, up to 600 characters
   items      up to 12 of { id, title, sub, url, on }. Pressing one goes to its url or, without one, calls acts.open(id)
   acts       up to 4 buttons, { id, name }. Add go: true if pressing it goes on in the page, which then comes in front

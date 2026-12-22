@@ -22,19 +22,20 @@ export const MODEL = `(() => {
     return stream;
   };
   const player = () => [...document.querySelectorAll("audio, video")].filter(e => (e.srcObject || e.currentSrc) && !e.muted && (e.played.length || !e.paused) && !(stopped.has(e) && e.paused)).sort((a, b) => a.paused - b.paused)[0];
+  // The last picture stays up until this one is in, as in the fork.
   const picture = src => {
     if (src === from) return;
     from = src;
-    art = "";
-    if (!src) return;
+    if (!src) return void (art = "");
+    const arrived = data => src === from && (art = data);
     fetch(src).then(got => got.blob()).then(blob => createImageBitmap(blob)).then(image => {
       const canvas = document.createElement("canvas");
       const k = Math.min(1, 512 / Math.max(image.width, image.height));
       canvas.width = image.width * k;
       canvas.height = image.height * k;
       canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-      art = canvas.toDataURL("image/jpeg", 0.88);
-    }).catch(() => {});
+      arrived(canvas.toDataURL("image/jpeg", 0.88));
+    }).catch(() => arrived(""));
   };
   const facts = () => {
     const live = [...tracks].filter(t => t.readyState === "live").map(t => t.kind);

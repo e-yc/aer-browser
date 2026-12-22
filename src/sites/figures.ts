@@ -1,5 +1,5 @@
 // Pages kept open for one number: a share, the weather. The number goes on the tab.
-import type { Report, Site } from "./types";
+import type { Report, Site, Sky } from "./types";
 import { $, $$, ask, at, clock, cut, day, kept, words } from "./kit";
 
 const written = (n: number, digits: number) => n.toLocaleString([], { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -55,6 +55,20 @@ export const quote: Site = {
   },
 };
 
+/** What an hour's picture is called says what the sky is like: "Mostly Cloudy Night", "Rain". */
+export function skyOf(name: string): Sky | undefined {
+  if (/snow|sleet|flurr|wintry|\bic[ey]\b|hail|blizzard/i.test(name)) return "snow";
+  if (/rain|shower|drizzle|storm/i.test(name)) return "rain";
+  if (/mostly cloudy|^cloudy|overcast|fog|haz[ey]|mist|smoke/i.test(name)) return "clouds";
+  if (/cloud|mostly (clear|sunny)/i.test(name)) return "some";
+  return /clear|sunny|fair|wind/i.test(name) ? "clear" : undefined;
+}
+/** "4 pm", "7:21 am" or "16:00", in hours since midnight. */
+export function hourOf(text: string): number {
+  const [, hour, minutes = "0", half] = text.match(/(\d{1,2})(?::(\d\d))?\s*([ap]m)?/i) ?? [];
+  return (half ? (Number(hour) % 12) + (/p/i.test(half) ? 12 : 0) : Number(hour)) + Number(minutes) / 60;
+}
+
 export const weather: Site = {
   name: "Weather",
   at: at("weather.com"),
@@ -64,18 +78,28 @@ export const weather: Site = {
     // The large number above them is animated, and passes through wrong ones.
     const hours = $$('a[href*="hourbyhour"][aria-label]').flatMap(a => {
       const said = a.getAttribute("aria-label")!.match(/^(now|\d{1,2}(?::\d\d)?\s*(?:[ap]m)?),\s*(-?\d+°)/i);
-      return said ? [[said[1], said[2]] as [string, string]] : [];
+      return said ? [{ when: said[1], degrees: said[2], sky: skyOf(words($("svg title", a), 40)) }] : [];
     });
-    const now = hours.findIndex(([when]) => /^now$/i.test(when));
+    const now = hours.findIndex(({ when }) => /^now$/i.test(when));
     if (now < 0) return null;
-    const degrees = hours[now][1];
-    const lines: [string, string][] = [["Now", degrees]];
-    for (const later of [2, 5, 8]) if (hours[now + later]) lines.push(hours[now + later]);
+    const { degrees } = hours[now];
+    const told = [0, 2, 5, 8].flatMap(later => hours[now + later] ?? []);
+    const lines = told.map(({ when, degrees }, n): [string, string] => [n ? when : "Now", degrees]);
+    // One card has both: "Sunrise 7:21 am Sunset 4:54 pm", the words being its pictures' names.
+    const sun = $$("svg title").map(t => /^sunrise$/i.test(t.textContent ?? "") && words(t.closest("a"), 120).match(/sunrise\D*(\d+:\d+(?: [ap]m)?)\D*sunset\D*(\d+:\d+(?: [ap]m)?)/i)).find(Boolean);
+    // It can be another hour there, but it is as long past it.
+    const next = hours[now + 1], hour = next ? (hourOf(next.when) + 23 + new Date().getMinutes() / 60) % 24 : NaN;
+    const known = sun && next && told.every(({ sky }) => sky);
     const today = words($('[data-testid="current-conditions"]'), 300);
     const [high, low, rain] = [/High\s*(-?\d+°)/i, /Low\s*(-?\d+°)/i, /Chance of Rain\s*(\d+%)/i].map(part => today.match(part)?.[1]);
     if (high && low) lines.push(["High and low", high + " " + low]);
     if (rain && rain !== "0%") lines.push(["Rain", rain]);
-    return { site: "Weather", tag: degrees, lines };
+    return {
+      site: "Weather",
+      tag: degrees,
+      lines,
+      ...(known ? { model: { on: "weather" as const, hours: told.map(({ when, sky }, n): [number, Sky] => [n ? hourOf(when) : hour, sky!]), sun: [hourOf(sun[1]), hourOf(sun[2])] as [number, number] } } : {}),
+    };
   },
 };
 

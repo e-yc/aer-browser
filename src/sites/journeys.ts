@@ -32,6 +32,15 @@ const CLOSE = /\b(out for delivery|arriving (today|now|in|soon|by)|arrives? in|o
 const MOVING = /\b(in transit|on its way|on the way|shipped|dispatched|departed|arrived at|accepted|processed|label created|picked up|we have your|ready for|customs|expected|estimated|arriv(es|ing)|delay(ed)?|order (placed|confirmed|received)|unterwegs|zugestellt)\b/i;
 const NOT = /\b(sign up|subscribe|learn more|informed delivery|faq|how (do|to|long)|what (is|does|if)|delivery (options|solutions|services|instructions|fees?)|change|manage|find|get|track (another|a|your)|cookies?)\b|\?$/i;
 
+// How far along that is. No carrier says, only which of its stages a thing is at.
+const STAGES: [RegExp, number][] = [
+  [DONE, 1],
+  [/\b(label created|order (placed|confirmed|received)|preparing|accepted|we have your|picking up)\b/i, 0.08],
+  [/\b(out for delivery|nearby|arriving (today|now|in|soon)|arrives? in|\d+\s?min(ute)?s?)\b/i, 0.85],
+  [/^(?!.*zugestellt)/i, 0.45], // which can be said before and after
+];
+export const stageOf = (text: string) => STAGES.find(([words]) => words.test(text))?.[1];
+
 /** The page's own largest words about where the thing is. */
 export function headline(): { text: string; size: number } | null {
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -61,10 +70,13 @@ export const journey: Site = {
     // A carrier's text can hold the day apart from the status, close by it.
     const day = now.text.match(WHEN)?.[0] ?? $$("h1, h2, h3, strong, b, p, span").map(e => (e.children.length ? "" : words(e, 70))).find(t => WHEN.test(t) && /expect|estimat|arriv|deliver(?!ed)|by /i.test(t))?.match(WHEN)?.[0];
     const done = DONE.test(now.text), close = !done && CLOSE.test(now.text);
+    // A ride brings nothing to the door.
+    const at = /^(Uber|Lyft)$/.test(name) ? undefined : stageOf(now.text);
     return {
       site: name,
       tag: done ? "here" : undefined,
       lines: [["Now", cut(now.text, 60)], ...(day && !done && !now.text.includes(day) ? ([["Expected", day.trim()]] as [string, string][]) : [])],
+      ...(at === undefined ? {} : { model: { on: "parcel" as const, at } }),
       ...(close ? { live: { title: name, sub: cut(now.text, 60) } } : {}),
       ...(done ? { state: "wants" as const, follow: false } : { follow: true }),
     };
@@ -107,15 +119,18 @@ export function flightReport(flight: Flight, now = Date.now()): Report | null {
   const city = destination.friendlyLocation?.split(",")[0] || destination.iata;
   const title = name + (city ? " to " + city : "");
   const [from, to] = [(up.actual ?? leaves) * 1000, arrives * 1000];
+  const along = Math.min(1, Math.max(0, (now - from) / (to - from)));
   let live: Live | undefined;
   if (over || (!flown && Math.abs(from - now) > 3 * 3600000)) live = undefined;
-  else if (flown) live = { title, at: Math.min(1, Math.max(0, (now - from) / (to - from))), ...(to > now ? { sub: state + ",", until: to } : { sub: "Landing" }) };
+  else if (flown) live = { title, at: along, ...(to > now ? { sub: state + ",", until: to } : { sub: "Landing" }) };
   else if (out.actual || from <= now) live = { title, sub: state || "Leaving" };
   else live = { title, sub: (origin.gate ? "Gate " + origin.gate : "On the ground") + ",", until: from };
   return {
     site: "Flight",
     tag: flight.cancelled ? "cancelled" : landed ? "landed" : flown ? there(arrives, destination) : there(leaves, origin),
     lines,
+    // Until it is down it is short of its end, however late it is.
+    ...(flight.cancelled || flight.diverted ? {} : { model: { on: "flight" as const, at: landed ? 1 : flown ? Math.min(0.97, along) : 0 } }),
     ...(over ? { state: "wants" as const, follow: false } : { follow: news.replace(/^./, first => first.toUpperCase()) }),
     live,
   };

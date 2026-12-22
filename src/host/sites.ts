@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Script } from "node:vm";
-import type { Meeting, Report } from "../sites/types";
+import type { Meeting, Report, Sky } from "../sites/types";
 import type { Pull } from "../sites/github";
 import type { Post } from "../sites/mail";
 import { accountOf, bare, cut, day, gist } from "../sites/kit";
@@ -87,6 +87,16 @@ const text = (value: unknown, most: number) => (typeof value === "string" || typ
 const address = (value: unknown) => (typeof value === "string" && /^https?:\/\//.test(value) ? value.slice(0, 4000) : undefined);
 const list = (value: unknown, most: number): any[] => (Array.isArray(value) ? value.slice(0, most).filter(v => v && typeof v === "object") : []);
 const acts = (value: unknown) => list(value, 4).map(a => ({ id: text(a.id, 300) ?? "", name: text(a.name, 40) ?? "", ...(a.on === undefined ? {} : { on: !!a.on }), ...(a.card ? { card: true } : {}), ...(a.go ? { go: true } : {}) }));
+/** A model is drawn from its numbers, so it is taken only if every one of them can be. */
+function model(raw: any): Report["model"] {
+  const from = (n: unknown, least: number, most: number) => typeof n === "number" && n >= least && n <= most;
+  if (raw?.on === "flight" || raw?.on === "parcel") return from(raw.at, 0, 1) ? { on: raw.on, at: raw.at } : undefined;
+  if (raw?.on !== "weather" || !Array.isArray(raw.hours) || !Array.isArray(raw.sun)) return undefined;
+  const hours = raw.hours.slice(0, 8), [rise, set] = raw.sun;
+  const right = hours.length && hours.every((h: any) => Array.isArray(h) && from(h[0], 0, 24) && SKIES.includes(h[1])) && from(rise, 0, 24) && from(set, 0, 24) && rise < set;
+  return right ? { on: "weather", hours: hours.map(([hour, sky]: [number, Sky]) => [hour, sky]), sun: [rise, set] } : undefined;
+}
+const SKIES: Sky[] = ["clear", "some", "clouds", "rain", "snow"];
 export function tidy(raw: any): Report | null {
   if (!raw || typeof raw !== "object") return null;
   const kept: Report = {
@@ -96,6 +106,7 @@ export function tidy(raw: any): Report | null {
     tag: text(raw.tag, 14),
     picture: address(raw.picture),
     lines: raw.lines && list(raw.lines, 8).map(l => [text(l[0], 60) ?? "", text(l[1], 120) ?? ""] as [string, string]),
+    model: model(raw.model),
     said: text(raw.said, 600),
     items: raw.items && list(raw.items, 12).map(i => ({ id: text(i.id, 4000) ?? "", title: text(i.title, 160) ?? "", sub: text(i.sub, 120), url: address(i.url), ...(i.on ? { on: true } : {}) })),
     acts: raw.acts && acts(raw.acts),

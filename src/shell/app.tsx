@@ -5,6 +5,7 @@ import { ICONS } from "./icons";
 import { AGENT_MARKS } from "./agent-marks";
 import { AgentPanel } from "./agent";
 import { brief, hasPanel, hostOf, Icon, isNews, isWriting, Live, Panel, pullReport, samePage, standOf, useSites } from "./cards";
+import { allowLedges, lightLedges } from "./ledge";
 import type { Pull } from "../sites/github";
 import type { Act, Choice, Report } from "../sites/types";
 
@@ -52,7 +53,7 @@ type Archived = { url: string; title: string; at: number };
 // The layout: tabs in a sidebar or across the top, the sidebar on either
 // side, and the address in a bar of its own or at the head of the sidebar.
 type Settings = {
-  search: "google" | "duckduckgo" | "bing" | "kagi"; archiveHours: number; pip: boolean; corner: boolean; glance: boolean; block: boolean; little: boolean; sidebarWidth: number; tabs: "side" | "top"; side: "left" | "right"; address: "top" | "sidebar";
+  search: "google" | "duckduckgo" | "bing" | "kagi"; archiveHours: number; pip: boolean; corner: boolean; glance: boolean; block: boolean; little: boolean; sidebarWidth: number; tabs: "side" | "top"; side: "left" | "right"; address: "top" | "sidebar"; ledges: boolean;
   cards: boolean; // what sites say of themselves, in the sidebar
   quietSites: string[]; // except these
   pulls: boolean;
@@ -60,7 +61,7 @@ type Settings = {
   pullsSpace?: string; // the one space they show in, if not in all
   calendars: string[]; // private addresses of calendars, in the iCal format
 };
-const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [] };
+const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, ledges: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [] };
 type Drag = { id: string; label: string; x: number; y: number; width: number; drop: Drop | null };
 // What was under the pointer when the page was right-clicked.
 type PageMenu = { id: string; x: number; y: number; link: string; image: string; selection: string; editable: boolean; canCopy: boolean; canPaste: boolean; scroll: "aer" | "site" | "detected"; host: string; boosted: boolean };
@@ -272,6 +273,7 @@ function App() {
   const [hover, setHover] = useState<Hover>(null);
   const shownHistories = useRef(new Map<string, NonNullable<Hover>>());
   const lastFav = useRef("");
+  const favFrom = useRef(0); // how tall the panel was before it was this one's
   const [bar, setBar] = useState<Bar>(null);
   const [still, setStill] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState(true);
@@ -940,12 +942,15 @@ function App() {
     ground.style.cssText = "display: none; transition: none";
     ground.style.setProperty("--sky", sky);
     document.body.append(ground);
-    aer.setPaper({ ground: getComputedStyle(ground).backgroundColor, dark, corner: settings.corner });
+    const colour = getComputedStyle(ground).backgroundColor;
     ground.remove();
+    aer.setPaper({ ground: colour, dark, corner: settings.corner });
+    lightLedges(colour, dark);
   }, [sky, dark, theme, settings.corner, ready]);
   useEffect(() => {
     if (ready) aer.setSites({ cards: settings.cards, quietSites: settings.quietSites, pulls: settings.pulls, calendars: settings.calendars });
   }, [settings.cards, settings.quietSites, settings.pulls, settings.calendars, ready]);
+  useEffect(() => allowLedges(settings.ledges), [settings.ledges]);
   // A change of layout can move the page without resizing it, which nothing else would report.
   useEffect(() => sendLayout(), [strip, sideRight, barSide]);
   // Settings are a card over the middle of the window, and across the top a
@@ -1624,37 +1629,72 @@ function App() {
     }
   }
 
-  // Tab history on hover
+  // What the pointer rests on opens: a row's history or its panel, a card at the
+  // foot. One at a time, and it answers to the hand and not to the list: as one
+  // folds away the others slide, and what comes to lie under a hand that has
+  // hardly moved was not asked for.
+
+  const hovering = useRef(hover);
+  hovering.current = hover;
+  // Along the top nothing unfolds, as it would open under the page.
+  const rested = strip ? undefined : hover?.id;
+  const meant = useRef<string | null>(null); // what the pointer is on, which opens in a moment
+  const hand = useRef({ x: 0, y: 0 });
+  const slid = useRef<{ x: number; y: number; since: number } | null>(null); // where the hand was when the list slid, and when
 
   async function showHistory(id: string) {
     const tab = state.current.tabs.find(t => t.id === id);
-    // A row without a tab is a pull request's.
-    if (!tab) return setHover({ id, entries: [], index: 0 });
-    const timer = hoverTimer.current;
-    const { entries, index } = await aer.history(id);
+    // Only a tab has been anywhere. The row of a pull request and a card at the foot have not.
+    const { entries, index } = tab ? await aer.history(id) : { entries: [], index: 0 };
     // The pointer may have gone on by now. Whether there is anything to show is seen when the row is
     // drawn, as a page can begin to speak while the pointer rests on its tab.
-    if (hoverTimer.current === timer) setHover({ id, entries, index });
+    if (meant.current !== id) return;
+    slid.current = hovering.current ? { ...hand.current, since: performance.now() } : null;
+    setHover({ id, entries, index });
   }
+  function mean(id: string | null, wait: number) {
+    if (id === meant.current) return;
+    meant.current = id;
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => {
+      if (!id) panelHeld.current || setHover(null);
+      else if (id !== hovering.current?.id) void showHistory(id);
+    }, wait);
+  }
+
+  function restOn(event: MouseEvent) {
+    const { x, y } = (hand.current = { x: event.clientX, y: event.clientY });
+    const open = hovering.current?.id ?? null;
+    // Whoever is writing keeps the panel they write in, wherever the pointer strays.
+    if (dragging.current || isWriting()) {
+      clearTimeout(hoverTimer.current);
+      meant.current = open;
+      return;
+    }
+    const el = (event.target as Element).closest<HTMLElement>("[data-rest]");
+    const id = el?.dataset.rest ?? null;
+    if (slid.current) {
+      const near = Math.hypot(x - slid.current.x, y - slid.current.y) < 10;
+      // It has come to rest and is still under the hand, or the hand has found it again.
+      if (id === open && (!near || performance.now() - slid.current.since > 400)) slid.current = null;
+      else if (near) return;
+    }
+    // Bare paper closes it, unless it was the one that went away from the hand.
+    mean(id ?? (slid.current && open), !id ? 220 : el!.matches(".live-card") ? 260 : HOVER_DELAY_MS);
+  }
+  function leaveRows() {
+    slid.current = null;
+    mean(null, 220);
+  }
+
   // An answer being written in a panel holds it open.
   const panelHeld = useRef(false);
   function holdPanel(held: boolean) {
     panelHeld.current = held;
     menuHeld.current = held;
-    if (!held && !asideRef.current?.querySelector(".tab.open:hover, .fav-panel:hover")) leaveTab();
-  }
-
-  function enterTab(id: string) {
-    clearTimeout(hoverTimer.current);
-    // Whoever is writing keeps the panel they write in, wherever the pointer strays.
-    if (dragging.current || isWriting()) return;
-    if (hover?.id === id) return;
-    hoverTimer.current = window.setTimeout(() => showHistory(id), HOVER_DELAY_MS);
-  }
-
-  function leaveTab() {
-    clearTimeout(hoverTimer.current);
-    hoverTimer.current = window.setTimeout(() => !panelHeld.current && setHover(null), 220);
+    if (held || asideRef.current?.querySelector(".tab.open:hover, .fav-panel:hover")) return;
+    meant.current = hovering.current?.id ?? null;
+    leaveRows();
   }
 
   function goToEntry(id: string, index: number) {
@@ -1822,6 +1862,7 @@ function App() {
     <Panel
       key={tab.id}
       of={tab.id}
+      page={tab.url}
       report={report}
       trail={sites.trailOf(tab)}
       open={open}
@@ -1842,11 +1883,11 @@ function App() {
     const panel = !!history && hasPanel(report, trail);
     // A page with much to say, or a search to step through, takes the place of where the tab has been.
     const past = !!history && history.entries.length > 1 && !trail && (!panel || !!report?.light);
-    const open = hover?.id === tab.id && (panel || past);
+    const open = rested === tab.id && (panel || past);
     // Along the top a tab is hardly wider than a favourite.
     const tag = strip ? brief(sites.tagOf(tab, report)) : sites.tagOf(tab, report);
     return (
-      <div key={tab.id} data-id={tab.id} class={"tab" + (isWork(tab) ? " work" : "") + (tab.loaded ? "" : " asleep") + (tab.id === activeId ? " current" : showing?.includes(tab.id) ? " beside" : "") + (selected.includes(tab.id) ? " selected" : "") + (open ? " open" : "") + (drag?.id === tab.id ? " lifted" : "")} onPointerDown={e => grab(e, tab)} onMouseEnter={() => enterTab(tab.id)} onMouseLeave={leaveTab} onContextMenu={() => tabMenu(tab)}>
+      <div key={tab.id} data-id={tab.id} class={"tab" + (isWork(tab) ? " work" : "") + (tab.loaded ? "" : " asleep") + (tab.id === activeId ? " current" : showing?.includes(tab.id) ? " beside" : "") + (selected.includes(tab.id) ? " selected" : "") + (open ? " open" : "") + (drag?.id === tab.id ? " lifted" : "")} data-rest={tab.id} onPointerDown={e => grab(e, tab)} onContextMenu={() => tabMenu(tab)}>
         <div class="tab-row">
           {renamingTab === tab.id ? (
             <input
@@ -1921,10 +1962,10 @@ function App() {
     const tab = tabOfPull(pull);
     if (tab) return row(tab, pull);
     const id = "pull:" + pull.id;
-    const open = hover?.id === id;
+    const open = rested === id;
     const report = pullReport(pull);
     return (
-      <div key={id} class={"tab pull" + (open ? " open" : "")} onMouseEnter={() => enterTab(id)} onMouseLeave={leaveTab} onContextMenu={pullsMenu}>
+      <div key={id} data-rest={id} class={"tab pull" + (open ? " open" : "")} onContextMenu={pullsMenu}>
         <div class="tab-row">
           <button class="tab-title" title={pull.repo + " #" + pull.number + "\n" + pull.title} onClick={() => openPull(pull)}>
             <span class="mark number">{pull.number}</span>
@@ -1932,7 +1973,7 @@ function App() {
             {isNews(pull, pullsSeen[pull.id]) ? <span class="tab-state wants" title="Wants your attention" /> : report.state === "busy" ? <span class="tab-state busy" title="Checks are running" /> : null}
           </button>
         </div>
-        {(open || shownHistories.current.has(id)) && <Panel of={id} report={report} open={open} onVisit={() => {}} onAct={() => handOver(pull.url)} onReply={async () => false} onJoin={() => {}} onHold={() => {}} />}
+        {(open || shownHistories.current.has(id)) && <Panel of={id} page={pull.url} report={report} open={open} onVisit={() => {}} onAct={() => handOver(pull.url)} onReply={async () => false} onJoin={() => {}} onHold={() => {}} />}
       </div>
     );
   };
@@ -1940,9 +1981,13 @@ function App() {
   const pullsShown = settings.pullsOpen ? pulls : pulls.filter(pull => isNews(pull, pullsSeen[pull.id]) || tabOfPull(pull)?.id === activeId);
 
   // A favourite has no row to unfold; what it has to say opens under them all.
-  const favHeard = favs.find(t => t.id === hover?.id && hasPanel(sites.reportOf(t), sites.trailOf(t)));
+  const favHeard = favs.find(t => t.id === rested && hasPanel(sites.reportOf(t), sites.trailOf(t)));
   const favOpen = favHeard ?? favs.find(t => t.id === lastFav.current);
-  if (favHeard) lastFav.current = favHeard.id;
+  if (favHeard && favHeard.id !== lastFav.current) {
+    // From one to the next, the panel goes from the one's height to the other's.
+    favFrom.current = asideRef.current?.querySelector<HTMLElement>(".fav-panel .panel")?.offsetHeight ?? 0;
+    lastFav.current = favHeard.id;
+  }
 
   // A group of rows, with a line where a dragged tab would land among them.
   const group = (list: Tab[], kind: Kind, end = false) => {
@@ -2136,7 +2181,16 @@ function App() {
       {top}
       {agentOpen && <AgentPanel activeId={activeId} hand={agentHand} onClose={() => setAgentOpen(false)} />}
       {!sidebar && !peek && <button class="edge" title="Show sidebar" aria-label="Show sidebar" onMouseEnter={() => startPeek()} onClick={() => setSidebar(true)} />}
-      <aside class="sidebar" ref={asideRef} onMouseLeave={() => peek && !dragging.current && endPeek()} onWheel={strip ? scrollStrip : swipeSpaces}>
+      <aside
+        class="sidebar"
+        ref={asideRef}
+        onMouseMove={restOn}
+        onMouseLeave={() => {
+          leaveRows();
+          if (peek && !dragging.current) endPeek();
+        }}
+        onWheel={strip ? scrollStrip : swipeSpaces}
+      >
         {barSide && (
           <div class="side-bar">
             <div class="side-bar-row">
@@ -2179,9 +2233,8 @@ function App() {
                 class={"fav" + (tab.id === activeId ? " current" : "") + (drag?.id === tab.id ? " lifted" : "") + (drag?.drop?.kind === "fav" && drag.drop.beforeId === tab.id ? " drop-before" : "")}
                 title={labelOf(tab)}
                 aria-label={labelOf(tab)}
+                data-rest={tab.id}
                 onPointerDown={e => grab(e, tab)}
-                onMouseEnter={() => enterTab(tab.id)}
-                onMouseLeave={leaveTab}
                 onClick={() => !dragging.current && activate(tab.id)}
                 onContextMenu={() => tabMenu(tab)}
               >
@@ -2194,7 +2247,7 @@ function App() {
           </div>
         )}
         {favOpen && hasPanel(sites.reportOf(favOpen), sites.trailOf(favOpen)) && (
-          <div class={"fav-panel tab" + (favHeard ? " open" : "")} onMouseEnter={() => clearTimeout(hoverTimer.current)} onMouseLeave={leaveTab}>
+          <div data-rest={favOpen.id} class={"fav-panel tab" + (favHeard ? " open" : "")} style={{ "--from": favFrom.current + "px" }}>
             {panelOf(favOpen, sites.reportOf(favOpen), !!favHeard)}
           </div>
         )}
@@ -2277,7 +2330,7 @@ function App() {
           </button>
         </div>
 
-        {settings.cards && <Live tabs={tabs} front={showing ?? (activeId ? [activeId] : [])} strip={strip} sites={sites} quietSites={settings.quietSites} go={goTo} open={openOnce} close={closeTab} press={(id, act, value) => void pressAct(id, act, value)} nameOf={tab => nameOf(tab as Tab)} say={say} menu={items => heldMenu(items)} hush={hush} />}
+        {settings.cards && <Live tabs={tabs} front={showing ?? (activeId ? [activeId] : [])} strip={strip} rested={rested} sites={sites} quietSites={settings.quietSites} go={goTo} open={openOnce} close={closeTab} press={(id, act, value) => void pressAct(id, act, value)} nameOf={tab => nameOf(tab as Tab)} say={say} menu={items => heldMenu(items)} hush={hush} />}
 
         {downloads.length > 0 && (
           <div class="downloads" aria-label="Downloads">
@@ -2364,7 +2417,12 @@ function App() {
                 ...(aer.ownActions
                   ? [
                       ["What sites have to say, in the sidebar", "cards", [[true, "On"], [false, "Off"]]],
-                      ...(settings.cards ? [["Your pull requests, by themselves", "pulls", [[true, "On"], [false, "Off"]]]] : []),
+                      ...(settings.cards
+                        ? [
+                            ["Paper models in the cards", "ledges", [[true, "On"], [false, "Off"]]],
+                            ["Your pull requests, by themselves", "pulls", [[true, "On"], [false, "Off"]]],
+                          ]
+                        : []),
                     ]
                   : []),
               ] as [string, string, [string | number | boolean, string][]][]

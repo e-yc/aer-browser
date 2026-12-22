@@ -71,6 +71,8 @@ On the Chromium build Aer reads the sites you have open and puts what matters in
 - **Reading**: search results to step through, a long page's contents, a recipe's steps, news told as it happens.
 - **Under way**: flights, scores, quotes, weather, schoolwork, waiting rooms, whether a service is down.
 
+Some of it stands there in paper, on a small ledge that comes out of the sidebar as the card opens: a song's sleeve, with the record out of it while it plays; a film, which lights the paper around it; a plane as far along its route as the flight is; a box as far along the road as the parcel; the sun where it will be at the hour you point to. Settings turns the models off.
+
 For any other site, right-click its tab and choose **Make a card for this site…**: the agent writes one, and it stays only if you press Keep.
 
 What a card reads stays on your computer. Pages of banks, health and signing in are not read, except for whether they ask for a code. A tab's menu can keep one site quiet, and Settings turns all of it off.
