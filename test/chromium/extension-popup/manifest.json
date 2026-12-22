@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Aer test popup",
+  "version": "2.0",
+  "action": {
+    "default_title": "Aer test popup",
+    "default_icon": "icon.png",
+    "default_popup": "popup.html"
+  }
+}

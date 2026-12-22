@@ -1,0 +1,33 @@
+/* Outlines are kept for state. Nothing at rest is boxed. */
+.address { border-color: transparent !important; background: none !important; font-size: 13px !important; }
+.address:hover { border-color: var(--stroke) !important; }
+.fav { width: 30px !important; height: 30px !important; border-color: transparent !important; background: none !important; box-shadow: none !important; }
+.fav:hover { border-color: var(--stroke) !important; }
+.fav.current { border-color: var(--stroke-strong) !important; }
+.favs { gap: 2px !important; padding: 0 4px !important; margin-top: -4px !important; }
+.mark.letter { background: none !important; font-size: 11px !important; font-weight: 600 !important; }
+.fav .mark.letter { font-size: 12px !important; }
+.rule { margin: 8px 12px !important; background: color-mix(in srgb, var(--ink) 12%, transparent) !important; }
+
+/* The space is the sidebar's title: the one large thing in the chrome. */
+.space-name { height: 44px !important; padding: 0 11px !important; font-size: 22px !important; font-weight: 400 !important; letter-spacing: -0.025em !important; color: var(--ink) !important; }
+.build { display: none !important; }
+
+/* Colour belongs to the page. Site marks are grey until theirs is the page in front. */
+.mark, .fav img { filter: grayscale(1) contrast(0.9) !important; opacity: 0.62 !important; }
+.tab.current .mark, .fav.current img { filter: none !important; opacity: 1 !important; }
+
+/* Each of the first nine rows carries the digit that opens it. */
+.tabs { counter-reset: row !important; }
+.tab { counter-increment: row !important; }
+.tab-row { position: relative !important; }
+.tab .tab-row::after { content: counter(row) !important; position: absolute !important; right: 11px !important; top: 0 !important; line-height: 32px !important; font-size: 10.5px !important; font-variant-numeric: tabular-nums !important; color: color-mix(in srgb, var(--ink-soft) 70%, transparent) !important; pointer-events: none !important; }
+.tab:hover .tab-row::after { content: none !important; }
+.tab.current .tab-row::after { color: var(--ink) !important; }
+.tab-title { padding-right: 26px !important; }
+
+/* One shape: the capsule. Rows, the address and the marks all end in half circles. */
+:root { --radius-row: 17px !important; }
+.tab-title, .new-tab, .tab-close { border-radius: 17px !important; }
+.fav { border-radius: 50% !important; }
+.nav button, .caption button { border-radius: 12px !important; }

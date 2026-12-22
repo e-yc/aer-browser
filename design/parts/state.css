@@ -1,0 +1,10 @@
+/* Outlines are kept for state. Nothing at rest is boxed. */
+.address { border-color: transparent; background: none; font-size: 13px; }
+.address:hover { border-color: var(--stroke); }
+.fav { width: 30px; height: 30px; border-color: transparent; background: none; box-shadow: none; }
+.fav:hover { border-color: var(--stroke); }
+.fav.current { border-color: var(--stroke-strong); }
+.favs { gap: 2px; padding: 0 4px; margin-top: -4px; }
+.mark.letter { background: none; font-size: 11px; font-weight: 600; }
+.fav .mark.letter { font-size: 12px; }
+.rule { margin: 8px 12px; background: color-mix(in srgb, var(--ink) 12%, transparent); }

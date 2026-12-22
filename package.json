@@ -11,9 +11,11 @@
     "installer": "node build.mjs && electron-builder --win nsis",
     "chromium": "node build.mjs && node dist/host.cjs",
     "test:terminal-activity": "node --test test/terminal-activity.test.mjs",
-    "test:chromium": "node --test --test-concurrency=1 --test-timeout=200000 test/chromium/aer.test.mjs test/chromium/host.test.mjs",
+    "test:chromium": "node --test --test-concurrency=1 --test-timeout=200000 test/chromium/aer.test.mjs test/chromium/host.test.mjs test/chromium/ported.test.mjs",
     "installer:mac": "node build.mjs && electron-builder --mac dmg",
-    "hot-update": "node build.mjs && node hot-update.mjs"
+    "hot-update": "node build.mjs && node hot-update.mjs",
+    "publish:live": "node build.mjs && node chromium/publish.mjs",
+    "package:fork": "node build.mjs && node chromium/package.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.1",

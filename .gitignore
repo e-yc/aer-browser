@@ -3,3 +3,4 @@ dist/
 reference/
 build-number.txt
 release/
+vendor/

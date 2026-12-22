@@ -100,6 +100,11 @@ contextBridge.exposeInMainWorld("aer", {
   agentMemory: () => ipcRenderer.send("agent:memory"),
   onAgentEvent: on("agent:event"),
   onTabAgent: on("tab:agent"),
+  // In the Chromium build the extension buttons are the shell's to draw.
+  ownActions: typeof (globalThis as any).aerBridge === "object",
+  onActions: on("actions:update"),
+  askActions: () => ipcRenderer.send("actions:list"),
+  runAction: (id: string, bounds: { x: number; y: number; width: number; height: number }) => ipcRenderer.send("actions:run", { id, bounds }),
   onUpdateReady: on("update:ready"),
   restartToUpdate: () => ipcRenderer.send("update:restart"),
 });

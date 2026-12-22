@@ -1,0 +1,523 @@
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index cb73e904e2..6c348fb2f8 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/chrome_content_browser_client.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
++
+ #include <algorithm>
+ #include <iterator>
+ #include <map>
+@@ -5956,6 +5958,7 @@ void ChromeContentBrowserClient::RemovePresentationObserver(
+ void ChromeContentBrowserClient::CreateThrottlesForNavigation(
+     content::NavigationThrottleRegistry& registry) {
+   CreateAndAddChromeThrottlesForNavigation(registry);
++  aer::AddGlanceThrottle(registry);
+ }
+ 
+ void ChromeContentBrowserClient::CreateThrottlesForCommitWithoutUrlLoader(
+diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
+index 541382039d..cd5c8a1503 100644
+--- a/chrome/browser/ui/accelerator_table.cc
++++ b/chrome/browser/ui/accelerator_table.cc
+@@ -82,6 +82,9 @@ constexpr AcceleratorMapping kAcceleratorMap[] = {
+     {ui::VKEY_TAB, ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN,
+      IDC_CYCLE_TO_PREV_TAB},
+     {ui::VKEY_PRIOR, ui::EF_CONTROL_DOWN, IDC_SELECT_PREVIOUS_TAB},
++    // Aer: Ctrl+` opens a terminal. The command is one Chromium binds no key
++    // to; an Aer window's shell answers it.
++    {ui::VKEY_OEM_3, ui::EF_PLATFORM_ACCELERATOR, IDC_NEW_TAB_TO_RIGHT},
+     {ui::VKEY_1, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_TAB_0},
+     {ui::VKEY_NUMPAD1, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_TAB_0},
+     {ui::VKEY_2, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_TAB_1},
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index e068b253fd..9fe3836b46 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_command_controller.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
++
+ #include <algorithm>
+ #include <string>
+ #include <string_view>
+@@ -537,6 +539,11 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+     return false;
+   }
+ 
++  // Aer: the shell answers the commands that are about its own interface.
++  if (aer::HandleCommand(browser_, id)) {
++    return true;
++  }
++
+   // No commands are enabled if there is not yet any selected tab.
+   // TODO(pkasting): It seems like we should not need this, because either
+   // most/all commands should not have been enabled yet anyway or the ones that
+diff --git a/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc b/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
+index 577d7baa67..4e7579b254 100644
+--- a/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
++++ b/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
++
+ #include <algorithm>
+ #include <optional>
+ #include <string>
+@@ -1380,6 +1382,15 @@ void ManagePasswordsUIController::UpdateBubbleAndIconVisibility() {
+     ClearPopUpFlagForBubble();
+   }
+ 
++  // Aer: whether to keep a login is the shell's question to ask; Chromium's
++  // own hangs from an address bar an Aer window does not have.
++  if ((IsAutomaticallyOpeningBubble() ||
++       bubble_status_ == BubbleStatus::SHOULD_POP_UP_WITH_FOCUS) &&
++      aer::OfferLogin(web_contents())) {
++    ClearPopUpFlagForBubble();
++    return;
++  }
++
+   BrowserWindowInterface* browser =
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+           web_contents());
+diff --git a/chrome/browser/ui/startup/infobar_utils.cc b/chrome/browser/ui/startup/infobar_utils.cc
+index 94d977bdfc..df9c99f2eb 100644
+--- a/chrome/browser/ui/startup/infobar_utils.cc
++++ b/chrome/browser/ui/startup/infobar_utils.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/startup/infobar_utils.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_shell_ui.h"
++
+ #include <memory>
+ #include <utility>
+ 
+@@ -215,7 +217,8 @@ void AddInfoBarsIfNecessary(BrowserWindowInterface* browser,
+ 
+   // Web apps should not display the session restore bubble (crbug.com/40800614)
+   const bool should_display_bubble =
+-      !is_web_app && HasPendingUncleanExit(browser->GetProfile());
++      !is_web_app && !aer::Enabled() &&
++      HasPendingUncleanExit(browser->GetProfile());
+   base::UmaHistogramBoolean("Startup.CrashBubbleShown", should_display_bubble);
+   if (should_display_bubble) {
+     ShowSessionCrashedBubbleIfNotOffTheRecordProfile(
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index aaf9e19cd7..fd631cb85a 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -758,7 +758,18 @@ source_set("browser_view_header") {
+ }
+ 
+ source_set("browser_view") {
+-  sources = [ "browser_view.cc" ]
++  sources = [
++    "aer/aer_logins.cc",
++    "aer/aer_logins.h",
++    "aer/aer_shell_handler.cc",
++    "aer/aer_shell_handler.h",
++    "aer/aer_shell_host.h",
++    "aer/aer_shell_ui.cc",
++    "aer/aer_shell_ui.h",
++    "aer/aer_shell_view.cc",
++    "aer/aer_shell_view.h",
++    "browser_view.cc",
++  ]
+   public_deps = [ ":browser_view_header" ]
+   deps = [
+     ":app_menu_button",
+@@ -3132,8 +3143,15 @@ source_set("browser_view_app_layout_impl") {
+ }
+ 
+ source_set("browser_view_popup_layout_impl") {
+-  public = [ "layout/browser_view_popup_layout_impl.h" ]
+-  sources = [ "layout/browser_view_popup_layout_impl.cc" ]
++  public = [
++    "aer/aer_page_place.h",
++    "layout/browser_view_aer_layout_impl.h",
++    "layout/browser_view_popup_layout_impl.h",
++  ]
++  sources = [
++    "layout/browser_view_aer_layout_impl.cc",
++    "layout/browser_view_popup_layout_impl.cc",
++  ]
+   public_deps = [
+     ":browser_view_layout",
+     ":browser_view_layout_delegate",
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.cc b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
+index 3cf73b90e0..2fddd35c77 100644
+--- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
++++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
+@@ -151,6 +151,9 @@ bool BrowserFrameViewWin::CaptionButtonsOnLeadingEdge() const {
+ }
+ 
+ int BrowserFrameViewWin::GetTopInset(bool restored) const {
++  if (GetBrowserView()->IsAerWindow()) {
++    return 0;
++  }
+   if (GetBrowserView()->GetTabStripVisible()) {
+     return TopAreaHeight(restored);
+   }
+@@ -446,7 +449,8 @@ void BrowserFrameViewWin::Layout(PassKey) {
+   TRACE_EVENT0("views.frame", "BrowserFrameViewWin::Layout");
+ 
+   LayoutCaptionButtons();
+-  if (!GetBrowserView()->IsWindowControlsOverlayEnabled()) {
++  if (!GetBrowserView()->IsWindowControlsOverlayEnabled() &&
++      !GetBrowserView()->IsAerWindow()) {
+     LayoutTitleBar();
+   }
+   LayoutClientView();
+@@ -587,6 +591,9 @@ SkColor BrowserFrameViewWin::GetTitlebarColor() const {
+ 
+ void BrowserFrameViewWin::PaintTitlebar(gfx::Canvas* canvas) const {
+   TRACE_EVENT0("views.frame", "BrowserFrameViewWin::PaintTitlebar");
++  if (GetBrowserView()->IsAerWindow()) {
++    return;
++  }
+ 
+   // This is the pixel-accurate version of WindowTopY(). Scaling the DIP values
+   // here compounds precision error, which exposes unpainted client area. When
+@@ -703,8 +710,14 @@ void BrowserFrameViewWin::LayoutCaptionButtons() {
+   TRACE_EVENT0("views.frame", "BrowserFrameViewWin::LayoutCaptionButtons");
+ 
+   caption_button_container_->SetVisible(
+-      !browser_widget()->IsFullscreen() ||
+-      GetBrowserView()->IsWindowControlsOverlayEnabled());
++      !GetBrowserView()->IsAerWindow() &&
++      (!browser_widget()->IsFullscreen() ||
++       GetBrowserView()->IsWindowControlsOverlayEnabled()));
++  if (GetBrowserView()->IsAerWindow()) {
++    // The shell draws its own window buttons.
++    caption_button_container_->SetBounds(0, 0, 0, 0);
++    return;
++  }
+ 
+   const gfx::Size preferred_size =
+       caption_button_container_->GetPreferredSize();
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index c16ee33694..8d189214e0 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -154,6 +154,8 @@
+ #include "chrome/browser/ui/views/find_bar_host.h"
+ #include "chrome/browser/ui/views/find_bar_owner.h"
+ #include "chrome/browser/ui/views/frame/app_menu_button.h"
++#include "chrome/browser/ui/views/frame/aer/aer_shell_ui.h"
++#include "chrome/browser/ui/views/frame/aer/aer_shell_view.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view.h"
+ #include "chrome/browser/ui/views/frame/browser_native_widget.h"
+ #include "chrome/browser/ui/views/frame/browser_widget.h"
+@@ -716,6 +718,11 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+ 
+   browser_->GetTabStripModel()->AddObserver(this);
+ 
++  if (aer::Enabled() &&
++      browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++    aer_shell_view_ = AddChildView(std::make_unique<aer::ShellView>(this));
++  }
++
+   main_background_region_ =
+       AddChildView(std::make_unique<MainBackgroundRegionView>(*this));
+   main_background_region_->SetProperty(
+@@ -739,6 +746,11 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+ 
+   set_contents_view(multi_contents_view_);
+ 
++  if (aer_shell_view_) {
++    aer_companion_view_ = AddChildView(aer_shell_view_->MakeCompanionView());
++    aer_glance_view_ = AddChildView(aer_shell_view_->MakeGlanceView());
++  }
++
+   // InfoBarContainer needs to be added as a child here for drop-shadow, but
+   // needs to come after toolbar in focus order (see EnsureFocusOrder()).
+   infobar_container_ =
+@@ -4527,6 +4539,13 @@ void BrowserView::GetAccessiblePanes(std::vector<views::View*>* panes) {
+ bool BrowserView::ShouldDescendIntoChildForEventHandling(
+     gfx::NativeView child,
+     const gfx::Point& location) {
++  // Aer: the places the shell marks as window handles belong to the window.
++  if (aer_shell_view_) {
++    const gfx::Point in_shell = views::View::ConvertPointToTarget(
++        GetWidget()->GetRootView(), aer_shell_view_, location);
++    return !aer_shell_view_->IsPositionInWindowCaption(in_shell);
++  }
++
+   // Window for PWAs with window-controls-overlay display override should claim
+   // mouse events that fall within the draggable region.
+   web_app::AppBrowserController* controller =
+@@ -4713,6 +4732,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+   views::View::ConvertPointToTarget(parent(), this,
+                                     &point_in_browser_view_coords);
+ 
++  if (aer_shell_view_) {
++    const gfx::Point in_shell = views::View::ConvertPointToTarget(
++        this, aer_shell_view_, point_in_browser_view_coords);
++    return aer_shell_view_->IsPositionInWindowCaption(in_shell) ? HTCAPTION
++                                                                 : HTCLIENT;
++  }
++
+   // Check if the point is in the web_app_frame_toolbar_. Because this toolbar
+   // can entirely be within the window controls overlay area, this check needs
+   // to be done before the window controls overlay area check below.
+@@ -5151,6 +5177,12 @@ void BrowserView::AddedToWidget() {
+   layout_views.multi_contents_view = multi_contents_view_;
+   layout_views.side_panel = side_panel_;
+   layout_views.top_container_separator = top_container_separator_;
++  if (aer_shell_view_) {
++    layout_views.aer_shell = aer_shell_view_;
++    layout_views.aer_place = aer_shell_view_->place();
++    layout_views.aer_companion = aer_companion_view_;
++    layout_views.aer_glance = aer_glance_view_;
++  }
+   // LINT.ThenChange(//chrome/browser/ui/views/frame/layout/browser_view_layout.h:BrowserViewLayoutViews)
+ 
+   SetLayoutManager(BrowserViewLayout::CreateLayout(
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+index 55bc99290e..6fe5722e87 100644
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -80,6 +80,9 @@ class BookmarkBarController;
+ class BookmarkBarView;
+ class BrowserWindowInterface;
+ class BrowserViewLayout;
++namespace aer {
++class ShellView;
++}
+ class ContentsContainerView;
+ class ContentsWebView;
+ class CustomFloatingCorner;
+@@ -468,6 +471,9 @@ class BrowserView : public BrowserWindow,
+   // of a full titlebar. This is only supported for desktop web apps.
+   bool IsWindowControlsOverlayEnabled() const;
+ 
++  // Aer: whether this window's interface is the shell.
++  bool IsAerWindow() const { return aer_shell_view_ != nullptr; }
++
+   // Enable or disable the window controls overlay and notify the browser frame
+   // view of the update.
+   void ToggleWindowControlsOverlayEnabled(base::OnceClosure done);
+@@ -1234,6 +1240,11 @@ class BrowserView : public BrowserWindow,
+   // The view that contains all visible WebContents.
+   raw_ptr<MultiContentsView> multi_contents_view_ = nullptr;
+ 
++  // Aer: the shell, beneath everything else in the window.
++  raw_ptr<aer::ShellView> aer_shell_view_ = nullptr;
++  raw_ptr<views::View> aer_companion_view_ = nullptr;
++  raw_ptr<views::View> aer_glance_view_ = nullptr;
++
+   // The view responsible for housing the contents of the vertical tab strip.
+   raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
+   raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+index 08df6d9f55..c0bd921f9e 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+@@ -13,6 +13,8 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.h"
++#include "chrome/browser/ui/views/frame/aer/aer_page_place.h"
++#include "chrome/browser/ui/views/frame/layout/browser_view_aer_layout_impl.h"
+ #include "chrome/browser/ui/views/frame/layout/browser_view_app_layout_impl.h"
+ #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h"
+ #include "chrome/browser/ui/views/frame/layout/browser_view_popup_layout_impl.h"
+@@ -142,6 +144,10 @@ std::unique_ptr<BrowserViewLayout> BrowserViewLayout::CreateLayout(
+   if (browser) {
+     switch (browser->GetType()) {
+       case BrowserWindowInterface::Type::TYPE_NORMAL:
++        if (views.aer_shell) {
++          return std::make_unique<BrowserViewAerLayoutImpl>(std::move(delegate),
++                                                            std::move(views));
++        }
+         return std::make_unique<BrowserViewTabbedLayoutImpl>(
+             std::move(delegate), std::move(views));
+       case BrowserWindowInterface::Type::TYPE_APP:
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout.h b/chrome/browser/ui/views/frame/layout/browser_view_layout.h
+index c84c47a119..b243b6d70d 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout.h
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout.h
+@@ -38,6 +38,10 @@ namespace web_modal {
+ class WebContentsModalDialogHost;
+ }
+ 
++namespace aer {
++struct PagePlace;
++}
++
+ // Views associated with a browser view.
+ struct BrowserViewLayoutViews {
+   BrowserViewLayoutViews();
+@@ -87,6 +91,13 @@ struct BrowserViewLayoutViews {
+   // overlaid (i.e. no immersive fullscreen).
+   raw_ptr<views::View> top_container_separator = nullptr;
+ 
++  // Aer: the shell's view and the place it gives the page. Set only in a
++  // window whose interface is the shell.
++  raw_ptr<views::View> aer_shell = nullptr;
++  raw_ptr<const aer::PagePlace> aer_place = nullptr;
++  raw_ptr<views::View> aer_companion = nullptr;
++  raw_ptr<views::View> aer_glance = nullptr;
++
+   // LINT.ThenChange(//chrome/browser/ui/views/frame/browser_view.cc:BrowserViewLayoutViews)
+ 
+   // These views are dynamically set.
+diff --git a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
+index 45a6f3cc76..1af83c5228 100644
+--- a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
++++ b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
+@@ -4,6 +4,15 @@
+ 
+ #include "chrome/browser/ui/views/permissions/permission_prompt_factory.h"
+ 
++#include "base/functional/bind.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
++#include "chrome/browser/ui/views/permissions/permission_prompt_desktop.h"
++#include "components/permissions/permission_request.h"
++#include "components/content_settings/core/common/content_settings_types.h"
++#include "components/permissions/request_type.h"
++#include "components/permissions/resolvers/permission_prompt_options.h"
++
+ #include <algorithm>
+ #include <memory>
+ 
+@@ -310,6 +319,93 @@ bool ShouldShowPermissionPromptEvenIfOmniboxEditedOrEmpty(
+   return false;
+ }
+ 
++namespace {
++
++// A request for a permission, put to the person by Aer's shell. Chromium
++// keeps the answer per site as it does for its own prompt.
++class AerPermissionPrompt : public PermissionPromptDesktop {
++ public:
++  AerPermissionPrompt(content::WebContents* web_contents, Delegate* delegate)
++      : PermissionPromptDesktop(web_contents, delegate) {
++    bool camera = false;
++    bool microphone = false;
++    std::string what;
++    for (const auto& request : delegate->Requests()) {
++      switch (request->request_type()) {
++        case permissions::RequestType::kCameraStream:
++          camera = true;
++          break;
++        case permissions::RequestType::kMicStream:
++          microphone = true;
++          break;
++        case permissions::RequestType::kGeolocation:
++          what = "geolocation";
++          break;
++        case permissions::RequestType::kNotifications:
++          what = "notifications";
++          break;
++        case permissions::RequestType::kMidiSysex:
++          what = "midiSysex";
++          break;
++        case permissions::RequestType::kClipboard:
++          what = "clipboard-read";
++          break;
++        default:
++          break;
++      }
++    }
++    if (camera || microphone) {
++      what = camera && microphone ? "audio+video" : camera ? "video" : "audio";
++    }
++    if (what.empty()) {
++      what = "something";
++    }
++    // Only this kind of location request takes a choice of accuracy with
++    // its answer; any other must be answered without one.
++    location_ = !delegate->Requests().empty() &&
++                delegate->Requests()[0]->GetContentSettingsType() ==
++                    ContentSettingsType::GEOLOCATION_WITH_OPTIONS;
++    ask_ = aer::AskPermission(web_contents, what,
++                              base::BindOnce(&AerPermissionPrompt::Answered,
++                                             weak_.GetWeakPtr()));
++  }
++
++  ~AerPermissionPrompt() override { aer::CancelPermission(ask_); }
++
++  bool UpdateAnchor() override { return true; }
++  TabSwitchingBehavior GetTabSwitchingBehavior() override {
++    return TabSwitchingBehavior::kKeepPromptAlive;
++  }
++  permissions::PermissionPromptDisposition GetPromptDisposition()
++      const override {
++    return permissions::PermissionPromptDisposition::ANCHORED_BUBBLE;
++  }
++  std::optional<gfx::Rect> GetViewBoundsInScreen() const override {
++    return std::nullopt;
++  }
++
++ private:
++  void Answered(bool ok) {
++    ask_.clear();
++    const PromptOptions options =
++        location_ ? PromptOptions(GeolocationPromptOptions{
++                        GeolocationAccuracy::kPrecise})
++                  : PromptOptions(std::monostate());
++    // Either call may delete this prompt.
++    if (ok) {
++      delegate()->Accept(options);
++    } else {
++      delegate()->Deny(options);
++    }
++  }
++
++  std::string ask_;
++  bool location_ = false;
++  base::WeakPtrFactory<AerPermissionPrompt> weak_{this};
++};
++
++}  // namespace
++
+ std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPrompt(
+     content::WebContents* web_contents,
+     permissions::PermissionPrompt::Delegate* delegate) {
+@@ -322,6 +418,12 @@ std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPrompt(
+     return nullptr;
+   }
+ 
++  // Aer: the shell asks, in its top bar; Chromium's own bubble hangs from a
++  // toolbar an Aer window does not have.
++  if (aer::IsAerTab(web_contents)) {
++    return std::make_unique<AerPermissionPrompt>(web_contents, delegate);
++  }
++
+   if (web_app::AppBrowserController::IsWebApp(GetBrowser(web_contents))) {
+     return CreatePwaPrompt(web_contents, delegate);
+   } else if (delegate->ShouldCurrentRequestUseQuietUI()) {
+diff --git a/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views.cc b/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views.cc
+index 90ef97b1a4..b602e731ad 100644
+--- a/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views.cc
++++ b/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
++
+ #include <memory>
+ #include <utility>
+ 
+@@ -109,6 +111,10 @@ void ChromeWebContentsViewDelegateViews::ShowContextMenu(
+     const content::ContextMenuParams& params) {
+   // Prevents callbacks and re-entrancy from destroying the contents (and
+   // therefore this object) underneath the call.
++  // Aer: the shell draws the menu for a page in one of its windows.
++  if (aer::ShowPageMenu(web_contents_, params)) {
++    return;
++  }
+   content::WebContentsGuard guard(*web_contents_);
+   BuildMenuAsync(render_frame_host, params,
+                  base::BindOnce(&ChromeWebContentsViewDelegateViews::ShowMenu,

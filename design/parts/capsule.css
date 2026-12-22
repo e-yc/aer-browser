@@ -1,0 +1,5 @@
+/* One shape: the capsule. Rows, the address and the marks all end in half circles. */
+:root { --radius-row: 17px; }
+.tab-title, .new-tab, .tab-close { border-radius: 17px; }
+.fav { border-radius: 50%; }
+.nav button, .caption button { border-radius: 12px; }

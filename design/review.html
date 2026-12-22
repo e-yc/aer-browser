@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Aer looks</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1c1f22; color: #e8eaec; font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+  nav { display: flex; gap: 6px; padding: 10px 14px; align-items: center; flex-wrap: wrap; }
+  nav button { font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 999px; padding: 5px 14px; cursor: pointer; }
+  nav button:hover { border-color: #5b6269; }
+  nav button[aria-pressed="true"] { border-color: #e8eaec; }
+  nav span { margin-left: auto; color: #a9b0b6; }
+  main { display: flex; align-items: center; justify-content: center; min-height: 0; padding: 0 14px; }
+  img { max-width: 100%; max-height: 100%; border-radius: 8px; display: block; }
+  p { margin: 0; padding: 10px 14px 14px; color: #c9ced3; max-width: 100ch; }
+</style>
+</head>
+<body>
+<nav id="nav"><span>Left and right arrows flip in place</span></nav>
+<main><img id="shot" alt=""></main>
+<p id="note"></p>
+<script>
+  const looks = [
+    ["0-now", "Now", "Aer as it is today."],
+    ["1-quiet", "Quiet", "Outlines only for state: the address and the favourites lose their boxes. The space name becomes the sidebar's title. Site marks are grey until theirs is the page in front."],
+    ["2-index", "Index", "Quiet, plus one shape (the capsule) and a digit on each row for the key that opens it."],
+    ["3-paper", "Paper", "Quiet and the digits on one flat ground, with a drawn page edge in place of sky and shadow."],
+    ["4-altitude", "Altitude", "Quiet and the capsule under a deeper sky, with the page set further in and lifted."],
+  ];
+  let at = 0;
+  const nav = document.getElementById("nav");
+  const buttons = looks.map(([, name], i) => {
+    const b = document.createElement("button");
+    b.textContent = name;
+    b.onclick = () => show(i);
+    nav.insertBefore(b, nav.lastElementChild);
+    return b;
+  });
+  function show(i) {
+    at = (i + looks.length) % looks.length;
+    document.getElementById("shot").src = "shots/" + looks[at][0] + ".png";
+    document.getElementById("note").textContent = looks[at][2];
+    buttons.forEach((b, n) => b.setAttribute("aria-pressed", n === at));
+  }
+  addEventListener("keydown", e => { if (e.key === "ArrowRight") show(at + 1); if (e.key === "ArrowLeft") show(at - 1); });
+  show(0);
+</script>
+</body>
+</html>

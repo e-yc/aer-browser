@@ -1,7 +1,7 @@
 /*
  * Aer shell.
- * The page is the subject; everything else is drawn as thin outlines on a sky.
- * State is shown with a rounded outline, never a fill. Sentence case throughout.
+ * The page is the subject; everything else is ink on one flat, pale ground.
+ * State is shown with a rounded outline, never a fill, and nothing at rest is boxed. Sentence case throughout.
  */
 
 @font-face {
@@ -12,10 +12,10 @@
 }
 
 :root {
-  --ink: #1b2933;
-  --ink-soft: #46545f;
-  --stroke: rgba(27, 41, 51, 0.2);
-  --stroke-strong: rgba(27, 41, 51, 0.62);
+  --ink: #16191b;
+  --ink-soft: #4a5257;
+  --stroke: rgba(22, 25, 27, 0.2);
+  --stroke-strong: #16191b;
   --radius-row: 11px;
   --radius-card: 15px;
   --radius-page: 12px;
@@ -1320,10 +1320,10 @@ input.space-name {
 
 /* In compact the bar lies on glass that shows the page: dark ink over a light page, even at night. */
 .dark .window.compact:not(.on-dark) .top {
-  --ink: #1b2933;
-  --ink-soft: #46545f;
-  --stroke: rgba(27, 41, 51, 0.2);
-  --stroke-strong: rgba(27, 41, 51, 0.62);
+  --ink: #16191b;
+  --ink-soft: #4a5257;
+  --stroke: rgba(22, 25, 27, 0.2);
+  --stroke-strong: #16191b;
 }
 
 .dark .window.peek .sidebar {
@@ -1830,6 +1830,45 @@ input.folder-row {
   align-items: center;
   margin-right: 6px;
   -webkit-app-region: no-drag;
+}
+
+.caption .action {
+  position: relative;
+  width: 26px;
+  opacity: 0.85;
+}
+
+.caption .action:hover {
+  opacity: 1;
+}
+
+.action img {
+  width: 15px;
+  height: 15px;
+}
+
+.action.off img {
+  opacity: 0.4;
+}
+
+.action-letter {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* What an extension has to say on its button: small, in the bar's own ink. */
+.action-badge {
+  position: absolute;
+  right: -1px;
+  bottom: -2px;
+  max-width: 22px;
+  padding: 0 2px;
+  overflow: hidden;
+  border: 1px solid var(--stroke);
+  border-radius: 5px;
+  background: var(--paper, Canvas);
+  font-size: 8px;
+  line-height: 10px;
 }
 
 browser-action-list::part(action) {
@@ -2835,4 +2874,215 @@ browser-action-list::part(action):hover {
   .build {
     margin-left: 6px;
   }
+}
+
+/*
+ * Paper. One flat ground in place of the sky, with only a breath of the
+ * space's colour in it, and a page with a drawn edge and no shadow.
+ */
+.window,
+.window.compact {
+  background: color-mix(in srgb, var(--sky) 10%, #eef0ef);
+}
+
+.dark .window,
+.dark .window.compact {
+  background: var(--night);
+}
+
+.window:not(.compact) .page {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
+.window:not(.compact) .page.focus {
+  box-shadow: 0 0 0 1px var(--stroke-strong);
+}
+
+/* Outlines are kept for state: the address and the favourites are bare until touched. */
+.address {
+  font-size: 13px;
+  border-color: transparent;
+}
+
+.address:hover,
+.fav:hover {
+  border-color: var(--stroke);
+}
+
+.fav {
+  width: 30px;
+  height: 30px;
+  border-color: transparent;
+}
+
+.fav.current {
+  border-color: var(--stroke-strong);
+}
+
+.favs {
+  gap: 2px;
+  padding: 0 4px;
+  margin-top: -4px;
+}
+
+.mark.letter {
+  font-size: 11px;
+  font-weight: 600;
+  background: none;
+}
+
+.fav .mark.letter {
+  font-size: 12px;
+}
+
+.rule {
+  margin: 8px 12px;
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+/* The space is the sidebar's title: the one large thing in the chrome. */
+.space-name {
+  height: 44px;
+  font-size: 22px;
+  font-weight: 400;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+/* Colour belongs to the page. A site's mark is grey until its page is the one in front. */
+.mark,
+.fav img {
+  filter: grayscale(1) contrast(0.9);
+  opacity: 0.62;
+}
+
+.tab.current .mark,
+.fav.current img {
+  filter: none;
+  opacity: 1;
+}
+
+.tab.asleep:not(.current) .mark {
+  opacity: 0.4;
+}
+
+/* Each of the first nine rows carries the digit that opens it with Ctrl. It gives way to the close button. */
+.tab-row {
+  position: relative;
+}
+
+.tab-digit {
+  position: absolute;
+  right: 11px;
+  top: 0;
+  line-height: 32px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--ink-soft) 70%, transparent);
+  pointer-events: none;
+}
+
+.tab.current .tab-digit {
+  color: var(--ink);
+}
+
+.tab:hover .tab-digit,
+.tab.work .tab-digit,
+.window.tabs-top .tab-digit {
+  display: none;
+}
+
+/*
+ * Settings: a wide card over the middle of the window. Each setting is one
+ * line, its name on the left and its choices in a row on the right.
+ */
+.settings-layer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.picker.settings {
+  position: static;
+  width: min(760px, 100%);
+  max-height: 100%;
+  padding: 26px 30px 22px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border: 0;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--sky) 8%, #f8f9f8);
+  backdrop-filter: none;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent),
+    0 30px 70px -30px rgba(22, 25, 27, 0.45);
+  transform-origin: 50% 50%;
+}
+
+.dark .picker.settings {
+  background: var(--night);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 30px 70px -30px rgba(0, 0, 0, 0.9);
+}
+
+.settings-title {
+  margin: 0 0 14px;
+  font-size: 22px;
+  font-weight: 400;
+  letter-spacing: -0.025em;
+}
+
+.settings .setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+  min-height: 44px;
+  padding: 6px 0;
+}
+
+.settings .setting + .setting {
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+}
+
+.settings .setting-label {
+  padding: 0;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.settings .themes,
+.settings .setting-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 470px;
+}
+
+.settings .theme {
+  flex: none;
+  height: 30px;
+  min-width: 58px;
+  padding: 0 13px;
+  font-size: 13px;
+  border-radius: 15px;
+}
+
+.settings .arc-import {
+  width: auto;
+}
+
+.settings .extension {
+  height: 30px;
+  max-width: 220px;
+  gap: 4px;
+  padding: 0 5px 0 13px;
+  font-size: 13px;
+  border: 1px solid var(--stroke);
+  border-radius: 15px;
 }

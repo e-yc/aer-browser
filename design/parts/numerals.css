@@ -1,0 +1,8 @@
+/* Each of the first nine rows carries the digit that opens it. */
+.tabs { counter-reset: row; }
+.tab { counter-increment: row; }
+.tab-row { position: relative; }
+.tab .tab-row::after { content: counter(row); position: absolute; right: 11px; top: 0; line-height: 32px; font-size: 10.5px; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--ink-soft) 70%, transparent); pointer-events: none; }
+.tab:hover .tab-row::after { content: none; }
+.tab.current .tab-row::after { color: var(--ink); }
+.tab-title { padding-right: 26px; }

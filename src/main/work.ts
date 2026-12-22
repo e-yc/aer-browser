@@ -160,6 +160,11 @@ export const connectClaude = (launcher: string) =>
   );
 
 // The shortest selector that picks out the element under a point, and little else.
+// Leaving a tab with a video playing sends the video to float over the
+// screen; coming back brings it home.
+export const PIP_OUT = `(() => { const v = [...document.querySelectorAll("video")].find(v => !v.paused && !v.ended && v.readyState > 2 && !v.disablePictureInPicture && v.videoWidth > 0); if (v && !document.pictureInPictureElement) v.requestPictureInPicture().catch(() => {}); })()`;
+export const PIP_BACK = `document.pictureInPictureElement && document.exitPictureInPicture().catch(() => {})`;
+
 export const ZAP_JS = (x: number, y: number) => `(() => {
   const el = document.elementFromPoint(${x}, ${y});
   if (!el || el === document.body || el === document.documentElement) return "";

@@ -1,0 +1,3 @@
+/* Colour belongs to the page. Site marks are grey until theirs is the page in front. */
+.mark, .fav img { filter: grayscale(1) contrast(0.9); opacity: 0.62; }
+.tab.current .mark, .fav.current img { filter: none; opacity: 1; }

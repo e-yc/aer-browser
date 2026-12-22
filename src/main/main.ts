@@ -14,7 +14,7 @@ import { ClaudeCodeTask } from "./claude-code";
 import { confirmStarted, watchForUpdate } from "./hot-update";
 import { recall, remember } from "./memory";
 import { TerminalActivity } from "./terminal-activity";
-import { arcSidebarFile, connectClaude, launcherName, readArc, writeLauncher, ZAP_JS } from "./work";
+import { arcSidebarFile, connectClaude, launcherName, readArc, writeLauncher, ZAP_JS, PIP_OUT, PIP_BACK } from "./work";
 import { execFile, execFileSync } from "node:child_process";
 
 const MAC = process.platform === "darwin";
@@ -43,6 +43,8 @@ type History = { entries: Entry[]; index: number };
 type Bounds = { x: number; y: number; width: number; height: number };
 
 const SHOT_MODE = process.argv.includes("--aer-shot");
+// A check's window may sit behind others; it must still be drawn, or what is read from its pages is empty.
+if (SHOT_MODE) app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 
 // Aer's own pages (notes) are ordinary secure pages as far as the engine is concerned.
 protocol.registerSchemesAsPrivileged([{ scheme: "aer", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -276,8 +278,6 @@ const SEARCH: Record<string, string> = {
 let searchWith = "google";
 
 // A video still playing when its tab is left follows the user in a small window of its own.
-const PIP_OUT = `(() => { const v = [...document.querySelectorAll("video")].find(v => !v.paused && !v.ended && v.readyState > 2 && !v.disablePictureInPicture && v.videoWidth > 0); if (v && !document.pictureInPictureElement) v.requestPictureInPicture().catch(() => {}); })()`;
-const PIP_BACK = `document.pictureInPictureElement && document.exitPictureInPicture().catch(() => {})`;
 
 function send(channel: string, payload: unknown) {
   if (!win.isDestroyed()) win.webContents.send(channel, payload);
@@ -1864,6 +1864,31 @@ async function takeShots() {
   await sampleTint();
   const sampleMs = Number(process.hrtime.bigint() - t0) / 1e6;
   console.log("AER_SHOT_TINT", JSON.stringify({ sampleMs, had: !!sent, samples: (tintSent as number[] | null)?.length }));
+  if (process.env.AER_SHOT_LOOK) {
+    // Each trial stylesheet in a folder, drawn by the real shell over a still of the real page.
+    const dir = process.env.AER_SHOT_LOOK;
+    const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
+    const shown = activeId ? views.get(activeId) : null;
+    fs.writeFileSync(path.join(out, "dom.html"), await win.webContents.executeJavaScript(`document.querySelector(".window").outerHTML`));
+    for (const look of ["", ...fs.readdirSync(dir).filter(name => name.endsWith(".css")).sort()]) {
+      const key = look ? await win.webContents.insertCSS(fs.readFileSync(path.join(dir, look), "utf8")) : "";
+      await pause(900);
+      if (shown) {
+        const still = (await shown.webContents.capturePage()).toDataURL();
+        await win.webContents.executeJavaScript(`document.querySelector(".page").style.backgroundImage = "url(${still})", 1`);
+        shown.setVisible(false);
+        await pause(400);
+      }
+      fs.writeFileSync(path.join(out, (look ? look.replace(/\.css$/, "") : "0-now") + ".png"), (await win.webContents.capturePage()).toPNG());
+      if (shown) {
+        shown.setVisible(true);
+        await win.webContents.executeJavaScript(`document.querySelector(".page").style.backgroundImage = "", 1`);
+      }
+      if (key) await win.webContents.removeInsertedCSS(key);
+    }
+    app.quit();
+    return;
+  }
   if (process.env.AER_SHOT_COMPACT) {
     // Walk the compact round trip with real pointer events and report each step.
     const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -1945,6 +1970,11 @@ async function takeShots() {
     await new Promise(r => setTimeout(r, 400));
     fs.writeFileSync(path.join(out, "scroll-h-near.png"), (await pv.capturePage()).toPNG());
     console.log("AER_SHOT_SCROLL x y", await pv.executeJavaScript("scrollX + ' ' + scrollY + ' inner ' + innerWidth + 'x' + innerHeight + ' client ' + document.documentElement.clientWidth + 'x' + document.documentElement.clientHeight"));
+  }
+  if (process.env.AER_SHOT_SETTINGS) {
+    await win.webContents.executeJavaScript(`document.querySelector('.spaces [aria-label="Settings"]').click(), 1`);
+    await new Promise(r => setTimeout(r, 1200));
+    fs.writeFileSync(path.join(out, "settings.png"), (await win.webContents.capturePage()).toPNG());
   }
   if (process.env.AER_SHOT_ICONS) {
     const tick = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -2229,6 +2259,7 @@ async function takeShots() {
     await tick(2500);
     shells.get(term?.id ?? -1)?.write("echo aer-direct-$(6*7)" + String.fromCharCode(13));
     await tick(2500);
+    console.log("AER_SHOT_TERM engine heard", JSON.stringify((terminalOutput.get(activeId ?? "") ?? "").slice(-160)));
     console.log("AER_SHOT_TERM debug", await term?.executeJavaScript('JSON.stringify({ bridge: typeof aerTerm, rows: document.querySelectorAll(".xterm-rows > div").length, html: (document.querySelector(".xterm-rows") || {}).innerHTML ? document.querySelector(".xterm-rows").innerHTML.length : -1, box: (() => { const r = document.getElementById("terminal").getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })(), scripts: document.scripts.length, err: window.__err || "" })').catch(e => String(e)));
     console.log("AER_SHOT_TERM", JSON.stringify({ url: term?.getURL(), shells: shells.size, title: term?.getTitle(), text: await term?.executeJavaScript('(document.querySelector(".xterm-rows") || document.body).innerText.split(String.fromCharCode(10)).filter(Boolean).slice(0, 8).join(" | ").slice(0, 400)').catch(e => String(e)) }));
   }

@@ -43,6 +43,8 @@ const PAGES = {
   "/remote-image": page("Aer test image", `<h1>Image</h1>`),
   "/ask": page("Aer test ask", `<h1>Ask</h1><script>navigator.geolocation.getCurrentPosition(() => (document.title = "asked: allowed"), error => (document.title = "asked: " + (error.code === 1 ? "denied" : "allowed")));</script>`),
   "/notify": page("Aer test notify", `<h1>Notify</h1><script>Notification.requestPermission().then(answer => (document.title = "notify: " + answer));</script>`),
+  "/tall": page("Aer test tall", `<h1>Tall</h1><div style="height: 5000px"></div>`),
+  "/login": page("Aer test login", `<h1>Login</h1><form action="/two" method="post"><input id="u" name="username" autocomplete="username"><input id="p" name="password" type="password" autocomplete="current-password"><button id="go">Sign in</button></form>`),
   "/opener": page("Aer test opener", `<h1>Opener</h1><a id="blank" href="/three" target="_blank">new tab</a>`),
 };
 
@@ -127,7 +129,8 @@ export class Aer {
     this.pids = [];
   }
 
-  async start(urls = []) {
+  // `extras` are further switches for the browser, such as extensions to load.
+  async start(urls = [], extras = []) {
     const out = createWriteStream(this.log, { flags: "a" });
     this.child = spawn(
       CHROME,
@@ -141,7 +144,8 @@ export class Aer {
         "--window-size=1200,800",
         "--window-position=60,60",
         // A window behind others would stop drawing, and the tests read what is drawn.
-        "--disable-features=CalculateNativeWinOcclusion",
+        "--disable-features=CalculateNativeWinOcclusion,DisableLoadExtensionCommandLineSwitch",
+        ...extras,
         ...urls,
       ],
       { stdio: ["ignore", "ignore", "pipe"] },

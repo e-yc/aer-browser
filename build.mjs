@@ -33,7 +33,9 @@ const common = { bundle: true, sourcemap: true, logLevel: "warning", define: { _
 // run time, so the engine loads them from node_modules instead of bundling them.
 await build({ ...common, entryPoints: ["src/main/main.ts"], outdir: "dist", platform: "node", format: "cjs", external: ["electron", "electron-chrome-extensions", "electron-chrome-web-store", "@ghostery/adblocker-electron", "node-pty", "koffi"] });
 await build({ ...common, entryPoints: ["src/main/boot.ts"], outdir: "dist", platform: "node", format: "cjs", external: ["electron"] });
-writeFileSync("dist/build.json", JSON.stringify({ stamp, number, base }));
+// The Chromium build's updates fit a generation of package: the browser and runtime they were made to run on.
+const generation = Number(readFileSync("chromium/GENERATION", "utf8"));
+writeFileSync("dist/build.json", JSON.stringify({ stamp, number, base, generation }));
 await build({ ...common, entryPoints: ["src/main/preload.ts", "src/main/page.ts"], outdir: "dist", platform: "node", format: "cjs", external: ["electron"] });
 await build({ ...common, entryPoints: ["src/shell/app.tsx"], outfile: "dist/shell/app.js", platform: "browser", format: "iife", jsx: "automatic", jsxImportSource: "preact" });
 
@@ -56,6 +58,7 @@ const shim = resolve("src/chromium/electron-shim.ts");
 cpSync("dist/shell", "dist/chromium", { recursive: true });
 await build({ ...common, entryPoints: ["src/main/preload.ts"], outfile: "dist/chromium/bridge.js", platform: "browser", format: "iife", alias: { electron: shim, "electron-chrome-extensions/browser-action": shim } });
 await build({ ...common, entryPoints: ["src/host/host.ts"], outfile: "dist/host.cjs", platform: "node", format: "cjs", external: ["node-pty"] });
+await build({ ...common, entryPoints: ["src/host/boot.ts"], outfile: "dist/aer-boot.cjs", platform: "node", format: "cjs", sourcemap: false });
 cpSync("src/chromium/page-bridge.js", "dist/chromium/page-bridge.js");
 writeFileSync("dist/chromium/terminal.html", readFileSync("src/shell/terminal.html", "utf8").replace('<script src="terminal.js">', '<script src="page-bridge.js"></script><script src="terminal.js">'));
 writeFileSync("dist/chromium/diff.html", readFileSync("src/shell/diff.html", "utf8").replace("<script>", '<script src="page-bridge.js"></script><script>'));

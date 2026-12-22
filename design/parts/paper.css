@@ -1,0 +1,4 @@
+/* One flat ground and a page with a drawn edge: no sky, no shadow. */
+.window, .window:not(.compact) { background: #eef0ef; }
+.window:not(.compact) .page { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); }
+:root { --ink: #16191b; --ink-soft: #4a5257; --stroke-strong: #16191b; }

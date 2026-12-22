@@ -1,0 +1,6 @@
+{
+  "1-quiet": ["state", "title", "mono"],
+  "2-index": ["state", "title", "mono", "numerals", "capsule"],
+  "3-paper": ["state", "title", "mono", "numerals", "paper"],
+  "4-altitude": ["state", "title", "mono", "altitude", "capsule"]
+}

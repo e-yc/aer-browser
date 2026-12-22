@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Aer test clicker",
+  "version": "1.0",
+  "action": {
+    "default_title": "Aer test clicker",
+    "default_icon": "icon.png"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  }
+}

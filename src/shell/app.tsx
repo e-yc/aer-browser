@@ -38,6 +38,7 @@ type Entry = { url: string; title: string };
 type Hover = { id: string; entries: Entry[]; index: number } | null;
 // The command bar either opens a new tab ("new") or steers the current one ("edit").
 type Bar = { mode: "new" | "edit" | "history" | "windows"; text: string; pick: number } | null;
+type Action = { id: string; title: string; badge: string; enabled: boolean; icon: string };
 type MenuItem = { id?: string; label?: string; separator?: boolean };
 // Where a dragged tab would land: in which group, and before which tab (null for the end).
 type Drop = { kind: Kind; beforeId: string | null; folder?: string };
@@ -103,6 +104,10 @@ declare const aer: {
   onTabAttention(handler: (id: string) => void): () => void;
   getBoost(host: string): Promise<string>;
   setBoost(host: string, css: string): void;
+  ownActions: boolean;
+  onActions(handler: (actions: Action[]) => void): () => void;
+  askActions(): void;
+  runAction(id: string, bounds: { x: number; y: number; width: number; height: number }): void;
   listExtensions(): Promise<{ id: string; name: string; version: string }[]>;
   removeExtension(id: string): Promise<{ id: string; name: string; version: string }[]>;
   onTabAdopted(handler: (tab: { id: string; url: string; active: boolean; name?: string; agent?: boolean }) => void): () => void;
@@ -921,10 +926,11 @@ function App() {
   }, [settings.search, settings.pip, settings.glance, settings.block, settings.little, settings.side, ready]);
   // A change of layout can move the page without resizing it, which nothing else would report.
   useEffect(() => sendLayout(), [strip, sideRight, barSide]);
-  // Across the top a menu or a picker has no sidebar to stay within, so the
-  // page is a still picture for as long as one is open. The thaw waits for the
-  // freeze, or a menu closed at once would leave the page hidden.
-  const stripOverlay = strip && ((!!menu && !menu.anywhere) || settingsOpen || picking !== null);
+  // Settings are a card over the middle of the window, and across the top a
+  // menu or a picker has no sidebar to stay within, so the page is a still
+  // picture for as long as one is open. The thaw waits for the freeze, or a
+  // menu closed at once would leave the page hidden.
+  const stripOverlay = settingsOpen || (strip && ((!!menu && !menu.anywhere) || picking !== null));
   const stripFreeze = useRef<Promise<void> | null>(null);
   useEffect(() => {
     if (stripOverlay && !stripFreeze.current && !state.current.bar && !peekFrozen.current && !glanceRef.current) stripFreeze.current = freeze(true);
@@ -1120,6 +1126,14 @@ function App() {
 
   // Extensions: what is installed, and the tabs an extension opens, selects or closes.
   const [installed, setInstalled] = useState<{ id: string; name: string; version: string }[]>([]);
+  // The buttons extensions put in the top bar, where the engine leaves drawing them to the shell.
+  const [actions, setActions] = useState<Action[]>([]);
+  useEffect(() => {
+    if (!aer.ownActions) return;
+    const off = aer.onActions(setActions);
+    aer.askActions();
+    return off;
+  }, []);
   useEffect(() => {
     if (settingsOpen) aer.listExtensions().then(setInstalled);
   }, [settingsOpen]);
@@ -1651,6 +1665,8 @@ function App() {
   // A history that has been shown stays in the document, folded to nothing,
   // after the pointer leaves. That is what lets it close as smoothly as it opens.
   if (hover) shownHistories.current.set(hover.id, hover);
+  // The digit that opens each row with Ctrl, in the order the shortcut counts them.
+  const digits = new Map(reachable().slice(0, 9).map((t, i) => [t.id, i + 1]));
   const row = (tab: Tab) => {
     const open = hover?.id === tab.id;
     const history = open ? hover! : shownHistories.current.get(tab.id);
@@ -1702,6 +1718,7 @@ function App() {
               <Icon d={tab.muted ? "M2 4.5h2l2.5-2v7L4 7.5H2zM8.3 4.6l2.2 2.8M10.5 4.6 8.3 7.4" : "M2 4.5h2l2.5-2v7L4 7.5H2zM8.4 4.4a2.4 2.4 0 0 1 0 3.2"} />
             </button>
           )}
+          {digits.has(tab.id) && <span class="tab-digit" aria-hidden="true">{digits.get(tab.id)}</span>}
           <button class="tab-close" aria-label={tab.kind === "tab" ? "Close tab" : "Put tab to sleep"} onClick={() => closeTab(tab.id)}>
             <Icon d="M3 3l6 6M9 3l-6 6" />
           </button>
@@ -1817,7 +1834,27 @@ function App() {
     );
   const captionEl = (
     <div class="caption">
-      {h("browser-action-list", { class: "actions", alignment: "bottom right" })}
+      {aer.ownActions ? (
+        <div class="actions">
+          {actions.map(action => (
+            <button
+              key={action.id}
+              class={"action" + (action.enabled ? "" : " off")}
+              title={action.title}
+              aria-label={action.title}
+              onClick={event => {
+                const r = event.currentTarget.getBoundingClientRect();
+                aer.runAction(action.id, { x: r.x, y: r.y, width: r.width, height: r.height });
+              }}
+            >
+              {action.icon ? <img src={action.icon} alt="" /> : <span class="action-letter">{action.title.slice(0, 1)}</span>}
+              {action.badge && <span class="action-badge">{action.badge}</span>}
+            </button>
+          ))}
+        </div>
+      ) : (
+        h("browser-action-list", { class: "actions", alignment: "bottom right" })
+      )}
       <button class={agentOpen ? "on" : ""} title={"Agent (" + MOD + "E)"} aria-label="Agent" aria-pressed={agentOpen} onClick={() => setAgentOpen(open => !open)}>
         <Glyph name="spark" size={14} />
       </button>
@@ -2084,8 +2121,9 @@ function App() {
       )}
 
       {settingsOpen && (
-        <div class="menu-layer" onMouseDown={e => e.target === e.currentTarget && closeSettings()}>
-          <div class="picker settings" role="dialog" aria-label="Settings" tabIndex={-1} ref={placePicker} onKeyDown={e => e.key === "Escape" && closeSettings()}>
+        <div class="menu-layer settings-layer" onMouseDown={e => e.target === e.currentTarget && closeSettings()}>
+          <div class="picker settings" role="dialog" aria-label="Settings" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }} onKeyDown={e => e.key === "Escape" && closeSettings()}>
+            <h2 class="settings-title">Settings</h2>
             {(
               [
                 ["Search with", "search", [["google", "Google"], ["duckduckgo", "DuckDuckGo"], ["bing", "Bing"], ["kagi", "Kagi"]]],
@@ -2117,6 +2155,7 @@ function App() {
             {savedLogins.length > 0 && (
               <div class="setting" role="group" aria-label="Saved passwords">
                 <span class="setting-label">Saved passwords</span>
+                <div class="setting-list">
                 {savedLogins.map(login => (
                   <div key={login.id} class="extension">
                     <span title={login.host + (login.user ? " · " + login.user : "")}>
@@ -2128,10 +2167,12 @@ function App() {
                     </button>
                   </div>
                 ))}
+                </div>
               </div>
             )}
             <div class="setting" role="group" aria-label="Extensions">
               <span class="setting-label">Extensions</span>
+              <div class="setting-list">
               {installed.map(extension => (
                 <div key={extension.id} class="extension">
                   <span title={extension.name + " " + extension.version}>{extension.name}</span>
@@ -2147,12 +2188,14 @@ function App() {
                   addTab("https://chromewebstore.google.com/");
                 }}
               >
-                Get extensions from the Chrome Web Store
+                Get more from the Chrome Web Store
               </button>
+              </div>
             </div>
             {agents.some(a => a.command === "claude") && (
               <div class="setting" role="group" aria-label="Agents">
                 <span class="setting-label">Agents can drive Aer's pages, terminals and attached programs</span>
+                <div class="setting-list">
                 <button
                   class="theme arc-import"
                   onClick={async () => {
@@ -2162,13 +2205,17 @@ function App() {
                 >
                   Connect Claude Code
                 </button>
+                </div>
               </div>
             )}
             {arcHere && (
-              <div class="setting">
-                <button class="theme arc-import" onClick={importArc}>
-                  Import spaces and tabs from Arc
-                </button>
+              <div class="setting" role="group" aria-label="Arc">
+                <span class="setting-label">Coming from Arc</span>
+                <div class="setting-list">
+                  <button class="theme arc-import" onClick={importArc}>
+                    Import spaces and tabs
+                  </button>
+                </div>
               </div>
             )}
           </div>

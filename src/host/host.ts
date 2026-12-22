@@ -18,15 +18,23 @@ import { ClaudeCodeTask } from "../main/claude-code";
 import { recall, remember } from "../main/memory";
 import { TerminalActivity } from "../main/terminal-activity";
 import * as pty from "node-pty";
-import { arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, ZAP_JS } from "../main/work";
+import { type Build, confirmStarted, dataDir, fetchUpdate, readJson } from "./update";
+import { launcherName, writeLauncher, arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, ZAP_JS, PIP_OUT, PIP_BACK } from "../main/work";
 
+const WINDOWS = process.platform === "win32";
+const MAC = process.platform === "darwin";
+// Whether a command is on the path.
+const FIND = WINDOWS ? "where" : "which";
 const option = (name: string, fallback = "") => {
   const at = process.argv.indexOf("--" + name);
   return at > 0 ? process.argv[at + 1] : fallback;
 };
 const chrome = option("chrome", process.env.AER_CHROME ?? "F:\\aer-chromium\\chromium\\src\\out\\Aer\\chrome.exe");
 const shellDir = path.resolve(option("shell", path.join(__dirname, "chromium")));
-const profile = path.resolve(option("user-data-dir", path.join(process.env.LOCALAPPDATA ?? os.homedir(), "Aer", "Chromium")));
+const profile = path.resolve(option("user-data-dir", path.join(dataDir(), "Chromium")));
+// The blocker of ads and trackers Aer comes with, if it has been fetched
+// (node chromium/fetch-blocker.mjs).
+const blocker = path.resolve(option("blocker", process.env.AER_BLOCKER ?? path.join(__dirname, "..", "vendor", "blocker")));
 const data = path.join(profile, "aer-host");
 fs.mkdirSync(data, { recursive: true });
 
@@ -34,10 +42,15 @@ fs.mkdirSync(data, { recursive: true });
 
 const browser = spawn(
   chrome,
-  [`--user-data-dir=${profile}`, `--aer-shell=${shellDir}`, "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", ...process.argv.slice(2).filter(a => a.startsWith("--pass=")).map(a => a.slice(7)), ...process.argv.slice(2).filter(a => /^https?:/.test(a))],
+  [`--user-data-dir=${profile}`, `--aer-shell=${shellDir}`, "--remote-debugging-pipe", "--enable-features=OverlayScrollbar,FluentOverlayScrollbar", ...(fs.existsSync(path.join(blocker, "manifest.json")) ? [`--aer-blocker=${blocker}`] : []), "--no-first-run", "--no-default-browser-check", ...process.argv.slice(2).filter(a => a.startsWith("--pass=")).map(a => a.slice(7)), ...process.argv.slice(2).filter(a => /^https?:/.test(a))],
   { stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"] },
 );
-browser.on("exit", code => process.exit(code ?? 0));
+// Restarting to take an update: the browser is closed first, so the next one finds the profile free.
+let restarting = false;
+browser.on("exit", code => {
+  if (restarting && process.env.AER_LAUNCHER) spawn(process.env.AER_LAUNCHER, [], { detached: true, stdio: "ignore" }).unref();
+  process.exit(code ?? 0);
+});
 const toBrowser = browser.stdio[3] as NodeJS.WritableStream;
 const fromBrowser = browser.stdio[4] as NodeJS.ReadableStream;
 
@@ -117,6 +130,25 @@ async function adoptShell(page: Page) {
   shell = page;
   await cdp("Runtime.enable", {}, page.session);
   await cdp("Runtime.addBinding", { name: "aerHost" }, page.session);
+  watchForUpdates();
+}
+
+// An installed Aer asks now and then whether a newer build has been published,
+// fetches it, and tells the shell. Nothing restarts by itself: terminals and
+// agents in tabs would be lost.
+let watching = false;
+function watchForUpdates() {
+  const running = readJson<Build>(path.join(__dirname, "build.json"));
+  if (watching || !process.env.AER_PACKAGED || !running) return;
+  watching = true;
+  // The shell is up, so this build is no longer on trial.
+  confirmStarted(running);
+  const check = () =>
+    fetchUpdate(running)
+      .then(ready => ready && tellShell("update:ready", ready.stamp))
+      .catch(error => console.error("Looking for an update:", error instanceof Error ? error.message : error));
+  setTimeout(check, 4000);
+  setInterval(check, Number(process.env.AER_UPDATE_EVERY) || 120_000);
 }
 
 const tellShell = (channel: string, payload: unknown) => shell && void evaluate(shell, `window.aerBridge && aerBridge.emit(${JSON.stringify(channel)}, ${JSON.stringify(payload ?? null)})`).catch(() => {});
@@ -218,7 +250,8 @@ async function fromTerminal(page: Page, channel: string, payload: any) {
   const tab = await tabOfPage(page);
   const options = terminalOptions.get(tab) ?? {};
   const seven = path.join(process.env.ProgramFiles ?? "", "PowerShell", "7", "pwsh.exe");
-  const made = pty.spawn(fs.existsSync(seven) ? seven : "powershell.exe", ["-NoLogo"], {
+  // The person's own shell: PowerShell on Windows, their login shell elsewhere.
+  const made = pty.spawn(WINDOWS ? (fs.existsSync(seven) ? seven : "powershell.exe") : (process.env.SHELL ?? "/bin/zsh"), WINDOWS ? ["-NoLogo"] : ["-l"], {
     name: "xterm-256color",
     cols: Math.max(20, payload.cols | 0),
     rows: Math.max(5, payload.rows | 0),
@@ -257,7 +290,7 @@ const AGENTS = [
   ["opencode", "OpenCode"],
 ] as const;
 const findAgents = () =>
-  Promise.all(AGENTS.map(([command, name]) => new Promise<{ id: string; name: string; command: string } | null>(done => spawn("where", [command], { windowsHide: true }).on("close", code => done(code === 0 ? { id: command, name, command } : null))))).then(found => found.filter(Boolean));
+  Promise.all(AGENTS.map(([command, name]) => new Promise<{ id: string; name: string; command: string } | null>(done => spawn(FIND, [command], { windowsHide: true }).on("close", code => done(code === 0 ? { id: command, name, command } : null))))).then(found => found.filter(Boolean));
 
 // ---- the agent
 
@@ -372,10 +405,19 @@ const ask = (task: string, id: string, kind: "confirm" | "question", text: strin
     emit({ task, type: "ask", id, kind, text });
   });
 
-// The API key is protected by Windows for this account, as in the Electron build.
+// The API key is protected for this account: by Windows itself, or in the
+// Mac's keychain, where the file only says that it is there.
 const keyFile = path.join(data, "agent-key");
+const KEYCHAIN = ["-a", "aer", "-s", "app.aer.agent-key"];
 const protect = (text: string, undo: boolean) =>
   new Promise<string>(done => {
+    if (!WINDOWS) {
+      const keychain = spawn("security", undo ? ["find-generic-password", ...KEYCHAIN, "-w"] : ["add-generic-password", "-U", ...KEYCHAIN, "-w", text]);
+      let found = "";
+      keychain.stdout.on("data", chunk => (found += chunk));
+      keychain.on("error", () => done(""));
+      return void keychain.on("close", () => done(undo ? found.trim() : "keychain"));
+    }
     const script = undo
       ? "Add-Type -AssemblyName System.Security; [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($input), $null, 'CurrentUser'))"
       : "Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($input), $null, 'CurrentUser'))";
@@ -390,7 +432,7 @@ if (!key && fs.existsSync(keyFile)) void protect(fs.readFileSync(keyFile, "utf8"
 if (!key) key = process.env.ANTHROPIC_API_KEY ?? "";
 
 let claudeCode = false;
-spawn("where", ["claude"], { windowsHide: true }).on("close", code => (claudeCode = code === 0));
+spawn(FIND, ["claude"], { windowsHide: true }).on("close", code => (claudeCode = code === 0));
 const engineFile = path.join(data, "agent-engine");
 const memoryDir = path.join(data, "memory");
 const engine = (): "claude-code" | "key" => {
@@ -435,16 +477,74 @@ async function fromCommand(command: string, args: Record<string, string>): Promi
   }
   throw new Error("unknown command: " + command);
 }
-const launcher = path.join(data, "aer-mcp.cmd");
+const launcher = path.join(data, launcherName("aer-mcp"));
 server.listen(0, "127.0.0.1", () => {
   address = "http://127.0.0.1:" + (server.address() as { port: number }).port;
   const link = path.join(data, "agent.json");
   fs.writeFileSync(link, JSON.stringify({ address, token }));
-  fs.writeFileSync(launcher, '@echo off\r\n"' + process.execPath + '" "' + path.join(__dirname, "aer-mcp.cjs") + '" "' + link + '"\r\n');
-  fs.writeFileSync(path.join(data, "aer.cmd"), '@echo off\r\n"' + process.execPath + '" "' + path.join(__dirname, "aer-cli.cjs") + '" %*\r\n');
+  writeLauncher(data, "aer-mcp", process.execPath, path.join(__dirname, "aer-mcp.cjs"), [link], false);
+  writeLauncher(data, "aer", process.execPath, path.join(__dirname, "aer-cli.cjs"), [], false);
+});
+
+// Which page is in front and which is beside it, so a video left playing in a
+// tab that goes out of sight can float over the screen until its tab is back.
+let front: string | null = null;
+let beside: string | null = null;
+let floats = true;
+const asPerson = (page: Page, expression: string) => cdp("Runtime.evaluate", { expression, userGesture: true, awaitPromise: false }, page.session).catch(() => {});
+function nowInFront(target: string | null) {
+  const left = front;
+  front = target;
+  if (left === target) return;
+  const back = target ? pages.get(target) : undefined;
+  if (back && /^https?:/.test(back.url)) void asPerson(back, PIP_BACK);
+  // A moment, so a tab that only moved to the other half of a split stays put.
+  setTimeout(() => {
+    const page = left ? pages.get(left) : undefined;
+    if (page && floats && left !== front && left !== beside && /^https?:/.test(page.url)) void asPerson(page, PIP_OUT);
+  }, 150);
+}
+
+// The glass frame around the page, when the sidebar is tucked away, takes its
+// colour from the page. The browser sends a small picture of the page in front
+// whenever what it shows changes, no more often than the glass can use.
+let sidebarMode = "shown";
+let pageSize = { width: 0, height: 0 };
+let pageHidden = false;
+let pictured: Page | null = null;
+let picturedSize = "";
+const PICTURE_GAP_MS = 320;
+function pictureFront() {
+  const page = front ? pages.get(front) : undefined;
+  const { width, height } = pageSize;
+  const want = sidebarMode !== "shown" && !pageHidden && page && width >= 120 && height >= 120 ? page : null;
+  const size = width + "x" + height;
+  if (pictured && (pictured !== want || size !== picturedSize)) {
+    void cdp("Page.stopScreencast", {}, pictured.session).catch(() => {});
+    pictured = null;
+  }
+  // With no page in front the glass goes back to plain.
+  if (!page && sidebarMode !== "shown") tellShell("page:picture", null);
+  if (want && !pictured) {
+    pictured = want;
+    picturedSize = size;
+    void cdp("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: Math.round(width / 4), maxHeight: Math.round(height / 4) }, want.session).catch(() => (pictured = null));
+  }
+}
+listeners.add((method, params, session) => {
+  if (method !== "Page.screencastFrame" || !session) return;
+  if (pictured?.session === session) tellShell("page:picture", { w: pageSize.width, h: pageSize.height, image: "data:image/jpeg;base64," + params.data });
+  setTimeout(() => void cdp("Page.screencastFrameAck", { sessionId: params.sessionId }, session).catch(() => {}), PICTURE_GAP_MS);
 });
 
 async function fromShell(channel: string, payload: any): Promise<unknown> {
+  if (channel === "update:restart") return void ((restarting = true), cdp("Browser.close").catch(() => {}));
+  if (channel === "host:sidebar") return void ((sidebarMode = String(payload)), pictureFront());
+  if (channel === "host:bounds") return void ((pageSize = { width: Math.round(payload?.width ?? 0), height: Math.round(payload?.height ?? 0) }), pictureFront());
+  if (channel === "host:hidden") return void ((pageHidden = !!payload), pictureFront());
+  if (channel === "host:active") return void (nowInFront(typeof payload === "string" ? payload : null), pictureFront());
+  if (channel === "host:beside") return void (beside = typeof payload === "string" ? payload : null);
+  if (channel === "host:settings") return void (floats = payload?.pip !== false);
   if (channel === "agents:list") return findAgents();
   if (channel === "boost:get") return boosts[String(payload)] ?? "";
   if (channel === "boost:set") return void setBoost(String(payload.host), String(payload.css ?? ""));
@@ -470,7 +570,7 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   }
   if (channel === "folder:pick")
     return new Promise<string | null>(done => {
-      const picker = spawn("powershell", ["-NoProfile", "-STA", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Project folder'; if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }"], { windowsHide: true });
+      const picker = MAC ? spawn("osascript", ["-e", 'POSIX path of (choose folder with prompt "Project folder")']) : spawn("powershell", ["-NoProfile", "-STA", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Project folder'; if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }"], { windowsHide: true });
       let out = "";
       picker.stdout.on("data", chunk => (out += chunk));
       picker.on("close", () => done(out.trim() || null));
@@ -517,7 +617,7 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   }
   if (channel === "agent:memory") {
     fs.mkdirSync(memoryDir, { recursive: true });
-    if (!process.env.AER_HOST_QUIET) spawn("explorer", [memoryDir], { detached: true, stdio: "ignore" }).unref();
+    if (!process.env.AER_HOST_QUIET) spawn(WINDOWS ? "explorer" : "open", [memoryDir], { detached: true, stdio: "ignore" }).unref();
     return null;
   }
   if (channel === "agent:answer") {
@@ -556,6 +656,25 @@ if (process.env.AER_HOST_TEST) {
     // Boosts, on the page just opened.
     const first = [...pages.values()].find(p => /^https?:/.test(p.url));
     if (first) {
+      // The page's scrollbar floats over it, taking no room.
+      console.log("AER_HOST_TEST scrollbar", JSON.stringify(await evaluate(first, `(() => { document.body.style.minHeight = "5000px"; return innerWidth - document.documentElement.clientWidth; })()`)));
+      // A video left playing floats over the screen while its tab is away.
+      await evaluate(first, `(() => { const c = document.createElement("canvas"); c.width = 320; c.height = 180; const g = c.getContext("2d"); let n = 0; setInterval(() => { g.fillStyle = n++ % 2 ? "#246" : "#864"; g.fillRect(0, 0, 320, 180); }, 80); const v = document.createElement("video"); v.muted = true; v.srcObject = c.captureStream(12); document.body.append(v); return v.play().then(() => true); })()`);
+      await wait(1200);
+      const own = await inShell(`aerBridge.tabOf(${JSON.stringify(first.target)})`);
+      await inShell("aer.activateTab(null)");
+      await wait(900);
+      const out = await evaluate(first, "!!document.pictureInPictureElement");
+      await inShell(`aer.activateTab(${JSON.stringify(own)})`);
+      await wait(700);
+      // With the sidebar tucked away, the glass around the page takes the page's colour.
+      await evaluate(first, `document.documentElement.style.background = "rgb(10, 20, 30)", document.body.style.background = "rgb(10, 20, 30)"`);
+      await inShell(`aerBridge.emit("shortcut", "toggle-sidebar")`);
+      await wait(1500);
+      console.log("AER_HOST_TEST glass", JSON.stringify(await inShell(`({ dark: document.querySelector(".window").classList.contains("on-dark"), on: !!document.querySelector(".tint.on, .glass.on, [class*=tint].on") })`)));
+      await inShell(`aerBridge.emit("shortcut", "toggle-sidebar")`);
+      await wait(500);
+      console.log("AER_HOST_TEST pip", JSON.stringify({ out, back: await evaluate(first, "!document.pictureInPictureElement") }));
       const site = new URL(first.url).hostname;
       await fromShell("boost:set", { host: site, css: "body { background: rgb(1, 2, 3) !important; }" });
       await wait(400);
