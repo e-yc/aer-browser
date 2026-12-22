@@ -78,6 +78,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
 #include "chrome/browser/ui/views/frame/aer/aer_logins.h"
+#include "chrome/browser/ui/views/frame/aer/aer_media.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
 #include "components/password_manager/core/browser/password_form.h"
 #include "components/password_manager/core/common/password_manager_ui.h"
@@ -566,6 +567,9 @@ void ShellHandler::Keep(const std::string& id, content::WebContents* contents) {
   if (finder && !finds_.IsObservingSource(finder)) {
     finds_.AddObservation(finder);
   }
+  media_[id] = std::make_unique<TabMedia>(
+      contents, base::BindRepeating(&ShellHandler::MediaChanged,
+                                    base::Unretained(this), id));
 }
 
 void ShellHandler::Drop(const std::string& id) {
@@ -578,6 +582,18 @@ void ShellHandler::Drop(const std::string& id) {
     finds_.RemoveObservation(finder);
   }
   tabs_.erase(id);
+  // Nothing plays in a tab that is gone, or asleep.
+  media_.erase(id);
+  MediaChanged(id);
+}
+
+void ShellHandler::MediaChanged(const std::string& id) {
+  auto playing = media_.find(id);
+  base::DictValue update;
+  update.Set("id", id);
+  update.Set("media", playing == media_.end() ? base::Value()
+                                              : playing->second->Report());
+  Emit("media:update", base::Value(std::move(update)));
 }
 
 void ShellHandler::OnFindResultAvailable(content::WebContents* contents) {
@@ -1348,6 +1364,21 @@ base::Value ShellHandler::Handle(const std::string& channel,
     return base::Value();
   }
 
+  if (channel == "media:list") {
+    for (const auto& [id, media] : media_) {
+      MediaChanged(id);
+    }
+    return base::Value();
+  }
+
+  if (channel == "media:act" && dict) {
+    auto playing = media_.find(text("id"));
+    if (playing != media_.end()) {
+      playing->second->Act(text("action"), dict->FindDouble("seconds"));
+    }
+    return base::Value();
+  }
+
   if (channel == "tab:history") {
     return payload.is_string() ? HistoryOf(payload.GetString()) : base::Value();
   }
@@ -1773,6 +1804,11 @@ void ShellHandler::OnTabWillBeRemoved(tabs::TabHandle tab) {
 void ShellHandler::OnTabChanged(tabs::TabHandle tab, TabChangeType change_type) {
   if (tabs::TabInterface* found = tab.Get()) {
     Report(found->GetContents());
+    // A page taking up the camera or the microphone is only told of here.
+    auto media = media_.find(IdOf(found->GetContents()));
+    if (media != media_.end()) {
+      media->second->Look();
+    }
   }
 }
 

@@ -40,6 +40,36 @@ type Hover = { id: string; entries: Entry[]; index: number } | null;
 type Bar = { mode: "new" | "edit" | "history" | "windows"; text: string; pick: number } | null;
 type Action = { id: string; title: string; badge: string; enabled: boolean; icon: string };
 type MenuItem = { id?: string; label?: string; separator?: boolean };
+// What a tab's page may let the shell do. `seconds` goes with the seeking ones:
+// the place to go to for seek-to and scrub-to, and how far for the other two.
+type MediaAction =
+  | "play" | "pause" | "stop" | "previous-track" | "next-track"
+  | "seek-backward" | "seek-forward" | "seek-to" | "scrub-to" | "skip-ad"
+  | "enter-picture-in-picture" | "exit-picture-in-picture"
+  | "toggle-microphone" | "toggle-camera" | "hang-up" | "previous-slide" | "next-slide";
+// What a tab is playing, or the call it is in.
+type Media = {
+  capturing: ("microphone" | "camera" | "screen")[]; // what the page has open, whatever it says
+  // The rest is missing for a page that only listens or films.
+  playing?: boolean;
+  controllable?: boolean; // whether it can be paused: a call cannot, nor a sound of a few seconds
+  title?: string;
+  artist?: string;
+  album?: string;
+  site?: string;
+  artwork?: string; // as data, or empty
+  video?: boolean;
+  floating?: boolean; // in a window of its own
+  can?: MediaAction[]; // what mediaAct would do now
+  microphone?: boolean; // on or off, for a page that says
+  camera?: boolean;
+  // Where it is, in seconds as of when it was told; the shell moves it along by
+  // itself at `rate` until told otherwise. There is no duration when live.
+  live?: boolean;
+  position?: number;
+  duration?: number;
+  rate?: number;
+};
 // Where a dragged tab would land: in which group, and before which tab (null for the end).
 type Drop = { kind: Kind; beforeId: string | null; folder?: string };
 type LoginOffer = { offer: string; host: string; user: string; update: boolean };
@@ -133,6 +163,9 @@ declare const aer: {
   onNote(handler: (text: string) => void): () => void;
   setCompanion(companion: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null): void;
   onSplitFocus(handler: (id: string) => void): () => void;
+  onMedia(handler: (update: { id: string; media: Media | null }) => void): () => void; // null when there is nothing any more
+  askMedia(): void;
+  mediaAct(id: string, action: MediaAction, seconds?: number): void;
   onUpdateReady(handler: (stamp: string) => void): () => void;
   restartToUpdate(): void;
 };

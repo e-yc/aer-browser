@@ -105,6 +105,11 @@ contextBridge.exposeInMainWorld("aer", {
   onActions: on("actions:update"),
   askActions: () => ipcRenderer.send("actions:list"),
   runAction: (id: string, bounds: { x: number; y: number; width: number; height: number }) => ipcRenderer.send("actions:run", { id, bounds }),
+  // What each tab is playing, or the call it is in. Only the Chromium build
+  // tells, and only copies of it new enough to; elsewhere nothing ever comes.
+  onMedia: on("media:update"),
+  askMedia: () => ipcRenderer.send("media:list"),
+  mediaAct: (id: string, action: string, seconds?: number) => ipcRenderer.send("media:act", { id, action, seconds }),
   onUpdateReady: on("update:ready"),
   restartToUpdate: () => ipcRenderer.send("update:restart"),
 });

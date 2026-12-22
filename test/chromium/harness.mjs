@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 
 export const CHROME = process.env.AER_CHROME ?? "F:\\aer-chromium\\chromium\\src\\out\\Aer\\chrome.exe";
 export const SHELL = resolve(process.env.AER_SHELL ?? "dist/chromium");
@@ -33,6 +34,51 @@ export async function until(what, ask, ms = 10000) {
 // A one-pixel red PNG, so a page has a real icon for the sidebar to show.
 const ICON = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
+// A square of one colour as a PNG, big enough to pass for a song's artwork.
+function square(red, green, blue) {
+  const SIZE = 96;
+  const part = (name, data) => {
+    const body = Buffer.concat([Buffer.from(name), data]);
+    const length = Buffer.alloc(4);
+    const check = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    check.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, check]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(SIZE, 0);
+  head.writeUInt32BE(SIZE, 4);
+  head.set([8, 2], 8); // eight bits each of red, green and blue
+  const row = Buffer.from([0, ...Array(SIZE).fill([red, green, blue]).flat()]);
+  return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), part("IHDR", head), part("IDAT", deflateSync(Buffer.concat(Array(SIZE).fill(row)))), part("IEND", Buffer.alloc(0))]);
+}
+
+// Silence as a WAV file, eight bits at 8 kHz.
+function silence(seconds) {
+  const RATE = 8000;
+  const sound = Buffer.alloc(44 + RATE * seconds, 128);
+  sound.write("RIFF", 0);
+  sound.writeUInt32LE(sound.length - 8, 4);
+  sound.write("WAVEfmt ", 8);
+  sound.writeUInt32LE(16, 16);
+  sound.writeUInt16LE(1, 20);
+  sound.writeUInt16LE(1, 22);
+  sound.writeUInt32LE(RATE, 24);
+  sound.writeUInt32LE(RATE, 28);
+  sound.writeUInt16LE(1, 32);
+  sound.writeUInt16LE(8, 34);
+  sound.write("data", 36);
+  sound.writeUInt32LE(RATE * seconds, 40);
+  return sound;
+}
+
+const FILES = {
+  "/red.png": ["image/png", square(255, 0, 0)],
+  "/blue.png": ["image/png", square(0, 0, 255)],
+  // A sound of a few seconds would be taken for an effect, which has no buttons.
+  "/minute.wav": ["audio/wav", silence(60)],
+};
+
 const page = (title, body) =>
   `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><link rel="icon" href="/icon.png"></head><body>${body}</body></html>`;
 
@@ -46,12 +92,41 @@ const PAGES = {
   "/tall": page("Aer test tall", `<h1>Tall</h1><div style="height: 5000px"></div>`),
   "/login": page("Aer test login", `<h1>Login</h1><form action="/two" method="post"><input id="u" name="username" autocomplete="username"><input id="p" name="password" type="password" autocomplete="current-password"><button id="go">Sign in</button></form>`),
   "/opener": page("Aer test opener", `<h1>Opener</h1><a id="blank" href="/three" target="_blank">new tab</a>`),
+  // Two songs in turn. The sound is kept in the page, so any place in it can be gone to.
+  "/song": page("Aer test song", `<h1>Song</h1><button id="start">Play</button><audio id="sound"></audio><script>
+    const session = navigator.mediaSession;
+    const songs = [["First song", "red"], ["Second song", "blue"]];
+    const show = ([title, colour]) => (session.metadata = new MediaMetadata({ title, artist: "The Testers", album: "Harness", artwork: [{ src: "/" + colour + ".png", sizes: "96x96", type: "image/png" }] }));
+    session.setActionHandler("nexttrack", () => show(songs.reverse()[0]));
+    start.onclick = () => (show(songs[0]), sound.play());
+    fetch("/minute.wav").then(answer => answer.blob()).then(minute => (sound.src = URL.createObjectURL(minute)));
+  </script>`),
+  // A call with nobody but oneself in it. Hearing the call is what makes it one to Chromium.
+  "/call": page("Aer test call", `<h1>Call</h1><button id="join">Join</button><video id="others"></video><script>
+    const session = navigator.mediaSession;
+    let microphone = true;
+    let camera = true;
+    session.setActionHandler("togglemicrophone", () => session.setMicrophoneActive((microphone = !microphone)));
+    session.setActionHandler("togglecamera", () => session.setCameraActive((camera = !camera)));
+    session.setActionHandler("hangup", () => {
+      for (const track of others.srcObject.getTracks()) track.stop();
+      others.srcObject = null;
+      document.title = "Aer test call over";
+    });
+    join.onclick = async () => {
+      others.srcObject = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      await others.play();
+      session.setMicrophoneActive(microphone);
+      session.setCameraActive(camera);
+    };
+  </script>`),
 };
 
 export async function startSite() {
   const server = createServer((req, res) => {
     const path = req.url.split("?")[0];
     if (path === "/icon.png") return res.writeHead(200, { "content-type": "image/png" }).end(ICON);
+    if (FILES[path]) return res.writeHead(200, { "content-type": FILES[path][0] }).end(FILES[path][1]);
     if (path === "/file.bin") return res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="aer-test-file.bin"' }).end(Buffer.alloc(2048, 7));
     // A page whose link leads to another site: the same server under its other name.
     if (path === "/pinned") return res.writeHead(200, { "content-type": "text/html" }).end(page("Aer test pinned", `<h1>Pinned</h1><a id="out" href="http://localhost:${server.address().port}/three">elsewhere</a>`));
@@ -162,7 +237,8 @@ export class Aer {
   // Asked again whenever the shell's page has been loaded afresh.
   async listen() {
     await this.shell.eval(`(() => {
-      window.__t = { updates: {}, finds: [], downloads: {}, asks: [], menus: [], focused: [], glances: [] };
+      window.__t = { updates: {}, finds: [], downloads: {}, asks: [], menus: [], focused: [], glances: [], media: {} };
+      aer.onMedia(m => (__t.media[m.id] = m.media));
       aer.onGlance(g => __t.glances.push(g));
       aer.onPageMenu(m => __t.menus.push(m));
       aer.onSplitFocus(id => __t.focused.push(id));

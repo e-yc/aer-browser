@@ -53,6 +53,7 @@ namespace aer {
 
 class Logins;
 class ShellHost;
+class TabMedia;
 
 // The engine side of the shell's bridge. Every message is
 // [call id, channel, JSON payload]; a call id above zero wants an answer. The
@@ -138,6 +139,8 @@ class ShellHandler : public content::WebUIMessageHandler,
   void SearchWith(const std::string& engine, bool retry);
   void Keep(const std::string& id, content::WebContents* contents);
   void Drop(const std::string& id);
+  // Tells the shell what a tab is playing now.
+  void MediaChanged(const std::string& id);
   void GotHistory(int call, history::QueryResults results);
   void OnMessage(const base::ListValue& args);
   base::Value Handle(const std::string& channel,
@@ -186,6 +189,8 @@ class ShellHandler : public content::WebUIMessageHandler,
   // that keeps its own logins.
   std::map<std::string, std::string> partitions_;
   std::map<std::string, raw_ptr<content::WebContents>> tabs_;
+  // What each of them is playing, by the same ids.
+  std::map<std::string, std::unique_ptr<TabMedia>> media_;
   // Histories of tabs that are asleep, as the session file gave them.
   raw_ptr<content::WebContents> anchor_ = nullptr;
   scoped_refptr<base::SequencedTaskRunner> writer_;

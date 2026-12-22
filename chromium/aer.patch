@@ -114,7 +114,7 @@ diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/fr
 index aaf9e19cd7..fd631cb85a 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -758,7 +758,18 @@ source_set("browser_view_header") {
+@@ -758,7 +758,20 @@ source_set("browser_view_header") {
  }
  
  source_set("browser_view") {
@@ -122,6 +122,8 @@ index aaf9e19cd7..fd631cb85a 100644
 +  sources = [
 +    "aer/aer_logins.cc",
 +    "aer/aer_logins.h",
++    "aer/aer_media.cc",
++    "aer/aer_media.h",
 +    "aer/aer_shell_handler.cc",
 +    "aer/aer_shell_handler.h",
 +    "aer/aer_shell_host.h",
@@ -134,7 +136,7 @@ index aaf9e19cd7..fd631cb85a 100644
    public_deps = [ ":browser_view_header" ]
    deps = [
      ":app_menu_button",
-@@ -3132,8 +3143,15 @@ source_set("browser_view_app_layout_impl") {
+@@ -3132,8 +3145,15 @@ source_set("browser_view_app_layout_impl") {
  }
  
  source_set("browser_view_popup_layout_impl") {
