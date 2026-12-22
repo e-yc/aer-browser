@@ -9,7 +9,18 @@
 #include "chrome/browser/ui/views/frame/aer/aer_page_place.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/views/controls/native/native_view_host.h"
+#include "ui/views/controls/webview/webview.h"
 #include "ui/views/view.h"
+#include "ui/views/view_utils.h"
+
+namespace {
+
+aer::Whole WholePage(const aer::PagePlace* place) {
+  return place && place->whole ? place->whole.Run() : aer::Whole::kNone;
+}
+
+}  // namespace
 
 BrowserViewAerLayoutImpl::BrowserViewAerLayoutImpl(
     std::unique_ptr<BrowserViewLayoutDelegate> delegate,
@@ -28,6 +39,8 @@ BrowserViewAerLayoutImpl::CalculateProposedLayout(
     const BrowserLayoutParams& params) const {
   ProposedLayout layout;
   const gfx::Rect area = params.visual_client_area;
+  // A page in full screen covers the shell, whatever the shell asked for.
+  const aer::Whole whole = WholePage(views().aer_place);
 
   layout.AddChild(views().aer_shell, area, true);
 
@@ -42,13 +55,16 @@ BrowserViewAerLayoutImpl::CalculateProposedLayout(
       shown = !place.hidden;
     }
   }
-  if (!shown) {
+  if (whole == aer::Whole::kPage) {
+    page = area;
+  } else if (!shown) {
     page.set_x(-page.width() - 4000);
   }
   layout.AddChild(views().multi_contents_view, page, true);
 
   if (views().aer_companion) {
-    const bool beside = shown && views().aer_place->has_companion &&
+    const bool beside = shown && whole != aer::Whole::kPage &&
+                        views().aer_place->has_companion &&
                         !views().aer_place->companion.IsEmpty();
     layout.AddChild(views().aer_companion,
                     beside ? views().aer_place->companion +
@@ -58,12 +74,16 @@ BrowserViewAerLayoutImpl::CalculateProposedLayout(
   }
 
   if (views().aer_glance) {
-    const bool peeking = views().aer_place->has_glance &&
+    const bool peeking = whole != aer::Whole::kPage &&
+                         views().aer_place->has_glance &&
                          !views().aer_place->glance.IsEmpty();
-    layout.AddChild(views().aer_glance,
-                    peeking ? views().aer_place->glance + area.OffsetFromOrigin()
-                            : gfx::Rect(),
-                    peeking);
+    gfx::Rect glance;
+    if (peeking) {
+      glance = whole == aer::Whole::kGlance
+                   ? area
+                   : views().aer_place->glance + area.OffsetFromOrigin();
+    }
+    layout.AddChild(views().aer_glance, glance, peeking);
   }
 
   if (views().aer_place && views().aer_place->anchor) {
@@ -87,7 +107,15 @@ gfx::Rect BrowserViewAerLayoutImpl::CalculateTopContainerLayout(
 
 void BrowserViewAerLayoutImpl::DoPostLayoutVisualAdjustments(
     const BrowserLayoutParams& params) {
+  // Nothing is rounded where a page fills the screen.
   const float radius = views().aer_place ? views().aer_place->radius : 0;
+  const aer::Whole whole = WholePage(views().aer_place);
   views().multi_contents_view->SetBackgroundRadii(
-      gfx::RoundedCornersF(radius));
+      gfx::RoundedCornersF(whole == aer::Whole::kPage ? 0 : radius));
+  if (auto* const glance =
+          views::AsViewClass<views::WebView>(views().aer_glance.get());
+      glance && glance->holder()->native_view()) {
+    glance->holder()->SetNativeViewCornerRadii(
+        gfx::RoundedCornersF(whole == aer::Whole::kGlance ? 0 : radius));
+  }
 }

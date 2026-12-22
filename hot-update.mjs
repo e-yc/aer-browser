@@ -45,7 +45,7 @@ const partial = dir + ".partial";
 rmSync(partial, { recursive: true, force: true });
 mkdirSync(hot, { recursive: true });
 // The Chromium-fork files and the source maps are not used by the installed app.
-cpSync("dist", partial, { recursive: true, filter: from => !/^dist[\\/](chromium|host\.cjs)/.test(from) && !from.endsWith(".map") });
+cpSync("dist", partial, { recursive: true, filter: from => !/^dist[\\/](chromium|host\.cjs|sites\.js)/.test(from) && !from.endsWith(".map") });
 rmSync(dir, { recursive: true, force: true });
 renameSync(partial, dir);
 writeFileSync(join(hot, "current.json.partial"), JSON.stringify(build));

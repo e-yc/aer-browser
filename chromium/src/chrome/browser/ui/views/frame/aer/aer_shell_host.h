@@ -14,6 +14,10 @@
 class Browser;
 class BrowserWindowInterface;
 
+namespace base {
+class Value;
+}
+
 namespace content {
 struct ContextMenuParams;
 class NavigationThrottleRegistry;
@@ -68,6 +72,15 @@ bool SendShortcut(BrowserWindowInterface* browser, const std::string& name);
 // true when the shell took the command.
 bool HandleCommand(BrowserWindowInterface* browser, int command_id);
 
+// Takes the full screen back from the page that has it, because the shell has
+// something to show, which that page would cover. A window the person made
+// full screen themselves stays so.
+void LeaveFullscreen(BrowserWindowInterface* browser);
+
+// The page floating over the active one as a peek, if there is one. It is the
+// page in front, so it is the one that may take the full screen.
+content::WebContents* PeekIn(BrowserWindowInterface* browser);
+
 // Hands a right-click on a page to the shell, which draws the menu. Returns
 // false when the page is not a tab of an Aer window.
 bool ShowPageMenu(content::WebContents* contents,
@@ -87,6 +100,9 @@ void CancelPermission(const std::string& ask);
 // Returns true when the page is a tab of an Aer window, whose shell asks
 // instead.
 bool OfferLogin(content::WebContents* contents);
+
+// Something every window's shell is told, on one of the bridge's channels.
+void TellShells(const std::string& channel, const base::Value& payload);
 
 // Lets Aer turn a link followed out of a pinned tab into a peek.
 void AddGlanceThrottle(content::NavigationThrottleRegistry& registry);

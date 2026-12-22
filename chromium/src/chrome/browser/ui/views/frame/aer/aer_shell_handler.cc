@@ -71,12 +71,15 @@
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "ui/base/base_window.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
+#include "chrome/browser/ui/views/frame/aer/aer_floating.h"
 #include "chrome/browser/ui/views/frame/aer/aer_logins.h"
 #include "chrome/browser/ui/views/frame/aer/aer_media.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
@@ -237,9 +240,30 @@ bool SendShortcut(BrowserWindowInterface* browser, const std::string& name) {
   return true;
 }
 
+void LeaveFullscreen(BrowserWindowInterface* browser) {
+  // A window that is just opening has none of these yet.
+  ExclusiveAccessManager* const access = ExclusiveAccessManager::From(browser);
+  if (!access) {
+    return;
+  }
+  FullscreenController* const controller = access->fullscreen_controller();
+  if (content::WebContents* const page = controller->exclusive_access_tab()) {
+    controller->ExitFullscreenModeForTab(page);
+  }
+}
+
+content::WebContents* PeekIn(BrowserWindowInterface* browser) {
+  ShellHandler* const handler = ShellHandler::For(browser);
+  return handler ? handler->Peek() : nullptr;
+}
+
 bool HandleCommand(BrowserWindowInterface* browser, int command_id) {
+  if (!ShellHandler::For(browser)) {
+    return false;
+  }
   // Ctrl+1 to Ctrl+8 are the first eight tabs in the sidebar; Ctrl+9 the ninth.
   if (command_id >= IDC_SELECT_TAB_0 && command_id <= IDC_SELECT_TAB_7) {
+    LeaveFullscreen(browser);
     return SendShortcut(
         browser,
         "tab-" + base::NumberToString(command_id - IDC_SELECT_TAB_0 + 1));
@@ -247,6 +271,8 @@ bool HandleCommand(BrowserWindowInterface* browser, int command_id) {
   const char* name = nullptr;
   switch (command_id) {
     case IDC_NEW_TAB:
+    case IDC_TAB_SEARCH:
+      // The command bar finds open tabs as well.
       name = "new-tab";
       break;
     case IDC_CLOSE_TAB:
@@ -260,9 +286,13 @@ bool HandleCommand(BrowserWindowInterface* browser, int command_id) {
       name = "agent";
       break;
     case IDC_SELECT_NEXT_TAB:
+    case IDC_CYCLE_TO_NEXT_TAB:
+      // Ctrl+Tab is the second of these. Chromium's own order of tabs knows
+      // nothing of spaces, pins and tabs that are asleep.
       name = "next-tab";
       break;
     case IDC_SELECT_PREVIOUS_TAB:
+    case IDC_CYCLE_TO_PREV_TAB:
       name = "previous-tab";
       break;
     case IDC_RESTORE_TAB:
@@ -284,6 +314,12 @@ bool HandleCommand(BrowserWindowInterface* browser, int command_id) {
       // The shell has its own find bar.
       name = "find";
       break;
+    case IDC_FIND_NEXT:
+      name = "find-next";
+      break;
+    case IDC_FIND_PREVIOUS:
+      name = "find-previous";
+      break;
     case IDC_DEV_TOOLS_INSPECT:
       // Ctrl+Shift+C, which in Aer copies the page's address.
       name = "copy-link";
@@ -293,8 +329,17 @@ bool HandleCommand(BrowserWindowInterface* browser, int command_id) {
       // command; Aer's key for terminals is bound to it.)
       name = "new-terminal";
       break;
+    case IDC_NEW_SPLIT_TAB:
+      // Chromium would split its own strip, which nobody sees. In Aer two tabs
+      // are put side by side in the sidebar.
+      return true;
     default:
       return false;
+  }
+  // These two have nothing to show; for any other the shell has to be seen.
+  if (command_id != IDC_DEV_TOOLS_INSPECT &&
+      command_id != IDC_BOOKMARK_THIS_TAB) {
+    LeaveFullscreen(browser);
   }
   return SendShortcut(browser, name);
 }
@@ -374,6 +419,12 @@ std::string ShellHandler::AskPermission(
     base::OnceCallback<void(bool)> answer) {
   const std::string ask = NewId();
   asks_[ask] = std::move(answer);
+  // The question stands in the shell's bar, which this page may be covering.
+  if (contents->IsFullscreen()) {
+    if (BrowserWindowInterface* const window = browser()) {
+      LeaveFullscreen(window);
+    }
+  }
   base::DictValue question;
   question.Set("ask", ask);
   question.Set("host", contents->GetVisibleURL().GetHost());
@@ -485,6 +536,12 @@ void ShellHandler::CompanionFocused() {
   const std::string id = beside ? IdOf(beside) : std::string();
   if (!id.empty()) {
     Emit("split:focus", base::Value(id));
+  }
+}
+
+void TellShells(const std::string& channel, const base::Value& payload) {
+  for (const auto& [window, handler] : Handlers()) {
+    handler->Emit(channel, payload.Clone());
   }
 }
 
@@ -882,6 +939,11 @@ void ShellHandler::GotHistory(int call, history::QueryResults results) {
     list.Append(std::move(entry));
   }
   Reply(call, base::Value(std::move(list)));
+}
+
+content::WebContents* ShellHandler::Peek() {
+  ShellHost* const found = host();
+  return found ? found->GetGlance() : nullptr;
 }
 
 ShellHost* ShellHandler::host() {
@@ -1440,6 +1502,12 @@ base::Value ShellHandler::Handle(const std::string& channel,
     return base::Value();
   }
 
+  // Where each site's video and small pages last floated.
+  if (channel == "floating:set" && payload.is_list()) {
+    SetFloatingPlaces(payload.GetList());
+    return base::Value();
+  }
+
   if (channel == "page:glance") {
     content::WebContents* peek = dict ? Find(text("id")) : nullptr;
     const base::DictValue* box = dict ? dict->FindDict("bounds") : nullptr;
@@ -1510,6 +1578,9 @@ base::Value ShellHandler::Handle(const std::string& channel,
       frame->IsMaximized() ? frame->Restore() : frame->Maximize();
     } else if (action == "close") {
       frame->Close();
+    } else if (action == "flash" && !frame->IsActive()) {
+      // Something has ended while the person is in another program.
+      frame->FlashFrame(true);
     }
     return base::Value();
   }

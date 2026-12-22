@@ -33,6 +33,7 @@ const PANEL_TOOL: Record<string, string> = {
   aer_confirm: "confirm_with_user",
   aer_ask: "ask_user",
   aer_remember: "remember",
+  aer_card: "site_card",
 };
 
 const quoted = (value: string) => '"' + value + '"';

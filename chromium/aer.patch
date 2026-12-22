@@ -19,6 +19,72 @@ index cb73e904e2..6c348fb2f8 100644
  }
  
  void ChromeContentBrowserClient::CreateThrottlesForCommitWithoutUrlLoader(
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index 4e41528d09..9d22bf54a3 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/global_keyboard_shortcuts_mac.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_window.h"
++
+ #import <AppKit/AppKit.h>
+ #include <Carbon/Carbon.h>
+ 
+@@ -154,6 +156,15 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+     });
+     // clang-format on
+ 
++    // Aer: Command+E opens the agent and Control+` a terminal. Each is a
++    // command Chromium binds no key to here; the shell answers it.
++    if (aer::Enabled()) {
++      keys.push_back(
++          {true, false, false, false, kVK_ANSI_E, IDC_FOCUS_SEARCH});
++      keys.push_back(
++          {false, false, true, false, kVK_ANSI_Grave, IDC_NEW_TAB_TO_RIGHT});
++    }
++
+     // Tab Group Shortcuts
+     keys.push_back(
+         {true, false, true, false, kVK_ANSI_C, IDC_ADD_NEW_TAB_TO_GROUP});
+diff --git a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
+index d96d3a7b96..f5143a633d 100644
+--- a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
++++ b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_floating.h"
++
+ #include "base/memory/raw_ptr.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "chrome/browser/picture_in_picture/picture_in_picture_bounds_cache.h"
+@@ -540,6 +542,15 @@ gfx::Rect PictureInPictureWindowManager::CalculateOuterWindowBounds(
+       gfx::Point(window_diff_width - buffer, window_diff_height - buffer);
+   window_bounds.set_origin(default_origin);
+ 
++  // Aer: a site's small page opens where the person last had it.
++  if (pip_window_controller_) {
++    aer::PlaceFloating(pip_window_controller_->GetWebContents(),
++                       aer::Floating::kPage,
++                       gfx::Size(base::saturated_cast<int>(pip_options.width),
++                                 base::saturated_cast<int>(pip_options.height)),
++                       minimum_outer_window_size, &window_bounds);
++  }
++
+   return window_bounds;
+ }
+ 
+@@ -588,6 +599,7 @@ void PictureInPictureWindowManager::UpdateCachedBounds(
+   CHECK(opener_display_);
+   PictureInPictureBoundsCache::UpdateCachedBounds(
+       web_contents, most_recent_bounds, opener_display_.value(), pip_display);
++  aer::KeepFloating(web_contents, aer::Floating::kPage, most_recent_bounds);
+ }
+ 
+ void PictureInPictureWindowManager::ClearCachedBounds() {
 diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
 index 541382039d..cd5c8a1503 100644
 --- a/chrome/browser/ui/accelerator_table.cc
@@ -34,7 +100,7 @@ index 541382039d..cd5c8a1503 100644
      {ui::VKEY_NUMPAD1, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_TAB_0},
      {ui::VKEY_2, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_TAB_1},
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index e068b253fd..9fe3836b46 100644
+index e068b253fd..49e95a2900 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -4,6 +4,8 @@
@@ -46,18 +112,150 @@ index e068b253fd..9fe3836b46 100644
  #include <algorithm>
  #include <string>
  #include <string_view>
-@@ -537,6 +539,11 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
-     return false;
-   }
- 
-+  // Aer: the shell answers the commands that are about its own interface.
+@@ -533,6 +535,13 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+     ui::mojom::WindowOpenDisposition disposition,
+     std::optional<actions::ActionInvocationContext> context,
+     base::TimeTicks time_stamp) {
++  // Aer: the shell answers the commands that are about its own interface. It
++  // comes first because Chromium switches off those that show its own, such as
++  // the address, while the window fills the screen.
 +  if (aer::HandleCommand(browser_, id)) {
 +    return true;
 +  }
 +
-   // No commands are enabled if there is not yet any selected tab.
-   // TODO(pkasting): It seems like we should not need this, because either
-   // most/all commands should not have been enabled yet anyway or the ones that
+   if (!SupportsCommand(id) || !IsCommandEnabled(id)) {
+     return false;
+   }
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 5e507eb268..497c58f9ea 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -4,6 +4,8 @@
+ 
+ #import "chrome/browser/ui/cocoa/main_menu_builder.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_window.h"
++
+ #include <AvailabilityVersions.h>
+ 
+ #include "base/feature_list.h"
+@@ -216,9 +218,13 @@
+               Item(IDS_EDIT_FIND_SUBMENU_MAC)
+                   .tag(IDC_FIND_MENU)
+                   .submenu({
++                      // Aer: the shell gives this command another meaning,
++                      // and the key of "Use Selection for Find" to it.
+                       Item(IDS_EDIT_SEARCH_WEB_MAC)
+-                          .command_id(IDC_FOCUS_SEARCH),
+-                      Item().is_separator(),
++                          .command_id(IDC_FOCUS_SEARCH)
++                          .remove_if(aer::Enabled()),
++                      Item().is_separator()
++                          .remove_if(aer::Enabled()),
+                       Item(IDS_EDIT_FIND_MAC)
+                           .command_id(IDC_FIND),
+                       Item(IDS_EDIT_FIND_NEXT_MAC)
+@@ -227,7 +233,8 @@
+                           .command_id(IDC_FIND_PREVIOUS),
+                       Item(IDS_EDIT_USE_SELECTION_MAC)
+                           .action(@selector(copyToFindPboard:))
+-                          .key_equivalent(@"e", NSEventModifierFlagCommand),
++                          .key_equivalent(@"e", NSEventModifierFlagCommand)
++                          .remove_if(aer::Enabled()),
+                       Item(IDS_EDIT_JUMP_TO_SELECTION_MAC)
+                           .action(@selector(centerSelectionInVisibleArea:))
+                           .key_equivalent(@"j", NSEventModifierFlagCommand),
+@@ -518,12 +525,17 @@
+       Item(IDS_TAB_MENU_MAC)
+           .tag(IDC_TAB_MENU)
+           .submenu({
++              // Aer: its tabs are the shell's. What acts on Chromium's own
++              // order of them is left out: "Close Other Tabs" would close
++              // those of every space.
+               Item(is_rtl ? IDS_TAB_CXMENU_NEWTABTOLEFT
+                           : IDS_TAB_CXMENU_NEWTABTORIGHT)
+-                  .command_id(IDC_NEW_TAB_TO_RIGHT),
++                  .command_id(IDC_NEW_TAB_TO_RIGHT)
++                  .remove_if(aer::Enabled()),
+               Item(IDS_TAB_CXMENU_NEWTABBELOW)
+                   .command_id(IDC_NEW_TAB_TO_RIGHT)
+-                  .set_hidden(true),
++                  .set_hidden(true)
++                  .remove_if(aer::Enabled()),
+               Item(IDS_NEXT_TAB_MAC)
+                   .command_id(IDC_CYCLE_TO_NEXT_TAB),
+               Item(IDS_PREV_TAB_MAC)
+@@ -541,29 +553,38 @@
+                   .is_alternate()
+                   .key_equivalent(@"", NSEventModifierFlagOption),
+               Item(IDS_PIN_TAB_MAC)
+-                  .command_id(IDC_WINDOW_PIN_TAB),
++                  .command_id(IDC_WINDOW_PIN_TAB)
++                  .remove_if(aer::Enabled()),
+               Item(IDS_PIN_TARGET_TAB_MAC)
+                   .command_id(IDC_PIN_TARGET_TAB)
++                  .remove_if(aer::Enabled())
+                   .is_alternate()
+                   .key_equivalent(@"", NSEventModifierFlagOption),
+               Item(IDS_GROUP_TAB_MAC)
+-                  .command_id(IDC_WINDOW_GROUP_TAB),
++                  .command_id(IDC_WINDOW_GROUP_TAB)
++                  .remove_if(aer::Enabled()),
+               Item(IDS_GROUP_TARGET_TAB_MAC)
+                   .command_id(IDC_GROUP_TARGET_TAB)
++                  .remove_if(aer::Enabled())
+                   .is_alternate()
+                   .key_equivalent(@"", NSEventModifierFlagOption),
+               Item(IDS_TAB_CXMENU_CLOSEOTHERTABS)
+-                  .command_id(IDC_WINDOW_CLOSE_OTHER_TABS),
++                  .command_id(IDC_WINDOW_CLOSE_OTHER_TABS)
++                  .remove_if(aer::Enabled()),
+               Item(is_rtl ? IDS_TAB_CXMENU_CLOSETABSTOLEFT
+                           : IDS_TAB_CXMENU_CLOSETABSTORIGHT)
+-                  .command_id(IDC_WINDOW_CLOSE_TABS_TO_RIGHT),
++                  .command_id(IDC_WINDOW_CLOSE_TABS_TO_RIGHT)
++                  .remove_if(aer::Enabled()),
+               Item(IDS_TAB_CXMENU_CLOSETABSBELOW)
+                   .command_id(IDC_WINDOW_CLOSE_TABS_TO_RIGHT)
+-                  .set_hidden(true),
++                  .set_hidden(true)
++                  .remove_if(aer::Enabled()),
+               Item(IDS_MOVE_TAB_TO_NEW_WINDOW)
+-                  .command_id(IDC_MOVE_TAB_TO_NEW_WINDOW),
++                  .command_id(IDC_MOVE_TAB_TO_NEW_WINDOW)
++                  .remove_if(aer::Enabled()),
+               Item(IDS_TAB_CXMENU_ADD_TAB_TO_NEW_SPLIT)
+-                  .command_id(IDC_NEW_SPLIT_TAB),
++                  .command_id(IDC_NEW_SPLIT_TAB)
++                  .remove_if(aer::Enabled()),
+               Item(IDS_SEARCH_TABS)
+                   .command_id(IDC_TAB_SEARCH),
+               Item().is_separator(),
+diff --git a/chrome/browser/ui/exclusive_access/browser_view_exclusive_access_context.cc b/chrome/browser/ui/exclusive_access/browser_view_exclusive_access_context.cc
+index f6ebffe371..58e1f2072d 100644
+--- a/chrome/browser/ui/exclusive_access/browser_view_exclusive_access_context.cc
++++ b/chrome/browser/ui/exclusive_access/browser_view_exclusive_access_context.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/exclusive_access/browser_view_exclusive_access_context.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
++
+ #include <utility>
+ 
+ #include "base/feature_list.h"
+@@ -208,6 +210,11 @@ void BrowserViewExclusiveAccessContext::OnExclusiveAccessUserInput() {
+ 
+ content::WebContents*
+ BrowserViewExclusiveAccessContext::GetWebContentsForExclusiveAccess() {
++  // Aer: a peek floats over the active tab, and is the page in front.
++  if (content::WebContents* const peek =
++          aer::PeekIn(&browser_window_.get())) {
++    return peek;
++  }
+   return browser_view_->GetActiveWebContents();
+ }
+ 
 diff --git a/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc b/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
 index 577d7baa67..4e7579b254 100644
 --- a/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
@@ -111,15 +309,18 @@ index 94d977bdfc..df9c99f2eb 100644
    if (should_display_bubble) {
      ShowSessionCrashedBubbleIfNotOffTheRecordProfile(
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index aaf9e19cd7..fd631cb85a 100644
+index aaf9e19cd7..1f23cb598a 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -758,7 +758,20 @@ source_set("browser_view_header") {
+@@ -758,7 +758,24 @@ source_set("browser_view_header") {
  }
  
  source_set("browser_view") {
 -  sources = [ "browser_view.cc" ]
 +  sources = [
++    "aer/aer_float_place.h",
++    "aer/aer_floating.cc",
++    "aer/aer_floating.h",
 +    "aer/aer_logins.cc",
 +    "aer/aer_logins.h",
 +    "aer/aer_media.cc",
@@ -131,12 +332,13 @@ index aaf9e19cd7..fd631cb85a 100644
 +    "aer/aer_shell_ui.h",
 +    "aer/aer_shell_view.cc",
 +    "aer/aer_shell_view.h",
++    "aer/aer_window.h",
 +    "browser_view.cc",
 +  ]
    public_deps = [ ":browser_view_header" ]
    deps = [
      ":app_menu_button",
-@@ -3132,8 +3145,15 @@ source_set("browser_view_app_layout_impl") {
+@@ -3132,8 +3149,15 @@ source_set("browser_view_app_layout_impl") {
  }
  
  source_set("browser_view_popup_layout_impl") {
@@ -205,6 +407,59 @@ index 3cf73b90e0..2fddd35c77 100644
  
    const gfx::Size preferred_size =
        caption_button_container_->GetPreferredSize();
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.h b/chrome/browser/ui/views/frame/browser_native_widget_mac.h
+index c1b6a88cf6..a223ed5a1d 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.h
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.h
+@@ -54,6 +54,7 @@ class BrowserNativeWidgetMac : public views::NativeWidgetMac,
+   int32_t SheetOffsetY() override;
+   void GetWindowFrameTitlebarHeight(bool* override_titlebar_height,
+                                     float* titlebar_height) override;
++  void FlashFrame(bool flash_frame) override;
+   void OnFocusWindowToolbar() override;
+   void OnWindowFullscreenTransitionStart() override;
+   void OnWindowFullscreenTransitionComplete() override;
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+index adcce431fe..d2cefa2ea0 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+@@ -4,6 +4,8 @@
+ 
+ #import "chrome/browser/ui/views/frame/browser_native_widget_mac.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_window.h"
++
+ #include <array>
+ 
+ #import "base/apple/foundation_util.h"
+@@ -275,6 +277,12 @@ - (NSTouchBar*)makeTouchBar {
+ void BrowserNativeWidgetMac::GetWindowFrameTitlebarHeight(
+     bool* override_titlebar_height,
+     float* titlebar_height) {
++  // Aer: the window's buttons sit in the middle of the shell's bar.
++  if (browser_view_ && browser_view_->IsAerWindow()) {
++    *override_titlebar_height = true;
++    *titlebar_height = aer::kBarHeight;
++    return;
++  }
+   if (browser_view_ && browser_view_->browser_widget() &&
+       browser_view_->browser_widget()->GetFrameView()) {
+     *override_titlebar_height = true;
+@@ -347,6 +355,14 @@ - (NSTouchBar*)makeTouchBar {
+   return std::min(width, max_width);
+ }
+ 
++// Aer: Chromium leaves this undone on a Mac. The Dock icon jumps once, and
++// only if the person is in another program.
++void BrowserNativeWidgetMac::FlashFrame(bool flash_frame) {
++  if (flash_frame && browser_view_ && browser_view_->IsAerWindow()) {
++    [NSApp requestUserAttention:NSInformationalRequest];
++  }
++}
++
+ void BrowserNativeWidgetMac::OnFocusWindowToolbar() {
+   if (browser_view_) {
+     chrome::ExecuteCommand(browser_view_->browser(), IDC_FOCUS_TOOLBAR);
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
 index c16ee33694..8d189214e0 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
@@ -372,6 +627,81 @@ index c84c47a119..b243b6d70d 100644
    // LINT.ThenChange(//chrome/browser/ui/views/frame/browser_view.cc:BrowserViewLayoutViews)
  
    // These views are dynamically set.
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index 568e10bd4b..7ae91d94f1 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_floating.h"
++
+ #include <memory>
+ #include <string>
+ 
+@@ -183,6 +185,15 @@ VideoOverlayWindowViews::WindowQuadrant GetCurrentWindowQuadrant(
+              : VideoOverlayWindowViews::WindowQuadrant::kBottomRight;
+ }
+ 
++// Aer: the person may have moved or resized the window; its site's next video
++// goes to the same place.
++void KeepPlace(VideoOverlayWindowViews* window) {
++  if (window->IsVisible()) {
++    aer::KeepFloating(window->GetController()->GetWebContents(),
++                      aer::Floating::kVideo, window->GetBounds());
++  }
++}
++
+ template <typename T>
+ T* AddChildView(std::vector<std::unique_ptr<views::View>>* views,
+                 std::unique_ptr<T> child) {
+@@ -555,7 +566,20 @@ gfx::Rect VideoOverlayWindowViews::CalculateAndUpdateWindowBounds() {
+     origin = default_origin;
+   }
+ 
+-  return gfx::Rect(origin, window_size);
++  gfx::Rect place(origin, window_size);
++  // Aer: a video opens where the person last had one of the same site. A tab
++  // has one window for all its videos, so this is not only for the first.
++  if (!natural_size_.IsEmpty()) {
++    content::WebContents* const opener = GetController()->GetWebContents();
++    if (has_been_shown_ && IsVisible()) {
++      aer::RefitVideo(opener, bounds, place);
++    } else {
++      aer::PlaceFloating(opener, aer::Floating::kVideo, natural_size_,
++                         GetMinimumSize(), &place);
++      UpdateLayerBoundsWithLetterboxing(place.size());
++    }
++  }
++  return place;
+ }
+ 
+ void VideoOverlayWindowViews::OnNativeFocus() {
+@@ -761,6 +785,7 @@ bool VideoOverlayWindowViews::HideLiveCaptionDialogForGestureIfNecessary(
+ 
+ void VideoOverlayWindowViews::ReEnableControlsAfterMove() {
+   is_moving_ = false;
++  KeepPlace(this);
+ 
+   if (queued_controls_visibility_status_) {
+     UpdateControlsVisibility(
+@@ -1774,6 +1799,7 @@ bool VideoOverlayWindowViews::IsActive() const {
+ }
+ 
+ void VideoOverlayWindowViews::Close() {
++  KeepPlace(this);
+   views::Widget::Close();
+   MaybeUnregisterFrameSinkHierarchy();
+   if (fade_animator_) {
+@@ -1855,6 +1881,7 @@ void VideoOverlayWindowViews::ShowInactive() {
+ }
+ 
+ void VideoOverlayWindowViews::Hide() {
++  KeepPlace(this);
+   // If there is an existing overlay view, remove it now.
+   RemoveOverlayViewIfExists();
+   views::Widget::Hide();
 diff --git a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
 index 45a6f3cc76..1af83c5228 100644
 --- a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
@@ -523,3 +853,65 @@ index 90ef97b1a4..b602e731ad 100644
    content::WebContentsGuard guard(*web_contents_);
    BuildMenuAsync(render_frame_host, params,
                   base::BindOnce(&ChromeWebContentsViewDelegateViews::ShowMenu,
+diff --git a/chrome/browser/ui/window_feature_controller/window_feature_controller.cc b/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
+index 4380222265..de6ba3bbba 100644
+--- a/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
++++ b/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_window.h"
++
+ #include "base/check.h"
+ #include "base/check_deref.h"
+ #include "build/build_config.h"
+@@ -61,6 +63,12 @@ bool WindowFeatureController::IsTrustedSource() const {
+ 
+ #if BUILDFLAG(IS_MAC)
+ bool WindowFeatureController::UsesImmersiveFullscreenMode() const {
++  // Aer: the shell stays in full screen, and none of Chromium's own interface
++  // may slide in over it.
++  if (aer::Enabled() &&
++      browser_type_ == BrowserWindowInterface::Type::TYPE_NORMAL) {
++    return false;
++  }
+   const bool is_pwa = app_controller_ != nullptr;
+   const bool is_tabbed_window =
+       CanSupportWindowFeature(WindowFeature::kFeatureTabStrip);
+@@ -68,6 +76,9 @@ bool WindowFeatureController::UsesImmersiveFullscreenMode() const {
+ }
+ 
+ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
++  if (!UsesImmersiveFullscreenMode()) {
++    return false;
++  }
+   const bool is_pwa = app_controller_ != nullptr;
+   const bool is_tabbed_window =
+       CanSupportWindowFeature(WindowFeature::kFeatureTabStrip);
+@@ -83,8 +94,10 @@ bool WindowFeatureController::NormalBrowserSupportsWindowFeature(
+       return true;
+     case WindowFeature::kFeatureTabStrip:
+     case WindowFeature::kFeatureToolbar:
+-    case WindowFeature::kFeatureLocationBar:
+       return check_can_support || !IsFullscreen();
++    case WindowFeature::kFeatureLocationBar:
++      // Aer: the address is the shell's, which full screen leaves in place.
++      return check_can_support || !IsFullscreen() || aer::Enabled();
+     case WindowFeature::kFeatureTitleBar:
+     case WindowFeature::kFeatureNone:
+       return false;
+diff --git a/content/child/runtime_features.cc b/content/child/runtime_features.cc
+index 49987879e5..81d4d9588f 100644
+--- a/content/child/runtime_features.cc
++++ b/content/child/runtime_features.cc
+@@ -337,7 +337,8 @@ void SetRuntimeFeaturesFromCommandLine(const base::CommandLine& command_line) {
+       // End of Stable Features
+       {wrf::EnableAutomationControlled, switches::kEnableAutomation, true},
+       {wrf::EnableAutomationControlled, switches::kHeadless, true},
+-      {wrf::EnableAutomationControlled, switches::kRemoteDebuggingPipe, true},
++      // Aer: its host program always holds this pipe, and it is a person who
++      // browses all the same. The host marks the tabs that an agent drives.
+       {wrf::EnableFileSystem, switches::kDisableFileSystem, false},
+       {wrf::EnableNetInfoDownlinkMax,
+        switches::kEnableNetworkInformationDownlinkMax, true},

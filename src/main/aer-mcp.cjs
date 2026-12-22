@@ -40,7 +40,17 @@ const TOOLS = [
   tool("aer_eval", "Pages only: run a JavaScript expression in the page and return its value.", { id, code: { type: "string" } }),
   tool("aer_navigate", "Pages only: send the page to another address and wait for it to load.", { id, url: { type: "string" } }),
   tool("aer_close", "Close a page you opened.", { id }),
+  tool("aer_card", "Write a small frontend for a site, which Aer then shows in the sidebar beside that site's tabs: a word on the tab, a panel under it, buttons that work the page. Use it when the person asks for a card, a widget or to keep an eye on something in a site. Call it with action help first; that explains how a card is written. Then try the code on an open page until its report is right, and save it. Saving asks the person.", { action: { type: "string", enum: ["help", "show", "try", "save", "remove"] }, id: { type: "string", description: "A page at the site. Not needed for help." }, code: { type: "string", description: "The card, for try and save." } }, ["action"]),
 ];
+// Only the Chromium build draws cards for sites, and says so where it leaves its address.
+try {
+  if (!JSON.parse(fs.readFileSync(process.argv[2], "utf8")).cards) throw new Error();
+} catch {
+  TOOLS.splice(
+    TOOLS.findIndex(t => t.name === "aer_card"),
+    1,
+  );
+}
 // Started by Aer's own panel, there is a person there to ask.
 const TASK = process.env.AER_TASK;
 if (TASK) {

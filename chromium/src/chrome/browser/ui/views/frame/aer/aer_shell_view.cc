@@ -5,6 +5,8 @@
 #include "chrome/browser/ui/views/frame/aer/aer_shell_view.h"
 
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_handler.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_ui.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
@@ -62,6 +64,8 @@ class PointerWatch : public ui::EventObserver {
 ShellView::ShellView(BrowserView* browser_view)
     : views::WebView(browser_view->GetProfile()), browser_view_(browser_view) {
   RegisterShell();
+  place_.whole = base::BindRepeating(&ShellView::WholePage,
+                                     base::Unretained(this));
 }
 
 ShellView::~ShellView() {
@@ -71,8 +75,25 @@ ShellView::~ShellView() {
   }
 }
 
+// Every change of it comes with a new layout, by Chromium's own doing: the
+// window changes size, or the browser is told to draw its top anew.
+Whole ShellView::WholePage() const {
+  // The window is laid out once or twice before it has one of these.
+  ExclusiveAccessManager* const access =
+      ExclusiveAccessManager::From(browser_view_->browser());
+  content::WebContents* const page =
+      access ? access->fullscreen_controller()->exclusive_access_tab()
+             : nullptr;
+  if (!page) {
+    return Whole::kNone;
+  }
+  return glance_ && page == glance_->web_contents() ? Whole::kGlance
+                                                    : Whole::kPage;
+}
+
 bool ShellView::IsPositionInWindowCaption(const gfx::Point& point) const {
-  if (!draggable_ || !draggable_->contains(point.x(), point.y())) {
+  if (!draggable_ || !draggable_->contains(point.x(), point.y()) ||
+      WholePage() != Whole::kNone) {
     return false;
   }
   return place_.hidden || !place_.bounds.Contains(point);
@@ -151,11 +172,16 @@ void ShellView::SetGlance(content::WebContents* contents,
     return;
   }
   if (glance_->web_contents() != contents) {
+    // The shell draws the frame a peek floats in, and has to be seen for it.
+    // Windows sends messages while the window changes; one may close it.
+    if (contents) {
+      const base::WeakPtr<ShellView> self = weak_.GetWeakPtr();
+      LeaveFullscreen(browser_view_->browser());
+      if (!self) {
+        return;
+      }
+    }
     glance_->SetWebContents(contents);
-  }
-  if (contents) {
-    glance_->holder()->SetNativeViewCornerRadii(
-        gfx::RoundedCornersF(place_.radius));
   }
   place_.has_glance = contents != nullptr;
   place_.glance = bounds;
@@ -192,7 +218,8 @@ void ShellView::SetSidebarRight(bool right) {
 // side calls a tucked-away sidebar out, and going back to the page puts a
 // peeking one away.
 void ShellView::PointerMoved() {
-  if (place_.hidden || sidebar_ == "shown" || place_.bounds.IsEmpty()) {
+  if (place_.hidden || sidebar_ == "shown" || place_.bounds.IsEmpty() ||
+      WholePage() != Whole::kNone) {
     return;
   }
   gfx::Point at = display::Screen::Get()->GetCursorScreenPoint();
@@ -278,6 +305,14 @@ bool ShellView::HandleContextMenu(content::RenderFrameHost& render_frame_host,
                                   const content::ContextMenuParams& params) {
   // The shell draws its own menus.
   return true;
+}
+
+// The shell's styles can tell a window that fills the screen: a Mac puts the
+// window's own buttons away there.
+blink::mojom::DisplayMode ShellView::GetDisplayMode(
+    const content::WebContents* contents) {
+  return browser_view_->IsFullscreen() ? blink::mojom::DisplayMode::kFullscreen
+                                       : blink::mojom::DisplayMode::kBrowser;
 }
 
 BEGIN_METADATA(ShellView)

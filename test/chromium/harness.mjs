@@ -10,8 +10,13 @@ import { join, resolve } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
 export const CHROME = process.env.AER_CHROME ?? "F:\\aer-chromium\\chromium\\src\\out\\Aer\\chrome.exe";
+/** Ordinary Chrome playing the fork's part (see stand-in.mjs). */
+export const STAND_IN = CHROME.includes("stand-in");
 export const SHELL = resolve(process.env.AER_SHELL ?? "dist/chromium");
 const PORT = Number(process.env.AER_TEST_PORT ?? 9455);
+const MAC = process.platform === "darwin";
+// The keys the tests press: which one it is, and its number to Windows and to a Mac.
+const KEYS = { g: ["KeyG", 0x47, 5], l: ["KeyL", 0x4c, 37], t: ["KeyT", 0x54, 17], "=": ["Equal", 0xbb, 24], Tab: ["Tab", 9, 48] };
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -133,7 +138,9 @@ export async function startSite() {
     if (PAGES[path]) return res.writeHead(200, { "content-type": "text/html" }).end(PAGES[path]);
     res.writeHead(404).end("not found");
   });
-  await new Promise(r => server.listen(0, r));
+  // On this address alone: a Mac lets another program listen here on a number
+  // taken for every address, and that one would be asked instead.
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
   const origin = `http://127.0.0.1:${server.address().port}`;
   return { origin, close: () => new Promise(r => server.close(r)) };
 }
@@ -169,8 +176,9 @@ export class Target {
     return new Promise((ok, fail) => {
       if (this.socket.readyState !== WebSocket.OPEN) return fail(new Error(`${method}: target closed`));
       const id = this.next++;
-      setTimeout(() => this.waiting.delete(id) && fail(new Error(`${method}: no answer`)), 20000);
-      this.waiting.set(id, data => (data.error ? fail(new Error(`${method}: ${data.error.message}`)) : ok(data.result)));
+      // Once it is answered, and once the tests are over, nothing is left to wait for.
+      const timer = setTimeout(() => this.waiting.delete(id) && fail(new Error(`${method}: no answer`)), 20000).unref();
+      this.waiting.set(id, data => (clearTimeout(timer), data.error ? fail(new Error(`${method}: ${data.error.message}`)) : ok(data.result)));
       this.socket.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -185,6 +193,19 @@ export class Target {
   }
   async key(key, code, vk, modifiers = 0) {
     for (const type of ["rawKeyDown", "keyUp"]) await this.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers });
+  }
+  // Presses a key with Ctrl held (Command on a Mac, unless `ctrl` is asked for),
+  // as the keyboard would: the page may have it first, and then the browser's
+  // own shortcuts hear it. Of a key that comes without its number they do not,
+  // and on a Mac only while the window is in front (see inFront).
+  async shortcut(key, { ctrl = !MAC, shift = false } = {}) {
+    const [code, windows, mac] = KEYS[key];
+    const text = key === "Tab" ? "\t" : key;
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      const sent = this.send("Input.dispatchKeyEvent", { type, key, code, text, unmodifiedText: text, windowsVirtualKeyCode: windows, nativeVirtualKeyCode: MAC ? mac : windows, modifiers: (ctrl ? 2 : 4) | (shift ? 8 : 0) });
+      // A key that puts the page away may get no answer.
+      await Promise.race([sent.catch(() => {}), sleep(1000)]);
+    }
   }
   async type(text) {
     await this.send("Input.insertText", { text });
@@ -228,7 +249,14 @@ export class Aer {
     this.child.stderr.pipe(out);
     this.pids.push(this.child.pid);
     this.exited = new Promise(r => this.child.once("exit", r));
-    this.shell = await until("the shell's page", () => this.target(t => t.url.startsWith("chrome://aer/")), 30000);
+    await this.shellUp();
+  }
+
+  async shellUp() {
+    // The stand-in engine serves the shell from an address of its own.
+    const gone = this.exited.then(() => Promise.reject(new Error("the browser closed while starting: " + this.logText().slice(-600))));
+    gone.catch(() => {});
+    this.shell = await Promise.race([gone, until("the shell's page", () => this.target(t => t.url.startsWith("chrome://aer/index") || /^http:\/\/127\.0\.0\.1:\d+\/index\.html/.test(t.url)), 30000)]);
     await until("the shell to draw", () => this.shell.eval(`!!document.querySelector(".page") && typeof aer === "object"`), 15000);
     await this.listen();
   }
@@ -237,7 +265,10 @@ export class Aer {
   // Asked again whenever the shell's page has been loaded afresh.
   async listen() {
     await this.shell.eval(`(() => {
-      window.__t = { updates: {}, finds: [], downloads: {}, asks: [], menus: [], focused: [], glances: [], media: {} };
+      window.__t = { updates: {}, finds: [], downloads: {}, asks: [], menus: [], focused: [], glances: [], media: {}, sites: {} };
+      aer.onSite(s => (__t.sites[s.id] = s.report));
+      __t.floating = [];
+      aer.onFloating(place => __t.floating.push(place));
       aer.onMedia(m => (__t.media[m.id] = m.media));
       aer.onGlance(g => __t.glances.push(g));
       aer.onPageMenu(m => __t.menus.push(m));
@@ -258,6 +289,11 @@ export class Aer {
   }
 
   // The first target the test accepts, connected. Connections are kept.
+  /** Opens a tab without the shell having asked for it, at its address from the start. */
+  openOutside(url) {
+    return fetch(`http://127.0.0.1:${PORT}/json/new?${url}`, { method: "PUT" });
+  }
+
   async target(accept) {
     const info = (await this.targets()).find(t => t.type === "page" && accept(t));
     if (!info) return null;
@@ -328,10 +364,30 @@ $out -join ","`;
     return execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim().split(",").map(Number);
   }
 
-  // Presses a key with Ctrl held, as the keyboard would, but only if the test
-  // window could be brought to the front; otherwise the keys would land in
-  // whatever the person at the machine is using. Gives back whether it pressed.
-  pressWithCtrl(vk) {
+  // Whether a key sent to one of the pages would get as far as the browser's
+  // own shortcuts. A Mac gives those to the window in front alone.
+  async inFront() {
+    if (!MAC) return true;
+    const ask = (...what) => execFileSync("lsappinfo", what, { encoding: "utf8" }).trim();
+    const front = Number(ask("info", "-only", "pid", ask("front")).match(/=(\d+)/)?.[1]);
+    const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
+    const browser = await Target.open({ webSocketDebuggerUrl, url: "browser" });
+    const { processInfo } = await browser.send("SystemInfo.getProcessInfo");
+    browser.close();
+    return processInfo.some(p => p.type === "browser" && p.id === front);
+  }
+
+  // Presses a key with Ctrl held (Command on a Mac), but only if the test
+  // window could be brought to the front. On Windows it is the real keyboard's
+  // key, which would otherwise land in whatever the person at the machine is
+  // using. Gives back whether it pressed.
+  async pressWithCtrl(key) {
+    if (MAC) {
+      if (!(await this.inFront())) return false;
+      await this.shell.shortcut(key);
+      return true;
+    }
+    const vk = KEYS[key][1];
     const script = `
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -345,6 +401,31 @@ if ([AerKey]::GetForegroundWindow() -ne $h) { "no"; exit }
 [AerKey]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); [AerKey]::keybd_event(${vk}, 0, 0, [UIntPtr]::Zero)
 [AerKey]::keybd_event(${vk}, 0, 2, [UIntPtr]::Zero); [AerKey]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero); "yes"`;
     return execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim() === "yes";
+  }
+
+  // A picture of the window as a person sees it: the shell, and the page in
+  // front where the shell has made room for it.
+  async shot() {
+    const shell = (await this.shell.send("Page.captureScreenshot", { format: "png" })).data;
+    const room = await this.shell.eval(`(() => { const r = document.querySelector(".page").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, id: document.querySelector(".tab.current")?.dataset.id ?? "", url: __t.updates[document.querySelector(".tab.current")?.dataset.id]?.url ?? "" }; })()`);
+    const front = room.url && (await this.target(t => t.url === room.url).catch(() => null));
+    if (!front) return Buffer.from(shell, "base64");
+    const page = (await front.send("Page.captureScreenshot", { format: "png" })).data;
+    const both = await this.shell.eval(`(async () => {
+      const load = async data => { const image = new Image(); image.src = "data:image/png;base64," + data; await image.decode(); return image; };
+      const [shell, page] = [await load(${JSON.stringify(shell)}), await load(${JSON.stringify(page)})];
+      const canvas = new OffscreenCanvas(shell.width, shell.height), pen = canvas.getContext("2d"), k = shell.width / innerWidth;
+      pen.drawImage(shell, 0, 0);
+      pen.beginPath();
+      pen.roundRect(${room.x} * k, ${room.y} * k, ${room.w} * k, ${room.h} * k, 12 * k);
+      pen.clip();
+      pen.drawImage(page, ${room.x} * k, ${room.y} * k, ${room.w} * k, ${room.h} * k);
+      const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      return btoa(text);
+    })()`);
+    return Buffer.from(both, "base64");
   }
 
   // Closes the browser the polite way, so it saves what it would save.
@@ -368,5 +449,65 @@ if ([AerKey]::GetForegroundWindow() -ne $h) { "no"; exit }
     try {
       rmSync(this.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
     } catch {}
+  }
+}
+
+// The same browser started by Aer's host, as an installed one is, for what the
+// host and the shell do between them. `env` is added to the host's own.
+export class Hosted extends Aer {
+  async start(urls = [], extras = [], env = {}) {
+    const out = createWriteStream(this.log, { flags: "a" });
+    const passed = [`--remote-debugging-port=${PORT}`, "--window-size=1200,800", "--window-position=60,60", "--disable-features=CalculateNativeWinOcclusion", ...extras];
+    this.child = spawn(process.execPath, [resolve("dist/host.cjs"), "--chrome", resolve(CHROME), "--shell", SHELL, "--user-data-dir", this.profile, ...passed.map(a => "--pass=" + a), ...urls], { env: { ...process.env, AER_HOST_QUIET: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    this.child.stdout.pipe(out);
+    this.child.stderr.pipe(out);
+    this.pids.push(this.child.pid);
+    this.exited = new Promise(r => this.child.once("exit", r));
+    await this.shellUp();
+  }
+
+  // An empty window opens the command bar by itself, over everything, a moment after it is drawn.
+  async closeBar() {
+    await until("the command bar", () => this.shell.eval(`!!document.querySelector(".bar input")`));
+    await this.shell.eval(`document.querySelector(".bar input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+    await until("the command bar to go", () => this.shell.eval(`!document.querySelector(".bar")`));
+  }
+
+  // Puts an address in a tab of its own and gives back the tab's id. In the
+  // background, the page in front stays where it is.
+  async openTab(url, background = false) {
+    const before = (await this.tabs()).map(t => t.id);
+    await this.shell.eval(`aerBridge.emit("tab:opened", ${JSON.stringify({ url, parentId: "", background })})`);
+    return (await until("the new tab", async () => (await this.tabs()).find(t => !before.includes(t.id)))).id;
+  }
+
+  // Rests the pointer on the first thing in the shell that matches, once it is
+  // where it stays: a card grows into its place, and is not under the pointer
+  // while it does.
+  async hover(selector) {
+    const at = await until("something at rest at " + selector, () =>
+      this.shell.eval(`(async () => {
+        const e = document.querySelector(${JSON.stringify(selector)});
+        e?.scrollIntoView({ block: "nearest" });
+        const place = () => (r => r && r.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null)(e?.getBoundingClientRect());
+        // One that is about to start counts too, and so does anything that changes its height: the rest makes room.
+        // A ring that turns for ever does not.
+        const moving = () => document.getAnimations().some(a => a.playState !== "finished" && Number.isFinite(a.effect?.getComputedTiming().endTime) && (a.effect.target?.contains(e) || /^(height|margin)/.test(a.transitionProperty ?? "")));
+        const frame = () => new Promise(requestAnimationFrame);
+        const was = place();
+        if (!was || moving()) return null;
+        await frame().then(frame);
+        const is = place();
+        return is && !moving() && is.x === was.x && is.y === was.y ? is : null;
+      })()`),
+    );
+    await this.shell.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x - 2, y: at.y });
+    await this.shell.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y });
+    return at;
+  }
+
+  async press(selector) {
+    const at = await this.hover(selector);
+    await this.shell.click(at.x, at.y);
   }
 }

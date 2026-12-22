@@ -20,7 +20,8 @@ contextBridge.exposeInMainWorld("aerLittle", {
 });
 
 contextBridge.exposeInMainWorld("aer", {
-  platform: typeof process === "undefined" ? "win32" : process.platform,
+  // The Chromium build's shell is an ordinary page, which has only this to go by.
+  platform: typeof process !== "undefined" ? process.platform : navigator.platform.startsWith("Mac") ? "darwin" : "win32",
   loadTab: (id: string, url: string | null) => ipcRenderer.invoke("tab:load", { id, url }),
   activateTab: (id: string | null) => ipcRenderer.invoke("tab:activate", id),
   closeTab: (id: string, keepHistory = false) => ipcRenderer.invoke("tab:close", { id, keepHistory }),
@@ -34,7 +35,7 @@ contextBridge.exposeInMainWorld("aer", {
   history: (id: string) => ipcRenderer.invoke("tab:history", id),
   goToIndex: (id: string, index: number) => ipcRenderer.invoke("tab:go-to-index", { id, index }),
   setPageBounds: (bounds: { x: number; y: number; width: number; height: number }) => ipcRenderer.send("page:bounds", bounds),
-  windowControl: (action: "minimise" | "maximise" | "close") => ipcRenderer.send("window:control", action),
+  windowControl: (action: "minimise" | "maximise" | "close" | "flash") => ipcRenderer.send("window:control", action),
   loadSession: () => ipcRenderer.invoke("session:load"),
   saveSession: (data: unknown) => ipcRenderer.send("session:save", data),
   onTabUpdate: on("tab:update"),
@@ -110,6 +111,29 @@ contextBridge.exposeInMainWorld("aer", {
   onMedia: on("media:update"),
   askMedia: () => ipcRenderer.send("media:list"),
   mediaAct: (id: string, action: string, seconds?: number) => ipcRenderer.send("media:act", { id, action, seconds }),
+  // Where each site's floating video, or small page of its own, was last put.
+  // The browser forgets it between runs, so it is told at the start.
+  setFloating: (places: Record<string, unknown>[]) => ipcRenderer.send("floating:set", places),
+  onFloating: on("floating:place"),
+  // What each site's own frontend has to say, and what can be pressed there.
+  // Told by the host program, which only the Chromium build has.
+  onSite: on("site:update"),
+  askSites: () => ipcRenderer.send("site:list"),
+  siteAct: (id: string, act: string, value = "") => ipcRenderer.invoke("site:act", { id, act, value }),
+  setSites: (settings: { cards: boolean; quietSites: string[]; pulls: boolean; calendars: string[] }) => ipcRenderer.send("site:settings", settings),
+  refreshList: (name: "pulls" | "mail" | "calendar") => ipcRenderer.send("site:refresh", name),
+  onPulls: on("list:pulls"),
+  onMail: on("list:mail"),
+  onCalendar: on("list:calendar"),
+  // What Aer looks at again by itself, and the cards an agent has written or offers.
+  onWatching: on("list:watching"),
+  watchSeen: (url: string, stop = false) => ipcRenderer.send("site:watched", { url, stop }),
+  onCards: on("list:cards"),
+  answerCard: (id: string, keep: boolean) => ipcRenderer.send("site:answer", { id, keep }),
+  dropCard: (site: string) => ipcRenderer.send("site:drop", site),
+  // A moving picture of a tab out of sight, for as long as it is asked for.
+  lookAt: (id: string | null) => ipcRenderer.send("site:look", id),
+  onCardPicture: on("card:picture"),
   onUpdateReady: on("update:ready"),
   restartToUpdate: () => ipcRenderer.send("update:restart"),
 });

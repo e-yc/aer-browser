@@ -3,7 +3,7 @@
 // Chromium's own made-up camera and microphone, so nothing is heard or filmed.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { Aer, startSite, until, sleep } from "./harness.mjs";
+import { Aer, Hosted, STAND_IN, startSite, until, sleep } from "./harness.mjs";
 
 let site;
 let aer;
@@ -13,7 +13,7 @@ let call;
 
 before(async () => {
   site = await startSite();
-  aer = new Aer();
+  aer = STAND_IN ? new Hosted() : new Aer(); // the stand-in is started by the host alone
   // Chromium's switch for allowing the camera unasked would also keep it from
   // noting what is being captured, so the call asks and is told yes. Nothing
   // goes to the machine's own sound, which can hold up both pages if it stalls.
@@ -112,7 +112,7 @@ test("the shell's buttons pause it, move it and play it", async () => {
 test("the next song brings its own name and picture", async () => {
   const { artwork } = await told(song);
   await act(song, "next-track");
-  const media = await heard("the second song", song, m => m.title === "Second song" && m.artwork !== artwork);
+  const media = await heard("the second song", song, m => m.title === "Second song" && m.artwork && m.artwork !== artwork);
   const [red, , blue] = await colourOf(media.artwork);
   assert.ok(blue > 200 && red < 60, `blue came out as ${red} red and ${blue} blue`);
   up();
@@ -142,8 +142,11 @@ test("a call is told of with what it captures and its own buttons", async () => 
   const page = await aer.page("/call");
   call = (await aer.tabNamed("Aer test call")).id;
   await press(page, "join");
-  const asked = await until("the shell to be asked", () => aer.shell.eval(`__t.asks.find(a => a.what === "audio+video")`));
-  await aer.shell.eval(`aer.answerPermission("${asked.ask}", true)`);
+  // The stand-in says yes by itself.
+  if (!STAND_IN) {
+    const asked = await until("the shell to be asked", () => aer.shell.eval(`__t.asks.find(a => a.what === "audio+video")`));
+    await aer.shell.eval(`aer.answerPermission("${asked.ask}", true)`);
+  }
   const media = await heard("the call", call, m => m.capturing.length === 2 && m.can?.includes("hang-up") && m.microphone && m.camera);
   assert.deepEqual(media.capturing, ["microphone", "camera"]);
   assert.equal(media.playing, true);

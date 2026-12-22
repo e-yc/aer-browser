@@ -6,18 +6,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startSite } from "./harness.mjs";
+import { startClaude } from "./claude.mjs";
 
 // Runs the host with a walk switched on and gives back what it printed, by label.
 function walk(env, seconds = 150, prepare = () => {}) {
   const profile = mkdtempSync(join(tmpdir(), "aer-host-test-"));
   prepare(profile);
+  // What is typed into a terminal here stays out of the person's own history,
+  // and their shell's settings out of the test.
+  writeFileSync(join(profile, ".zshrc"), "");
+  const own = { ZDOTDIR: profile, HISTFILE: join(profile, "history") };
   return new Promise((done, fail) => {
-    const host = spawn(process.execPath, [resolve("dist/host.cjs"), "--user-data-dir", profile, "--pass=--disable-features=CalculateNativeWinOcclusion", "--pass=--window-position=60,60"], { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const host = spawn(process.execPath, [resolve("dist/host.cjs"), "--user-data-dir", profile, "--pass=--disable-features=CalculateNativeWinOcclusion", "--pass=--window-position=60,60"], { env: { ...process.env, ...own, ...env }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     host.stdout.on("data", chunk => (out += chunk));
     host.stderr.on("data", chunk => (out += chunk));
@@ -35,40 +39,6 @@ function walk(env, seconds = 150, prepare = () => {}) {
       done(said);
     });
   });
-}
-
-// A stand-in for Claude that plays a fixed script over the real API's wire
-// format, so the agent can be tested without an account or a network.
-function startClaude(script) {
-  const seen = { requests: 0, results: [] };
-  const server = createServer((req, res) => {
-    let body = "";
-    req.on("data", chunk => (body += chunk));
-    req.on("end", () => {
-      const asked = JSON.parse(body);
-      seen.model = asked.model;
-      seen.tools = (asked.tools ?? []).map(t => t.name);
-      seen.system = String(asked.system);
-      const last = asked.messages[asked.messages.length - 1];
-      if (Array.isArray(last.content)) for (const block of last.content) if (block.type === "tool_result") seen.results.push(typeof block.content === "string" ? block.content : JSON.stringify(block.content));
-      const shared = (String(asked.system).match(/shared with you: id ([A-Za-z0-9]+),/) ?? [])[1] ?? "none";
-      const [blocks, stop] = script(shared)[Math.min(seen.requests++, script(shared).length - 1)];
-      const events = [
-        ["message_start", { message: { id: "msg_" + seen.requests, type: "message", role: "assistant", model: asked.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } }],
-        ...blocks.flatMap((block, index) =>
-          block.type === "text"
-            ? [["content_block_start", { index, content_block: { type: "text", text: "" } }], ["content_block_delta", { index, delta: { type: "text_delta", text: block.text } }], ["content_block_stop", { index }]]
-            : [["content_block_start", { index, content_block: { type: "tool_use", id: block.id, name: block.name, input: {} } }], ["content_block_delta", { index, delta: { type: "input_json_delta", partial_json: JSON.stringify(block.input) } }], ["content_block_stop", { index }]],
-        ),
-        ["message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 20 } }],
-        ["message_stop", {}],
-      ];
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      for (const [type, data] of events) res.write("event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n");
-      res.end();
-    });
-  });
-  return new Promise(done => server.listen(0, "127.0.0.1", () => done({ url: "http://127.0.0.1:" + server.address().port, seen, close: () => new Promise(r => server.close(r)) })));
 }
 
 test("terminals, tasks, the review of changes, and the smaller hosted pieces", async () => {
@@ -106,7 +76,7 @@ test("the agent's panel: reads the shared page, opens a tab of its own, asks bef
     });
     assert.equal(said.fatal, null);
     assert.match(said.engine, /"engine":"key"/);
-    assert.ok(JSON.parse(said.offered).includes("Ask the agent | Ctrl+Enter"), "several words in the command bar can go to the agent: " + said.offered);
+    assert.ok(JSON.parse(said.offered).includes("Ask the agent | " + (process.platform === "darwin" ? "⌘Enter" : "Ctrl+Enter")), "several words in the command bar can go to the agent: " + said.offered);
     const done = JSON.parse(JSON.parse(JSON.stringify(said.done)));
     assert.deepEqual(done.said, ["Reading it.", "Done: the page is the first test page."]);
     assert.deepEqual(done.steps, ["done: Reading the page", "done: Opening 127.0.0.1:" + new URL(site.origin).port, "done: Remembering Coffee order"]);

@@ -159,7 +159,7 @@ test("history remembers what was visited", async () => {
   assert.deepEqual(await aer.shell.eval(`aer.searchHistory("")`), []);
 });
 
-test("Windows is told which parts of the window move and resize it", async () => {
+test("Windows is told which parts of the window move and resize it", { skip: process.platform !== "win32" && "it is Windows that is asked" }, async () => {
   const [bar, address, edge, right, page] = aer.hitTest([[300, 16], [600, 16], [600, 2], [-3, 400], [700, 400]]);
   assert.equal(bar, 2, "the empty top bar moves the window");
   assert.equal(address, 1, "the address is a control");
@@ -169,9 +169,8 @@ test("Windows is told which parts of the window move and resize it", async () =>
 });
 
 test("Chromium's shortcuts reach the shell", async t => {
-  // Keys sent through the debugging port never reach the browser's own
-  // shortcuts, so this one uses the real keyboard, and only with the window in front.
-  if (!aer.pressWithCtrl(0x54)) return t.skip("the test window could not be brought to the front");
+  // On Windows with the real keyboard, all the way from the system, so only with the window in front.
+  if (!(await aer.pressWithCtrl("t"))) return t.skip("the test window could not be brought to the front");
   await until("Ctrl+T to open the command bar", () => aer.shell.eval(`document.querySelector(".bar") != null`), 4000);
   await aer.shell.key("Escape", "Escape", 27);
   await until("Escape to close it", () => aer.shell.eval(`document.querySelector(".bar") == null`), 4000);

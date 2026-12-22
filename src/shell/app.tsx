@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { ICONS } from "./icons";
 import { AGENT_MARKS } from "./agent-marks";
 import { AgentPanel } from "./agent";
+import { brief, hasPanel, hostOf, Icon, isNews, isWriting, Live, Panel, pullReport, samePage, standOf, useSites } from "./cards";
+import type { Pull } from "../sites/github";
+import type { Act, Choice, Report } from "../sites/types";
 
 // "fav" tabs are shared by every space; "pin" and "tab" belong to one space.
 type Kind = "fav" | "pin" | "tab";
@@ -40,36 +43,6 @@ type Hover = { id: string; entries: Entry[]; index: number } | null;
 type Bar = { mode: "new" | "edit" | "history" | "windows"; text: string; pick: number } | null;
 type Action = { id: string; title: string; badge: string; enabled: boolean; icon: string };
 type MenuItem = { id?: string; label?: string; separator?: boolean };
-// What a tab's page may let the shell do. `seconds` goes with the seeking ones:
-// the place to go to for seek-to and scrub-to, and how far for the other two.
-type MediaAction =
-  | "play" | "pause" | "stop" | "previous-track" | "next-track"
-  | "seek-backward" | "seek-forward" | "seek-to" | "scrub-to" | "skip-ad"
-  | "enter-picture-in-picture" | "exit-picture-in-picture"
-  | "toggle-microphone" | "toggle-camera" | "hang-up" | "previous-slide" | "next-slide";
-// What a tab is playing, or the call it is in.
-type Media = {
-  capturing: ("microphone" | "camera" | "screen")[]; // what the page has open, whatever it says
-  // The rest is missing for a page that only listens or films.
-  playing?: boolean;
-  controllable?: boolean; // whether it can be paused: a call cannot, nor a sound of a few seconds
-  title?: string;
-  artist?: string;
-  album?: string;
-  site?: string;
-  artwork?: string; // as data, or empty
-  video?: boolean;
-  floating?: boolean; // in a window of its own
-  can?: MediaAction[]; // what mediaAct would do now
-  microphone?: boolean; // on or off, for a page that says
-  camera?: boolean;
-  // Where it is, in seconds as of when it was told; the shell moves it along by
-  // itself at `rate` until told otherwise. There is no duration when live.
-  live?: boolean;
-  position?: number;
-  duration?: number;
-  rate?: number;
-};
 // Where a dragged tab would land: in which group, and before which tab (null for the end).
 type Drop = { kind: Kind; beforeId: string | null; folder?: string };
 type LoginOffer = { offer: string; host: string; user: string; update: boolean };
@@ -78,12 +51,22 @@ type Archived = { url: string; title: string; at: number };
 // An ordinary tab left alone this long is put away in the archive, where the command bar can still find it.
 // The layout: tabs in a sidebar or across the top, the sidebar on either
 // side, and the address in a bar of its own or at the head of the sidebar.
-type Settings = { search: "google" | "duckduckgo" | "bing" | "kagi"; archiveHours: number; pip: boolean; glance: boolean; block: boolean; little: boolean; sidebarWidth: number; tabs: "side" | "top"; side: "left" | "right"; address: "top" | "sidebar" };
-const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top" };
+type Settings = {
+  search: "google" | "duckduckgo" | "bing" | "kagi"; archiveHours: number; pip: boolean; glance: boolean; block: boolean; little: boolean; sidebarWidth: number; tabs: "side" | "top"; side: "left" | "right"; address: "top" | "sidebar";
+  cards: boolean; // what sites say of themselves, in the sidebar
+  quietSites: string[]; // except these
+  pulls: boolean;
+  pullsOpen: boolean;
+  pullsSpace?: string; // the one space they show in, if not in all
+  calendars: string[]; // private addresses of calendars, in the iCal format
+};
+const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [] };
 type Drag = { id: string; label: string; x: number; y: number; width: number; drop: Drop | null };
 // What was under the pointer when the page was right-clicked.
 type PageMenu = { id: string; x: number; y: number; link: string; image: string; selection: string; editable: boolean; canCopy: boolean; canPaste: boolean; scroll: "aer" | "site" | "detected"; host: string; boosted: boolean };
-type Session = { tabs: Tab[]; activeId: string | null; spaces?: Space[]; spaceId?: string; theme?: Theme; split?: [string, string] | null; folders?: Folder[]; archived?: Archived[]; settings?: Partial<Settings> };
+type Session = { tabs: Tab[]; activeId: string | null; spaces?: Space[]; spaceId?: string; theme?: Theme; split?: [string, string] | null; folders?: Folder[]; archived?: Archived[]; settings?: Partial<Settings>; pullsSeen?: Record<string, string>; floating?: Floating[] };
+// Where a site's floating window was last put. What else it says is the browser's own affair.
+type Floating = { site: string; kind: string } & Record<string, unknown>;
 
 declare const __AER_BUILD__: string;
 
@@ -102,7 +85,7 @@ declare const aer: {
   copyText(text: string): void;
   setPageBounds(bounds: { x: number; y: number; width: number; height: number }): void;
   platform: string;
-  windowControl(action: "minimise" | "maximise" | "close"): void;
+  windowControl(action: "minimise" | "maximise" | "close" | "flash"): void;
   loadSession(): Promise<Session | null>;
   saveSession(data: unknown): void;
   onTabUpdate(handler: (update: Partial<Tab> & { id: string }) => void): () => void;
@@ -163,9 +146,13 @@ declare const aer: {
   onNote(handler: (text: string) => void): () => void;
   setCompanion(companion: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null): void;
   onSplitFocus(handler: (id: string) => void): () => void;
-  onMedia(handler: (update: { id: string; media: Media | null }) => void): () => void; // null when there is nothing any more
-  askMedia(): void;
-  mediaAct(id: string, action: MediaAction, seconds?: number): void;
+  setSites(settings: { cards: boolean; quietSites: string[]; pulls: boolean; calendars: string[] }): void;
+  siteAct(id: string, act: string, value?: string): Promise<{ trouble?: string; open?: string } | null>;
+  refreshList(name: "pulls" | "mail" | "calendar"): void;
+  watchSeen(url: string, stop?: boolean): void;
+  setFloating(places: Floating[]): void;
+  onFloating(handler: (place: Floating) => void): () => void;
+  dropCard(site: string): void;
   onUpdateReady(handler: (stamp: string) => void): () => void;
   restartToUpdate(): void;
 };
@@ -238,14 +225,6 @@ const MAX_CHROMA = 0.1;
 const skyOf = (space: Space) => (space.custom ? `oklch(0.87 ${space.custom.c} ${space.custom.h})` : TINTS[space.tint % TINTS.length]);
 const newId = () => Math.random().toString(36).slice(2, 10);
 
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host.replace(/^www\./, "");
-  } catch {
-    return "";
-  }
-}
-
 // A terminal or an agent, as against a web page: work that runs, not a place that is visited.
 // Work that ran at least this long is worth a mark when it ends out of sight.
 const LONG_RUN_MS = 6000;
@@ -253,14 +232,6 @@ const isWork = (tab: Tab) => tab.url.startsWith("aer://terminal") || tab.url.sta
 const labelOf = (tab: Tab) => tab.name || tab.title || hostOf(tab.url) || "New tab";
 // A pinned tab that has wandered off the address it was pinned at.
 const strayed = (tab: Tab) => tab.kind !== "tab" && !!tab.home && !!tab.url && tab.url.split("#")[0] !== tab.home.split("#")[0];
-
-function Icon({ d, box = 12 }: { d: string; box?: number }) {
-  return (
-    <svg aria-hidden="true" width={box} height={box} viewBox={`0 0 ${box} ${box}`} fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-      <path d={d} />
-    </svg>
-  );
-}
 
 // One of the icons a space can wear, drawn in the shell's ink at the shell's weight.
 function Glyph({ name, size = 17 }: { name: string; size?: number }) {
@@ -299,6 +270,7 @@ function App() {
   const [ready, setReady] = useState(false);
   const [hover, setHover] = useState<Hover>(null);
   const shownHistories = useRef(new Map<string, NonNullable<Hover>>());
+  const lastFav = useRef("");
   const [bar, setBar] = useState<Bar>(null);
   const [still, setStill] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState(true);
@@ -957,6 +929,9 @@ function App() {
   useEffect(() => {
     if (ready) aer.setSettings({ search: settings.search, pip: settings.pip, glance: settings.glance, block: settings.block, little: settings.little, side: settings.side });
   }, [settings.search, settings.pip, settings.glance, settings.block, settings.little, settings.side, ready]);
+  useEffect(() => {
+    if (ready) aer.setSites({ cards: settings.cards, quietSites: settings.quietSites, pulls: settings.pulls, calendars: settings.calendars });
+  }, [settings.cards, settings.quietSites, settings.pulls, settings.calendars, ready]);
   // A change of layout can move the page without resizing it, which nothing else would report.
   useEffect(() => sendLayout(), [strip, sideRight, barSide]);
   // Settings are a card over the middle of the window, and across the top a
@@ -1110,20 +1085,121 @@ function App() {
   // out of sight wants attention until it is looked at.
   const [agents, setAgents] = useState<{ command: string; name: string }[]>([]);
   useEffect(() => void aer.listAgents().then(setAgents), []);
+  // Either half of a split is in sight, not only the one with the focus.
+  const inSight = (id: string) => state.current.activeId === id || (!!state.current.split?.includes(id) && !!state.current.activeId && state.current.split.includes(state.current.activeId));
+  // A mark in the sidebar is not seen from another program, so there the window
+  // itself asks for the person. While it is in front, nothing comes of that.
+  function callFor(id: string) {
+    if (!inSight(id)) patch(id, { wants: true });
+    aer.windowControl("flash");
+  }
   useEffect(() => {
-    // Either half of a split is in sight, not only the one with the focus.
-    const inSight = (id: string) => state.current.activeId === id || (!!state.current.split?.includes(id) && !!state.current.activeId && state.current.split.includes(state.current.activeId));
     const off = [
       aer.onTabWorking(({ id, working, ranFor }) => {
         if (!state.current.tabs.some(t => t.id === id)) return;
-        patch(id, { busy: working, ...(!working && ranFor > LONG_RUN_MS && !inSight(id) ? { wants: true } : {}) });
+        patch(id, { busy: working });
+        if (!working && ranFor > LONG_RUN_MS) callFor(id);
       }),
-      aer.onTabAttention(id => {
-        if (!inSight(id)) patch(id, { wants: true });
-      }),
+      aer.onTabAttention(callFor),
     ];
     return () => off.forEach(stop => stop());
   }, []);
+
+  // What the pages themselves have to say, each through its site's own frontend.
+  const sites = useSites(tabs, glance?.id, tab => (tab as Tab).kind !== "fav" && !!spaces.find(s => s.id === (tab as Tab).spaceId)?.profile, callFor, id => patch(id, { wants: false }));
+  const nameOf = (tab: Tab) => tab.name || (tab.title && sites.titleOf(tab)) || labelOf(tab);
+  // Puts a tab in front that is being sent somewhere, so where it was is not loaded first.
+  function bringForward(id: string) {
+    patch(id, { loaded: true, seen: Date.now(), wants: false });
+    lastActive.current[state.current.spaceId] = id;
+    setActiveId(id);
+    aer.activateTab(id);
+  }
+  function goTo(id: string) {
+    const tab = state.current.tabs.find(t => t.id === id);
+    if (!tab) return;
+    if (tab.kind !== "fav" && tab.spaceId !== state.current.spaceId) switchSpace(tab.spaceId);
+    activate(id);
+  }
+  function openOnce(url: string) {
+    const there = state.current.tabs.find(t => samePage(t.url, url));
+    if (there) goTo(there.id);
+    else addTab(url);
+  }
+  /** Answers whether it was done. */
+  async function pressAct(id: string, act: Act, value = ""): Promise<boolean> {
+    if (act.id === "agent") {
+      handOver(state.current.tabs.find(t => t.id === id)?.url ?? "");
+      return true;
+    }
+    if (act.go) goTo(id);
+    const done = await aer.siteAct(id, act.id, value);
+    if (done?.trouble) say(done.trouble);
+    if (done?.open) openOnce(done.open);
+    return !!done && !done.trouble;
+  }
+  function visit(tab: Tab, choice: Choice) {
+    if (choice.url) navigate(tab.id, choice.url);
+    else void pressAct(tab.id, { id: "open", name: choice.title }, choice.id);
+    bringForward(tab.id);
+  }
+  // A pull request or a run that is stuck goes to the coding agent installed
+  // here, in the space's project folder, or else to Aer's own. Only the link
+  // is passed on: what the page says was written by others.
+  function handOver(url: string) {
+    const link = url.match(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull\/\d+|actions\/runs\/\d+)/)?.[0];
+    if (!link) return;
+    const task = "Look at " + link + " and find out what stands in its way: failed checks, changes asked for, or conflicts. Fix it on its own branch, and ask me before you push.";
+    const folder = state.current.spaces.find(s => s.id === state.current.spaceId)?.folder;
+    const coder = agents.find(a => a.command === "claude" || a.command === "codex");
+    if (folder && coder) addTab("aer://terminal/#" + newId(), { term: { cwd: folder, run: coder.command + ' "' + task + '"' }, agent: coder.name, name: link.split("/").slice(4, 5) + " #" + link.split("/").pop() });
+    else askAgent(task, false);
+  }
+
+  // Pull requests come and go by themselves, each as a row whether or not a
+  // tab is open on it. How each stood when it was last looked at is kept, so
+  // that only news is pointed out.
+  const [pullsSeen, setPullsSeen] = useState<Record<string, string>>({});
+  // The most lately used last, and no more of them than anyone has sites for.
+  const [floating, setFloating] = useState<Floating[]>([]);
+  useEffect(() => aer.onFloating(place => setFloating(list => [...list.filter(p => p.site !== place.site || p.kind !== place.kind), place].slice(-200))), []);
+  const pullsHere = settings.cards && settings.pulls && !strip && (!settings.pullsSpace || settings.pullsSpace === spaceId || !spaces.some(s => s.id === settings.pullsSpace));
+  const pulls = (pullsHere && sites.lists.pulls?.pulls) || [];
+  const isAt = (tab: Tab, pull: Pull) => tab.url.startsWith(pull.url) && !/^\d/.test(tab.url.slice(pull.url.length));
+  const tabOfPull = (pull: Pull) => tabs.find(t => t.kind === "tab" && t.spaceId === spaceId && isAt(t, pull));
+  const isPull = (tab: Tab) => tab.kind === "tab" && pulls.some(pull => tabOfPull(pull) === tab);
+  useEffect(() => {
+    const list = sites.lists.pulls?.pulls;
+    if (!list || !ready) return;
+    setPullsSeen(seen => {
+      const next = Object.fromEntries(
+        list.map(pull => {
+          const tab = tabOfPull(pull);
+          return [pull.id, isNews(pull, seen[pull.id]) && !(tab && inSight(tab.id)) ? (seen[pull.id] ?? "") : standOf(pull)];
+        }),
+      );
+      return JSON.stringify(next) === JSON.stringify(seen) ? seen : next;
+    });
+  }, [sites.lists.pulls, activeId, ready]);
+  function openPull(pull: Pull) {
+    setPullsSeen(seen => ({ ...seen, [pull.id]: standOf(pull) }));
+    addTab(pull.url);
+  }
+  async function pullsMenu() {
+    const choice = await heldMenu([
+      { id: "refresh", label: "Look again now" },
+      ...(state.current.spaces.length > 1 ? [settings.pullsSpace ? { id: "all", label: "Show in every space" } : { id: "here", label: "Show only in this space" }] : []),
+      { separator: true },
+      { id: "off", label: "Turn off" },
+    ]);
+    if (choice === "refresh") aer.refreshList("pulls");
+    if (choice === "all") set({ pullsSpace: undefined });
+    if (choice === "here") set({ pullsSpace: state.current.spaceId });
+    if (choice === "off") {
+      set({ pulls: false });
+      say("Pull requests can be turned on again in settings");
+    }
+  }
 
   // A tab that has never been opened here (an imported one) has no icon yet.
   // Each such site is asked for its icon once, one site at a time.
@@ -1179,12 +1255,7 @@ function App() {
         setTabs(next);
         if (made.active) activate(made.id);
       }),
-      aer.onTabSelect(id => {
-        const tab = state.current.tabs.find(t => t.id === id);
-        if (!tab) return;
-        if (tab.kind !== "fav" && tab.spaceId !== state.current.spaceId) switchSpace(tab.spaceId);
-        activate(id);
-      }),
+      aer.onTabSelect(id => goTo(id)),
       aer.onTabRemove(id => closeTab(id)),
       aer.onTabAgent(id => patch(id, { byAgent: true })),
     ];
@@ -1215,7 +1286,7 @@ function App() {
     const sweep = () => {
       const { tabs: list, activeId: current, split: pair } = state.current;
       const now = Date.now();
-      const idle = list.filter(t => t.kind === "tab" && t.id !== current && !pair?.includes(t.id) && !t.audible && t.seen && settingsRef.current.archiveHours > 0 && now - t.seen > settingsRef.current.archiveHours * 3600000);
+      const idle = list.filter(t => t.kind === "tab" && t.id !== current && !pair?.includes(t.id) && !t.audible && !sites.busy(t.id) && t.seen && settingsRef.current.archiveHours > 0 && now - t.seen > settingsRef.current.archiveHours * 3600000);
       if (!idle.length) return;
       idle.forEach(t => aer.closeTab(t.id));
       setArchived(old => [...idle.filter(t => t.url).map(t => ({ url: t.url, title: labelOf(t), at: now })), ...old].slice(0, 200));
@@ -1317,6 +1388,8 @@ function App() {
       ...(tab.task ? [{ id: "finish", label: "Finish task and remove its copy" }] : []),
       { id: "rename", label: "Rename" },
       ...(tab.loaded ? [{ id: "mute", label: tab.muted ? "Unmute" : "Mute" }] : []),
+      ...(sites.kept.reports.has(tab.id) ? [{ id: "hush", label: "Keep " + hostOf(tab.url) + " quiet" }] : []),
+      ...(aer.ownActions && settings.cards && /^https?:/.test(tab.url) ? [{ id: "card", label: "Make a card for this site…" }] : []),
       ...(state.current.split?.includes(tab.id) ? [{ id: "unsplit", label: "Close split view" }] : state.current.activeId && state.current.activeId !== tab.id ? [{ id: "split", label: "Open in split view" }] : []),
       ...(strayed(tab) ? [{ id: "home", label: "Back to pinned page" }, { id: "rehome", label: "Pin this page instead" }] : []),
       { id: "duplicate", label: "Duplicate" },
@@ -1346,6 +1419,12 @@ function App() {
     }
     if (choice === "rename") setRenamingTab(tab.id);
     if (choice === "mute") aer.command(tab.id, "toggle-mute");
+    if (choice === "hush") hush(hostOf(tab.url));
+    if (choice === "card") {
+      // The page in front is the one the agent is shown.
+      goTo(tab.id);
+      askAgent("Make a sidebar card for " + hostOf(tab.url) + " that shows ", false);
+    }
     if (choice === "home" && tab.home) navigate(tab.id, tab.home);
     if (choice === "rehome") patch(tab.id, { home: tab.url });
     if (choice === "fav") setKind(tab.id, "fav");
@@ -1354,6 +1433,12 @@ function App() {
     if (choice === "duplicate" && tab.url) addTab(tab.url, { afterId: tab.kind === "tab" ? tab.id : undefined });
     if (choice === "copy") aer.copyText(tab.url);
     if (choice === "close") closeTab(tab.id);
+  }
+
+  // A site that is to say nothing in the sidebar.
+  function hush(host: string) {
+    set({ quietSites: [...new Set([...settingsRef.current.quietSites, host])] });
+    say(host + " is kept quiet. Settings can undo it");
   }
 
   // Command bar
@@ -1406,6 +1491,9 @@ function App() {
           run: () => {
             aer.clearHistory();
             setRecent([]);
+            // These tell where the person has been as well.
+            setFloating([]);
+            aer.setFloating([]);
             say("History cleared");
           },
         });
@@ -1525,30 +1613,40 @@ function App() {
   // Tab history on hover
 
   async function showHistory(id: string) {
+    const tab = state.current.tabs.find(t => t.id === id);
+    // A row without a tab is a pull request's.
+    if (!tab) return setHover({ id, entries: [], index: 0 });
+    const timer = hoverTimer.current;
     const { entries, index } = await aer.history(id);
-    // A tab that has only shown one page has no history worth opening.
-    setHover(entries.length > 1 ? { id, entries, index } : null);
+    // The pointer may have gone on by now. Whether there is anything to show is seen when the row is
+    // drawn, as a page can begin to speak while the pointer rests on its tab.
+    if (hoverTimer.current === timer) setHover({ id, entries, index });
+  }
+  // An answer being written in a panel holds it open.
+  const panelHeld = useRef(false);
+  function holdPanel(held: boolean) {
+    panelHeld.current = held;
+    menuHeld.current = held;
+    if (!held && !asideRef.current?.querySelector(".tab.open:hover, .fav-panel:hover")) leaveTab();
   }
 
   function enterTab(id: string) {
     clearTimeout(hoverTimer.current);
-    if (dragging.current) return;
+    // Whoever is writing keeps the panel they write in, wherever the pointer strays.
+    if (dragging.current || isWriting()) return;
     if (hover?.id === id) return;
     hoverTimer.current = window.setTimeout(() => showHistory(id), HOVER_DELAY_MS);
   }
 
   function leaveTab() {
     clearTimeout(hoverTimer.current);
-    hoverTimer.current = window.setTimeout(() => setHover(null), 220);
+    hoverTimer.current = window.setTimeout(() => !panelHeld.current && setHover(null), 220);
   }
 
   function goToEntry(id: string, index: number) {
     setHover(null);
-    patch(id, { loaded: true });
     goToIndex(id, index);
-    lastActive.current[state.current.spaceId] = id;
-    setActiveId(id);
-    aer.activateTab(id);
+    bringForward(id);
   }
 
   // Start-up: restore the last session, or open the command bar on an empty window.
@@ -1564,6 +1662,11 @@ function App() {
       if (session?.folders) setFolders(session.folders);
       if (session?.settings) setSettings({ ...DEFAULTS, ...session.settings });
       if (session?.archived) setArchived(session.archived);
+      if (session?.pullsSeen) setPullsSeen(session.pullsSeen);
+      if (session?.floating?.length) {
+        setFloating(session.floating);
+        aer.setFloating(session.floating);
+      }
       if (session?.split?.every(id => restored.some(t => t.id === id))) {
         // Both halves have to be awake for the split to show.
         for (const t of restored) if (session.split.includes(t.id)) loadTab(t.id, t.url);
@@ -1589,7 +1692,8 @@ function App() {
         if (name === "history") openBar("history");
         if (name === "agent") setAgentOpen(open => !open);
         if (name === "new-terminal") addTab("aer://terminal/#" + newId(), { term: { cwd: state.current.spaces.find(s => s.id === state.current.spaceId)?.folder } });
-        if (name === "find" && id) {
+        if ((name === "find-next" || name === "find-previous") && id && findRef.current?.value) aer.find(id, findRef.current.value, name === "find-next", false);
+        else if (name.startsWith("find") && id) {
           setFind(now => now ?? { text: "", matches: 0, active: 0 });
           requestAnimationFrame(() => {
             findRef.current?.focus();
@@ -1690,20 +1794,43 @@ function App() {
     if (!ready) return;
     const timer = setTimeout(() => {
       const kept = tabs.filter(t => !t.url.startsWith("aer://window")).map(({ id, kind, spaceId: sid, url, title, favicon, name, home, folder, seen, cwd, base, task, agent }) => ({ id, kind, spaceId: sid, url, title, favicon, name, home, folder, seen, cwd, base, task, agent }));
-      aer.saveSession({ tabs: kept, activeId, spaces, spaceId, theme, split, folders, archived, settings });
+      aer.saveSession({ tabs: kept, activeId, spaces, spaceId, theme, split, folders, archived, settings, pullsSeen, floating });
     }, 400);
     return () => clearTimeout(timer);
-  }, [tabs, activeId, spaces, spaceId, theme, split, folders, archived, settings, ready]);
+  }, [tabs, activeId, spaces, spaceId, theme, split, folders, archived, settings, pullsSeen, floating, ready]);
 
   // A history that has been shown stays in the document, folded to nothing,
   // after the pointer leaves. That is what lets it close as smoothly as it opens.
   if (hover) shownHistories.current.set(hover.id, hover);
   // The digit that opens each row with Ctrl, in the order the shortcut counts them.
   const digits = new Map(reachable().slice(0, 9).map((t, i) => [t.id, i + 1]));
-  const row = (tab: Tab) => {
-    const open = hover?.id === tab.id;
-    const history = open ? hover! : shownHistories.current.get(tab.id);
+  const panelOf = (tab: Tab, report: Report | undefined, open: boolean) => (
+    <Panel
+      key={tab.id}
+      of={tab.id}
+      report={report}
+      trail={sites.trailOf(tab)}
+      open={open}
+      meetings={report?.meetings && sites.meetings()}
+      onVisit={choice => visit(tab, choice)}
+      onAct={act => void pressAct(tab.id, act)}
+      onReply={text => pressAct(tab.id, { id: "reply", name: "Reply" }, text)}
+      onJoin={meeting => (meeting.join ? openOnce(meeting.join) : meeting.act && void pressAct(meeting.tab ?? tab.id, { id: "join", name: "Join" }, meeting.act))}
+      onHold={holdPanel}
+    />
+  );
+  const stateOf = (tab: Tab, news = false) => (tab.wants || (news && !inSight(tab.id)) ? <span class="tab-state wants" title="Wants your attention" /> : tab.busy || sites.busy(tab.id) ? <span class="tab-state busy" title="Working" /> : null);
+  const row = (tab: Tab, pull?: Pull) => {
+    const history = shownHistories.current.get(tab.id);
     const first = history ? Math.max(0, history.entries.length - MAX_HISTORY_ROWS) : 0;
+    const report = sites.reportOf(tab) ?? (pull && pullReport(pull));
+    const trail = sites.trailOf(tab);
+    const panel = !!history && hasPanel(report, trail);
+    // A page with much to say, or a search to step through, takes the place of where the tab has been.
+    const past = !!history && history.entries.length > 1 && !trail && (!panel || !!report?.light);
+    const open = hover?.id === tab.id && (panel || past);
+    // Along the top a tab is hardly wider than a favourite.
+    const tag = strip ? brief(sites.tagOf(tab, report)) : sites.tagOf(tab, report);
     return (
       <div key={tab.id} data-id={tab.id} class={"tab" + (isWork(tab) ? " work" : "") + (tab.loaded ? "" : " asleep") + (tab.id === activeId ? " current" : showing?.includes(tab.id) ? " beside" : "") + (selected.includes(tab.id) ? " selected" : "") + (open ? " open" : "") + (drag?.id === tab.id ? " lifted" : "")} onPointerDown={e => grab(e, tab)} onMouseEnter={() => enterTab(tab.id)} onMouseLeave={leaveTab} onContextMenu={() => tabMenu(tab)}>
         <div class="tab-row">
@@ -1728,7 +1855,7 @@ function App() {
           ) : (
             <button class="tab-title" role="tab" title={tab.title} aria-selected={tab.id === activeId} onClick={e => pick(e, tab)} onDblClick={() => setRenamingTab(tab.id)}>
               {/* The site's own mark, or its initial in a small outlined tile. */}
-              {isWork(tab) ? <WorkMark tab={tab} /> : tab.favicon ? <img class="mark" src={tab.favicon} alt="" draggable={false} onError={() => patch(tab.id, { favicon: "" })} /> : <LetterMark tab={tab} />}
+              {isWork(tab) ? <WorkMark tab={tab} /> : pull ? <span class="mark number">{pull.number}</span> : tab.favicon ? <img class="mark" src={tab.favicon} alt="" draggable={false} onError={() => patch(tab.id, { favicon: "" })} /> : <LetterMark tab={tab} />}
               {isWork(tab) ? (
                 <span class="tab-name">
                   <span class="work-name">{tab.name || tab.agent || labelOf(tab)}</span>
@@ -1736,9 +1863,10 @@ function App() {
                   <span class="work-sub">{[tab.task?.branch ?? (tab.cwd ? tab.cwd.split(/[\\/]/).pop() : null), tab.name && tab.agent, tab.url.startsWith("aer://window") ? "attached program" : !tab.loaded ? "asleep" : null].filter(Boolean).join(" · ")}</span>
                 </span>
               ) : (
-                <span class="tab-name">{labelOf(tab)}</span>
+                <span class="tab-name">{(!tab.name && pull?.title) || nameOf(tab)}</span>
               )}
-              {tab.wants ? <span class="tab-state wants" title="Wants your attention" /> : tab.busy ? <span class="tab-state busy" title="Working" /> : null}
+              {tag && <span class="tab-tag">{tag}</span>}
+              {stateOf(tab, pull && isNews(pull, pullsSeen[pull.id]))}
             </button>
           )}
           {strayed(tab) && (
@@ -1756,14 +1884,15 @@ function App() {
             <Icon d="M3 3l6 6M9 3l-6 6" />
           </button>
         </div>
-        {history && (
+        {panel && panelOf(tab, report, open)}
+        {past && (
           <div class="history" inert={!open}>
-            {history.entries
+            {history!.entries
               .map((entry, index) => ({ entry, index }))
               .slice(first)
               .reverse()
               .map(({ entry, index }) => (
-                <button key={index} class="history-item" aria-current={index === history.index ? "page" : undefined} title={entry.url} onClick={() => goToEntry(tab.id, index)}>
+                <button key={index} class="history-item" aria-current={index === history!.index ? "page" : undefined} title={entry.url} onClick={() => goToEntry(tab.id, index)}>
                   {entry.title}
                 </button>
               ))}
@@ -1772,6 +1901,34 @@ function App() {
       </div>
     );
   };
+
+  // A pull request: the tab open on it, or a row that opens one.
+  const pullRow = (pull: Pull) => {
+    const tab = tabOfPull(pull);
+    if (tab) return row(tab, pull);
+    const id = "pull:" + pull.id;
+    const open = hover?.id === id;
+    const report = pullReport(pull);
+    return (
+      <div key={id} class={"tab pull" + (open ? " open" : "")} onMouseEnter={() => enterTab(id)} onMouseLeave={leaveTab} onContextMenu={pullsMenu}>
+        <div class="tab-row">
+          <button class="tab-title" title={pull.repo + " #" + pull.number + "\n" + pull.title} onClick={() => openPull(pull)}>
+            <span class="mark number">{pull.number}</span>
+            <span class="tab-name">{pull.title}</span>
+            {isNews(pull, pullsSeen[pull.id]) ? <span class="tab-state wants" title="Wants your attention" /> : report.state === "busy" ? <span class="tab-state busy" title="Checks are running" /> : null}
+          </button>
+        </div>
+        {(open || shownHistories.current.has(id)) && <Panel of={id} report={report} open={open} onVisit={() => {}} onAct={() => handOver(pull.url)} onReply={async () => false} onJoin={() => {}} onHold={() => {}} />}
+      </div>
+    );
+  };
+  // Closed, the folder still lets out what is news, and the one being looked at.
+  const pullsShown = settings.pullsOpen ? pulls : pulls.filter(pull => isNews(pull, pullsSeen[pull.id]) || tabOfPull(pull)?.id === activeId);
+
+  // A favourite has no row to unfold; what it has to say opens under them all.
+  const favHeard = favs.find(t => t.id === hover?.id && hasPanel(sites.reportOf(t), sites.trailOf(t)));
+  const favOpen = favHeard ?? favs.find(t => t.id === lastFav.current);
+  if (favHeard) lastFav.current = favHeard.id;
 
   // A group of rows, with a line where a dragged tab would land among them.
   const group = (list: Tab[], kind: Kind, end = false) => {
@@ -2009,13 +2166,22 @@ function App() {
                 title={labelOf(tab)}
                 aria-label={labelOf(tab)}
                 onPointerDown={e => grab(e, tab)}
+                onMouseEnter={() => enterTab(tab.id)}
+                onMouseLeave={leaveTab}
                 onClick={() => !dragging.current && activate(tab.id)}
                 onContextMenu={() => tabMenu(tab)}
               >
                 {tab.favicon ? <img src={tab.favicon} alt="" width="18" height="18" draggable={false} onError={() => patch(tab.id, { favicon: "" })} /> : <LetterMark tab={tab} />}
+                {brief(sites.tagOf(tab, sites.reportOf(tab))) && <span class="fav-tag">{brief(sites.tagOf(tab, sites.reportOf(tab)))}</span>}
+                {stateOf(tab)}
               </button>
             ))}
             {favs.length === 0 && <span class="slot">Favourites</span>}
+          </div>
+        )}
+        {favOpen && hasPanel(sites.reportOf(favOpen), sites.trailOf(favOpen)) && (
+          <div class={"fav-panel tab" + (favHeard ? " open" : "")} onMouseEnter={() => clearTimeout(hoverTimer.current)} onMouseLeave={leaveTab}>
+            {panelOf(favOpen, sites.reportOf(favOpen), !!favHeard)}
           </div>
         )}
 
@@ -2071,22 +2237,33 @@ function App() {
           )}
           {(pins.length > 0 || drag) && <div class="rule" role="separator" />}
           <div class="today">
+            {pulls.length > 0 && (
+              <div class={"folder pulls" + (settings.pullsOpen ? " open" : "")}>
+                <button class="folder-row" aria-expanded={settings.pullsOpen} onClick={() => set({ pullsOpen: !settings.pullsOpen })} onContextMenu={pullsMenu}>
+                  <Icon d={settings.pullsOpen ? "M3 4.5 6 7.5l3-3" : "M4.5 3 7.5 6l-3 3"} />
+                  <span>Pull requests</span>
+                </button>
+                {pullsShown.length > 0 && <div class="folder-tabs">{pullsShown.map(pullRow)}</div>}
+              </div>
+            )}
             {/* Agents and terminals keep to a group of their own, above the pages. */}
             {today.some(isWork) && <div class="work-group">{group(today.filter(isWork), "tab")}</div>}
             {/* So are the tabs an agent opened: plainly its own, apart from the person's. */}
-            {today.some(t => t.byAgent && !isWork(t)) && (
+            {today.some(t => t.byAgent && !isWork(t) && !isPull(t)) && (
               <div class="work-group agent-tabs">
                 <span class="group-name">Agent tabs</span>
-                {group(today.filter(t => t.byAgent && !isWork(t)), "tab")}
+                {group(today.filter(t => t.byAgent && !isWork(t) && !isPull(t)), "tab")}
               </div>
             )}
-            {group(today.filter(t => !isWork(t) && !t.byAgent), "tab", true)}
+            {group(today.filter(t => !isWork(t) && !t.byAgent && !isPull(t)), "tab", true)}
           </div>
           <button class="new-tab" onClick={() => openBar("new")}>
             <Icon d="M6 2.5v7M2.5 6h7" />
             New tab
           </button>
         </div>
+
+        {settings.cards && <Live tabs={tabs} front={showing ?? (activeId ? [activeId] : [])} strip={strip} sites={sites} quietSites={settings.quietSites} go={goTo} open={openOnce} close={closeTab} press={(id, act, value) => void pressAct(id, act, value)} nameOf={tab => nameOf(tab as Tab)} say={say} menu={items => heldMenu(items)} hush={hush} />}
 
         {downloads.length > 0 && (
           <div class="downloads" aria-label="Downloads">
@@ -2169,6 +2346,12 @@ function App() {
                 ["Tabs", "tabs", [["side", "In a sidebar"], ["top", "Across the top"]]],
                 ["Sidebar on the", "side", [["left", "Left"], ["right", "Right"]]],
                 ["Address", "address", [["top", "In a bar on top"], ["sidebar", "In the sidebar"]]],
+                ...(aer.ownActions
+                  ? [
+                      ["What sites have to say, in the sidebar", "cards", [[true, "On"], [false, "Off"]]],
+                      ...(settings.cards ? [["Your pull requests, by themselves", "pulls", [[true, "On"], [false, "Off"]]]] : []),
+                    ]
+                  : []),
               ] as [string, string, [string | number | boolean, string][]][]
             ).map(([label, key, options]) => (
               <div key={key} class="setting" role="group" aria-label={label}>
@@ -2185,6 +2368,77 @@ function App() {
                 </div>
               </div>
             ))}
+            {aer.ownActions && settings.cards && (
+              <div class="setting" role="group" aria-label="Calendars">
+                <span class="setting-label">Calendars, by their private iCal address</span>
+                <div class="setting-list">
+                  {settings.calendars.map(url => (
+                    <div key={url} class="extension">
+                      {/* Whoever has the address can read the calendar, so it is not shown in full. */}
+                      <span>{hostOf(url) + " · …" + url.replace(/\/basic\.ics$/, "").slice(-4)}</span>
+                      <button title="Remove" aria-label={"Remove the calendar at " + hostOf(url)} onClick={() => set({ calendars: settings.calendars.filter(u => u !== url) })}>
+                        <Icon d="M3 3l6 6M9 3l-6 6" />
+                      </button>
+                    </div>
+                  ))}
+                  {sites.lists.calendar?.trouble && <span class="setting-note">{sites.lists.calendar.trouble}</span>}
+                  <input
+                    class="setting-field"
+                    type="password"
+                    aria-label="Address of a calendar"
+                    placeholder="Paste it, then Enter"
+                    onKeyDown={e => {
+                      const field = e.currentTarget as HTMLInputElement;
+                      const url = field.value.trim().replace(/^webcal:/i, "https:");
+                      if (e.key !== "Enter" || !url) return;
+                      e.stopPropagation();
+                      if (!/^https:\/\/\S+$/.test(url)) return say("The address of a calendar begins with https://");
+                      field.value = "";
+                      set({ calendars: [...new Set([...settings.calendars, url])] });
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+            {aer.ownActions &&
+              (
+                [
+                  ["Watched for you", (sites.lists.watching?.things ?? []).map(w => [w.url, [w.title, w.unread ?? w.now].filter(Boolean).join(" · ")]), (url: string) => aer.watchSeen(url, true), "Stop watching"],
+                  ["Cards written by an agent", (sites.lists.cards?.sites ?? []).map(site => [site, site]), (site: string) => aer.dropCard(site), "Remove"],
+                ] as [string, [string, string][], (key: string) => void, string][]
+              ).map(
+                ([label, things, drop, word]) =>
+                  things.length > 0 && (
+                    <div key={label} class="setting" role="group" aria-label={label}>
+                      <span class="setting-label">{label}</span>
+                      <div class="setting-list">
+                        {things.map(([key, name]) => (
+                          <div key={key} class="extension">
+                            <span title={name}>{name}</span>
+                            <button title={word} aria-label={word + ": " + name} onClick={() => drop(key)}>
+                              <Icon d="M3 3l6 6M9 3l-6 6" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ),
+              )}
+            {settings.quietSites.length > 0 && (
+              <div class="setting" role="group" aria-label="Quiet sites">
+                <span class="setting-label">Sites kept quiet</span>
+                <div class="setting-list">
+                  {settings.quietSites.map(host => (
+                    <div key={host} class="extension">
+                      <span>{host}</span>
+                      <button title="Let it speak" aria-label={"Let " + host + " speak again"} onClick={() => set({ quietSites: settings.quietSites.filter(h => h !== host) })}>
+                        <Icon d="M3 3l6 6M9 3l-6 6" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {savedLogins.length > 0 && (
               <div class="setting" role="group" aria-label="Saved passwords">
                 <span class="setting-label">Saved passwords</span>

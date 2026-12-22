@@ -59,6 +59,8 @@ cpSync("dist/shell", "dist/chromium", { recursive: true });
 await build({ ...common, entryPoints: ["src/main/preload.ts"], outfile: "dist/chromium/bridge.js", platform: "browser", format: "iife", alias: { electron: shim, "electron-chrome-extensions/browser-action": shim } });
 await build({ ...common, entryPoints: ["src/host/host.ts"], outfile: "dist/host.cjs", platform: "node", format: "cjs", external: ["node-pty"] });
 await build({ ...common, entryPoints: ["src/host/boot.ts"], outfile: "dist/aer-boot.cjs", platform: "node", format: "cjs", sourcemap: false });
+// The sites' own frontends, which the host puts into every page: small, and in one piece.
+await build({ ...common, entryPoints: ["src/sites/run.ts"], outfile: "dist/sites.js", platform: "browser", format: "iife", minify: true, sourcemap: false });
 cpSync("src/chromium/page-bridge.js", "dist/chromium/page-bridge.js");
 writeFileSync("dist/chromium/terminal.html", readFileSync("src/shell/terminal.html", "utf8").replace('<script src="terminal.js">', '<script src="page-bridge.js"></script><script src="terminal.js">'));
 writeFileSync("dist/chromium/diff.html", readFileSync("src/shell/diff.html", "utf8").replace("<script>", '<script src="page-bridge.js"></script><script>'));

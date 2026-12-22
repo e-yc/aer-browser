@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_UI_VIEWS_FRAME_AER_AER_SHELL_UI_H_
 
 #include "base/files/file_path.h"
+#include "chrome/browser/ui/views/frame/aer/aer_window.h"
 #include "content/public/browser/web_ui_controller.h"
 #include "content/public/browser/webui_config.h"
 
@@ -13,10 +14,6 @@ namespace aer {
 
 inline constexpr char kShellHost[] = "aer";
 inline constexpr char kShellURL[] = "chrome://aer/index.html";
-
-// Whether this window's interface is the Aer shell. Off with --aer-off, which
-// leaves the stock Chromium interface for comparison.
-bool Enabled();
 
 // The folder the shell's files are read from: --aer-shell=<dir>, or the
 // "aer" folder beside the executable.

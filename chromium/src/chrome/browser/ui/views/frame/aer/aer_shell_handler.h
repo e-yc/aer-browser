@@ -76,6 +76,9 @@ class ShellHandler : public content::WebUIMessageHandler,
 
   void Emit(const std::string& channel, base::Value payload);
 
+  // The page floating over the active one, if there is one.
+  content::WebContents* Peek();
+
   // A right-click on one of this window's pages.
   bool PageMenu(content::WebContents* contents,
                 const content::ContextMenuParams& params);

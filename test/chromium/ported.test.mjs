@@ -117,7 +117,7 @@ test("a login used on a site is offered to be kept, and settings lists it and ca
 test("making a page larger says how large in the top bar", async t => {
   await aer.shell.eval(`(window.__notes = [], aer.onNote(n => __notes.push(n)), 0)`);
   // Ctrl and the plus key, as the keyboard sends them.
-  if (!aer.pressWithCtrl(0xbb)) return t.skip("the test window could not be brought to the front");
+  if (!(await aer.pressWithCtrl("="))) return t.skip("the test window could not be brought to the front");
   await until("the size in the top bar", async () => (await aer.shell.eval("__notes")).includes("110%"));
   up();
 });

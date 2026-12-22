@@ -9,7 +9,7 @@ declare const chrome: { send: (name: string, args: unknown[]) => void };
 type Listener = (event: unknown, payload: any) => void;
 const waiting = new Map<number, { channel: string; done: (value: any) => void }>();
 const LISTS = new Set(["agents:list", "logins:list", "logins:remove", "extensions:list", "extensions:remove", "windows:list", "history:search", "history:recent"]);
-const HOSTED = /^(agent:|term:|task:|arc:|boost:|update:|agents:list$|folder:pick$|mcp:connect$|favicon:fetch$)/;
+const HOSTED = /^(agent:|term:|task:|arc:|boost:|update:|site:|agents:list$|folder:pick$|mcp:connect$|favicon:fetch$)/;
 // Where the last right-click on a page was, for hiding the element there.
 let menuAt = { id: "", x: 0, y: 0 };
 const listeners = new Map<string, Set<Listener>>();
@@ -21,7 +21,16 @@ const tabOf = new Map<string, string>();
 const agentTargets = new Set<string>();
 // The tab in front, as the shell last said; the host is told which page that is.
 let frontTab: string | null = null;
-const tellHost = (channel: string, payload: unknown) => ((window as any).aerHost as ((message: string) => void) | undefined)?.(JSON.stringify({ id: 0, channel, payload }));
+// The host may take a moment to be there. What it was told before then is kept
+// for it, the last word on each matter.
+const unheard = new Map<string, unknown>();
+const tellHost = (channel: string, payload: unknown) => {
+  const host = (window as any).aerHost as ((message: string) => void) | undefined;
+  if (host) host(JSON.stringify({ id: 0, channel, payload }));
+  else unheard.set(channel, payload);
+};
+// What sites said of tabs the browser has not yet named to the shell.
+const early = new Map<string, any>();
 
 const deliver = (channel: string, payload: any) => {
   for (const listener of listeners.get(channel) ?? []) listener(null, payload);
@@ -65,6 +74,11 @@ let tintTurn = 0;
     // list give an empty one.
     call?.done(value === null && LISTS.has(call.channel) ? [] : value);
   },
+  /** The host is there, and is told what it missed. */
+  hosted() {
+    for (const [channel, payload] of unheard) tellHost(channel, payload);
+    unheard.clear();
+  },
   // For the host: which of the shell's tabs a browser tab is.
   tabOf: (target: string) => tabOf.get(target) ?? null,
   emit(channel: string, payload: any) {
@@ -74,6 +88,15 @@ let tintTurn = 0;
       targetOf.set(payload.id, payload.target);
       tabOf.set(payload.target, payload.id);
       if (channel === "tab:adopted" && agentTargets.has(payload.target)) payload = { ...payload, agent: true };
+      const said = early.get(payload.target);
+      if (said) queueMicrotask(() => deliver("site:update", { id: tabOf.get(said.target), report: said.report }));
+      early.delete(payload.target);
+    }
+    if (channel === "site:update" || channel === "card:picture") {
+      const { target, ...rest } = payload;
+      const id = tabOf.get(target);
+      if (!id) return void (channel === "site:update" && (payload.report ? early.set(target, payload) : early.delete(target)));
+      payload = { id, ...rest };
     }
     if (channel === "page:picture") {
       const turn = ++tintTurn;
@@ -99,7 +122,9 @@ const post = (id: number, channel: string, payload: unknown) => {
   }
   if (HOSTED.test(channel)) {
     const host = (window as any).aerHost as ((message: string) => void) | undefined;
-    if (!host) return void (id && queueMicrotask(() => (window as any).aerBridge.reply(id, null)));
+    if (channel === "site:act") payload = { ...(payload as object), target: targetOf.get((payload as { id: string }).id) ?? "" };
+    if (channel === "site:look") payload = (payload && targetOf.get(payload as string)) ?? null;
+    if (!host) return void (id ? queueMicrotask(() => (window as any).aerBridge.reply(id, null)) : unheard.set(channel, payload === undefined ? null : payload));
     if (channel === "agent:send") payload = { ...(payload as object), target: targetOf.get((payload as { tab: string }).tab) ?? null };
     return host(JSON.stringify({ id, channel, payload: payload === undefined ? null : payload }));
   }
@@ -111,6 +136,7 @@ const post = (id: number, channel: string, payload: unknown) => {
   }
   if (channel === "page:companion") tellHost("host:beside", targetOf.get((payload as { id?: string } | null)?.id ?? "") ?? null);
   if (channel === "settings:set") tellHost("host:settings", payload);
+  if (channel === "history:clear") tellHost("host:forget", null);
   if (channel === "sidebar:mode") tellHost("host:sidebar", payload);
   if (channel === "page:bounds") tellHost("host:bounds", payload);
   if (channel === "page:hide" || channel === "page:thaw") tellHost("host:hidden", channel === "page:hide");

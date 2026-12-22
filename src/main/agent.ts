@@ -17,6 +17,8 @@ export interface AgentHost {
   // Puts a question to the person and waits for the answer.
   ask(task: string, id: string, kind: "confirm" | "question", text: string): Promise<string>;
   emit(event: AgentEvent): void;
+  // Whether this engine draws cards for sites. The Electron one does not.
+  cards?: boolean;
 }
 
 const MODEL = "claude-opus-5-5";
@@ -45,6 +47,11 @@ const TOOLS: Anthropic.Tool[] = [
     description: "Keep a short note for future conversations, or change or remove one. Use it when the person tells you something lasting about themselves or how they want things done, or asks you to remember or forget something. Never keep passwords, card numbers or other secrets. Writing to an existing name replaces that note; empty text removes it.",
     input_schema: { type: "object", properties: { name: { type: "string", description: "A short name in plain words, such as travel-preferences." }, text: { type: "string", description: "The note, in markdown. Empty to remove it." } }, required: ["name", "text"] },
   },
+  {
+    name: "site_card",
+    description: "Write a small frontend for a site, which Aer then shows in the sidebar beside that site's tabs: a word on the tab, a panel under it, buttons that work the page. Use it when the person asks for a card, a widget or to keep an eye on something in a site. Call it with action help first; that explains how a card is written. Then try the code on an open tab until its report is right, and save it. Saving asks the person.",
+    input_schema: { type: "object", properties: { action: { type: "string", enum: ["help", "show", "try", "save", "remove"] }, tab: { type: "string", description: "A tab at the site, from list_tabs or open_tab. Not needed for help." }, code: { type: "string", description: "The card, for try and save." } }, required: ["action"] },
+  },
   { name: "ask_user", description: "Ask the person a question when you cannot go on without their answer, such as a choice only they can make or a sign-in code.", input_schema: { type: "object", properties: { question: { type: "string" } }, required: ["question"] } },
 ];
 
@@ -59,6 +66,7 @@ const ENGINE_TOOL: Record<string, string> = {
   navigate: "aer_navigate",
   close_tab: "aer_close",
   remember: "aer_remember",
+  site_card: "aer_card",
 };
 
 const host = (address: string) => {
@@ -84,6 +92,7 @@ export function labelOf(tool: string, input: Record<string, unknown>): string {
   if (tool === "inspect") return "Inspecting the page";
   if (tool === "confirm_with_user") return "Asking to confirm";
   if (tool === "ask_user") return "Asking";
+  if (tool === "site_card") return { help: "Reading how cards are written", show: "Looking at the card", try: "Trying the card", save: "Offering the card", remove: "Removing the card" }[text("action")] ?? "Working on a card";
   if (tool === "remember") return text("text").trim() ? "Remembering " + text("name") : "Forgetting " + text("name");
   return tool;
 }
@@ -169,7 +178,7 @@ export class AgentTask {
           model: MODEL,
           max_tokens: 16000,
           system: brief,
-          tools: TOOLS,
+          tools: this.host.cards ? TOOLS : TOOLS.filter(t => t.name !== "site_card"),
           messages: this.messages,
           output_config: { effort: DEPTH[options.effort] },
           cache_control: { type: "ephemeral" },
@@ -225,7 +234,8 @@ export class AgentTask {
       if (!engine) throw new Error("there is no tool named " + call.name);
       // The engine calls a tab "id"; the model is told "tab".
       const { tab: id, ...rest } = input;
-      const result = await this.host.run(engine, id === undefined ? rest : { ...rest, id });
+      // A tool can wait on the person, and Stop should not have to.
+      const result = await Promise.race([this.host.run(engine, id === undefined ? rest : { ...rest, id }), new Promise<never>((_, fail) => signal.addEventListener("abort", () => fail(new Error("stopped")), { once: true }))]);
       done("done");
       const picture = result && typeof result === "object" ? (result as { png?: string; note?: string }) : null;
       if (picture?.png) {

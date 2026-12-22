@@ -60,14 +60,51 @@ Press Ctrl+E (Command+E on a Mac). It runs on Claude Code if that is installed a
 
 Other coding agents can drive Aer too: `aer` on the PATH of Aer's terminals, and an MCP server that Settings can connect to Claude Code.
 
+## Cards in the sidebar
+
+On the Chromium build Aer reads the sites you have open and puts what matters in the sidebar, with buttons that press the page's own. A tab's row carries a word or a ring, and opens while the pointer rests on it. What will not wait stands at the foot of the sidebar.
+
+- **Playing and calls**: what plays, with its buttons; a call, with its time, microphone and camera, and a live picture of it.
+- **Assistants**: ChatGPT, Claude, Gemini and eleven more. A ring while an answer is written, its last words, Stop, and a box to reply in.
+- **Work**: your open pull requests, which come by themselves; GitHub Actions; unread mail, and the codes that came by it; your next meeting, with the way in.
+- **Shopping**: a price and whether it fell, the cart of a shop that offers to tell, parcels, auctions. **Watch** has Aer look again with no tab open.
+- **Reading**: search results to step through, a long page's contents, a recipe's steps, news told as it happens.
+- **Under way**: flights, scores, quotes, weather, schoolwork, waiting rooms, whether a service is down.
+
+For any other site, right-click its tab and choose **Make a card for this site…**: the agent writes one, and it stays only if you press Keep.
+
+What a card reads stays on your computer. Pages of banks, health and signing in are not read, except for whether they ask for a code. A tab's menu can keep one site quiet, and Settings turns all of it off.
+
+A video or small page that floats over other windows opens where you last had one of the same site.
+
 ## What differs on macOS
 
 - Attaching another program's window to a tab is Windows only.
 - Shortcuts use Command. History is Command+Y, back and forward are Command+[ and Command+].
+- In the Chromium build a terminal is Control+`, as Command+` is the system's own.
 
 ## Layout
 
 - `src/main` — the engine (Electron main process), the agent, the MCP server and the `aer` command.
 - `src/shell` — the window's interface (Preact).
-- `src/chromium`, `src/host` — the same shell hosted inside a Chromium fork, in progress. The fork itself is not in this repository.
+- `src/chromium`, `src/host` — the same shell hosted inside a Chromium fork, in progress.
+- `src/sites` — the cards' half that runs in the sites' own pages: one reader for each kind of site.
+- `chromium` — Aer's part of the fork: its own C++, the patch to Chromium's files, and what builds and ships it. Chromium itself is not in this repository.
 - `test/chromium` — tests for the Chromium build.
+
+## The Chromium build
+
+`chromium/BASE` names the Chromium commit Aer's changes are for.
+
+- **Windows**: in a checkout of that commit, `node chromium/import.mjs [path to chromium/src]` puts Aer's changes in, and `node chromium/export.mjs` brings back what was changed there. Each carries only what was changed on its own side since the two last agreed. Where the same file was changed on both, they stop, touch nothing, and say how to have git merge the two. Compile with `autoninja -C out/Aer chrome`.
+- **macOS**: `sh chromium/mac-build.sh` fetches Chromium, puts the changes in and compiles. It needs about 100 GB and, the first time, several hours.
+
+Then `npm run package:fork` makes the app, in `release/fork`.
+
+## Tests
+
+- `npm run test:sites`, `npm run test:carry` and `npm run test:terminal-activity` need no browser.
+- `npm run test:chromium` drives a build of the fork; `AER_CHROME` says where that is.
+- `npm run test:stand-in` is for a Mac without a build. The real host and shell run against ordinary Chrome, which has to be installed, and what needs the fork itself is skipped.
+
+Run `node build.mjs` before the last two.

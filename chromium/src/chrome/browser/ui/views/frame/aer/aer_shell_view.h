@@ -39,6 +39,9 @@ class ShellView : public views::WebView, public ShellHost {
 
   const PagePlace* place() const { return &place_; }
 
+  // Which page has the whole window, if one does.
+  Whole WholePage() const;
+
   // Whether the point, in this view's coordinates, is somewhere the shell
   // marked as a handle for moving the window, and is not covered by the page.
   bool IsPositionInWindowCaption(const gfx::Point& point) const;
@@ -78,6 +81,8 @@ class ShellView : public views::WebView, public ShellHost {
                            const input::NativeWebKeyboardEvent& event) override;
   bool HandleContextMenu(content::RenderFrameHost& render_frame_host,
                          const content::ContextMenuParams& params) override;
+  blink::mojom::DisplayMode GetDisplayMode(
+      const content::WebContents* contents) override;
 
  private:
   void Revive();

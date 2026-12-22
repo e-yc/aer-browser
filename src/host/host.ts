@@ -18,6 +18,8 @@ import { ClaudeCodeTask } from "../main/claude-code";
 import { recall, remember } from "../main/memory";
 import { TerminalActivity } from "../main/terminal-activity";
 import * as pty from "node-pty";
+import { GUIDE } from "./card-guide";
+import { siteLayer } from "./sites";
 import { type Build, confirmStarted, dataDir, fetchUpdate, readJson } from "./update";
 import { launcherName, writeLauncher, arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, ZAP_JS, PIP_OUT, PIP_BACK } from "../main/work";
 
@@ -100,7 +102,7 @@ listeners.add((method, params) => {
     pages.set(page.target, page);
     if (page.url.startsWith("chrome://aer/index.html")) void adoptShell(page);
     bindTerminal(page);
-    void boostPage(page);
+    void dress(page);
   }
   if (method === "Target.targetInfoChanged") {
     const page = pages.get(params.targetInfo.targetId);
@@ -113,10 +115,24 @@ listeners.add((method, params) => {
       if (page.session === params.sessionId) {
         pages.delete(id);
         endShell(id);
+        sites.gone(id);
       }
     if (shell?.session === params.sessionId) shell = null;
   }
 });
+
+const agentTabs = new Set<string>(); // the tabs agents may reach, by target
+
+// What Aer puts into a page of the web: the person's boost, and the site's own
+// frontend. Unless the page is watched the browser gives them to the first
+// document only, and has forgotten them by the next.
+async function dress(page: Page) {
+  if (page.url.startsWith("chrome://aer/")) return;
+  if (agentTabs.has(page.target)) void drive(page);
+  await cdp("Page.enable", {}, page.session).catch(() => {});
+  void boostPage(page);
+  void sites.begin(page);
+}
 
 const evaluate = async (page: Page, expression: string) => {
   const done = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, page.session);
@@ -130,6 +146,9 @@ async function adoptShell(page: Page) {
   shell = page;
   await cdp("Runtime.enable", {}, page.session);
   await cdp("Runtime.addBinding", { name: "aerHost" }, page.session);
+  // What the shell had to say before there was anyone to hear it.
+  await evaluate(page, "window.aerBridge?.hosted?.()").catch(() => {});
+  sites.all();
   watchForUpdates();
 }
 
@@ -152,6 +171,11 @@ function watchForUpdates() {
 }
 
 const tellShell = (channel: string, payload: unknown) => shell && void evaluate(shell, `window.aerBridge && aerBridge.emit(${JSON.stringify(channel)}, ${JSON.stringify(payload ?? null)})`).catch(() => {});
+
+// ---- the sites' own frontends, drawn by the shell as cards and panels
+
+const frontends = path.join(__dirname, "sites.js");
+const sites = siteLayer({ cdp, listeners, pages, front: () => front, beside: () => beside, tell: tellShell, data, program: fs.existsSync(frontends) ? fs.readFileSync(frontends, "utf8") : "" });
 
 listeners.add(async (method, params, session) => {
   if (method !== "Runtime.bindingCalled" || params.name !== "aerHost") return;
@@ -193,7 +217,9 @@ const boostScript = () => `(() => {
     }
     style.textContent = css;
   };
-  put();
+  // This runs before the page has anything in it, so it waits for the first element.
+  if (document.documentElement) put();
+  else new MutationObserver((_, watcher) => document.documentElement && (watcher.disconnect(), put())).observe(document, { childList: true });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", put);
 })()`;
 const boostIds = new Map<string, string>(); // by session, the script each page starts with
@@ -265,7 +291,10 @@ async function fromTerminal(page: Page, channel: string, payload: any) {
   made.onData(text => {
     if (shells.get(page.target) !== made) return;
     void evaluate(page, `aerTermIn("data", ${JSON.stringify(text)})`).catch(() => {});
-    terminalOutput.set(page.target, ((terminalOutput.get(page.target) ?? "") + text).slice(-60000));
+    const said = ((terminalOutput.get(page.target) ?? "") + text).slice(-60000);
+    terminalOutput.set(page.target, said);
+    // A link may arrive in pieces, so a little of what came before is looked at with it.
+    sites.mention(plain(said.slice(-text.length - 300)));
     working.output();
   });
   made.onExit(() => {
@@ -294,7 +323,23 @@ const findAgents = () =>
 
 // ---- the agent
 
-const agentTabs = new Set<string>(); // the tabs agents may reach, by target
+// A page can ask whether something other than a person is at the wheel. While
+// an agent acts in a tab the answer there is yes, and for a while after, as it
+// may only be thinking; in the person's own tabs it is no.
+const driven = new Map<string, NodeJS.Timeout>(); // by session
+async function drive(page: Page) {
+  clearTimeout(driven.get(page.session));
+  const fresh = !driven.has(page.session);
+  driven.set(
+    page.session,
+    setTimeout(() => {
+      driven.delete(page.session);
+      void cdp("Emulation.setAutomationOverride", { enabled: false }, page.session).catch(() => {});
+    }, 600_000).unref(),
+  );
+  if (fresh) await cdp("Emulation.setAutomationOverride", { enabled: true }, page.session).catch(() => {});
+  await sites.touched(page.target);
+}
 const settle = async (page: Page) => {
   for (let i = 0; i < 60; i++) {
     if ((await evaluate(page, "document.readyState").catch(() => "")) === "complete") {
@@ -322,6 +367,24 @@ async function tool(command: string, args: Record<string, unknown>): Promise<unk
     if (command === "aer_ask") return answer || "(no answer)";
     return answer === "yes" ? "Approved. Go ahead." : "Declined. Do not take this action.";
   }
+  if (command === "aer_card") {
+    const action = text("action");
+    if (action === "help") return GUIDE;
+    const page = agentTabs.has(text("id")) ? pages.get(text("id")) : undefined;
+    if (!page || !/^https?:/.test(page.url)) throw new Error("no page you can reach has the id " + text("id") + "; see aer_list");
+    const site = new URL(page.url).hostname.replace(/^www\./, "");
+    if (action === "show") return { site, code: sites.codeOf(site), report: sites.reportOf(page.target) };
+    if (action === "remove") return (await sites.drop(site)) ? "The card for " + site + " is gone." : "There is no card of yours for " + site + ".";
+    if (!text("code").trim()) throw new Error("give the card's code");
+    const tried = await sites.tryOut(page.target, text("code"));
+    if (action === "try") return tried;
+    if (action !== "save") throw new Error("action is help, show, try, save or remove");
+    if (tried.trouble) throw new Error("it does not run yet: " + tried.trouble);
+    // Whatever wrote it, and whatever it was allowed to do without asking, a
+    // program that stays is the person's to accept, in Aer's own sidebar.
+    const kept = await sites.offer(page.target, site, text("code"));
+    return kept ? "The person kept it. It now runs on every page of " + site + "." : kept === null ? "The person has not answered, so it was not kept." : "The person did not keep it.";
+  }
   if (command === "aer_list") return [...[...agentTabs].filter(id => pages.has(id)).map(id => describe(pages.get(id)!)), ...[...shells.keys()].filter(id => pages.has(id)).map(id => ({ id, kind: "terminal", title: pages.get(id)!.title }))];
   if (command === "aer_open_page") {
     const { targetId } = await cdp("Target.createTarget", { url: toUrl(text("url")), background: true });
@@ -329,6 +392,7 @@ async function tool(command: string, args: Record<string, unknown>): Promise<unk
     for (let i = 0; i < 40 && !pages.has(targetId); i++) await new Promise(r => setTimeout(r, 100));
     const page = pages.get(targetId);
     if (!page) throw new Error("the tab did not open");
+    await drive(page);
     // The shell hears of the tab from the browser; this tells it whose it is.
     tellShell("tab:agent", targetId);
     // A new tab is blank, and "loaded", for a moment before it sets off.
@@ -352,6 +416,8 @@ async function tool(command: string, args: Record<string, unknown>): Promise<unk
   const page = agentTabs.has(text("id")) || running ? pages.get(text("id")) : undefined;
   if (!page) throw new Error("nothing you can reach has the id " + text("id") + "; see aer_list");
   if (command === "aer_read") return String(await evaluate(page, "document.body ? document.body.innerText : ''")).slice(0, 60000);
+  // Looking on is not driving; all the rest is.
+  if (command !== "aer_screenshot" && !running) await drive(page);
   if (command === "aer_eval") return evaluate(page, text("code"));
   if (command === "aer_screenshot") return { png: (await cdp("Page.captureScreenshot", { format: "png" }, page.session)).data };
   if (command === "aer_navigate") {
@@ -481,7 +547,7 @@ const launcher = path.join(data, launcherName("aer-mcp"));
 server.listen(0, "127.0.0.1", () => {
   address = "http://127.0.0.1:" + (server.address() as { port: number }).port;
   const link = path.join(data, "agent.json");
-  fs.writeFileSync(link, JSON.stringify({ address, token }));
+  fs.writeFileSync(link, JSON.stringify({ address, token, cards: true }));
   writeLauncher(data, "aer-mcp", process.execPath, path.join(__dirname, "aer-mcp.cjs"), [link], false);
   writeLauncher(data, "aer", process.execPath, path.join(__dirname, "aer-cli.cjs"), [], false);
 });
@@ -496,6 +562,7 @@ function nowInFront(target: string | null) {
   const left = front;
   front = target;
   if (left === target) return;
+  sites.fronted(target);
   const back = target ? pages.get(target) : undefined;
   if (back && /^https?:/.test(back.url)) void asPerson(back, PIP_BACK);
   // A moment, so a tab that only moved to the other half of a split stays put.
@@ -533,7 +600,9 @@ function pictureFront() {
 }
 listeners.add((method, params, session) => {
   if (method !== "Page.screencastFrame" || !session) return;
-  if (pictured?.session === session) tellShell("page:picture", { w: pageSize.width, h: pageSize.height, image: "data:image/jpeg;base64," + params.data });
+  // The picture on a card is asked for, and answered, by the site layer.
+  if (pictured?.session !== session) return;
+  tellShell("page:picture", { w: pageSize.width, h: pageSize.height, image: "data:image/jpeg;base64," + params.data });
   setTimeout(() => void cdp("Page.screencastFrameAck", { sessionId: params.sessionId }, session).catch(() => {}), PICTURE_GAP_MS);
 });
 
@@ -543,8 +612,17 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   if (channel === "host:bounds") return void ((pageSize = { width: Math.round(payload?.width ?? 0), height: Math.round(payload?.height ?? 0) }), pictureFront());
   if (channel === "host:hidden") return void ((pageHidden = !!payload), pictureFront());
   if (channel === "host:active") return void (nowInFront(typeof payload === "string" ? payload : null), pictureFront());
-  if (channel === "host:beside") return void (beside = typeof payload === "string" ? payload : null);
+  if (channel === "host:beside") return void ((beside = typeof payload === "string" ? payload : null), sites.fronted(beside));
   if (channel === "host:settings") return void (floats = payload?.pip !== false);
+  if (channel === "host:forget") return void sites.forget();
+  if (channel === "site:list") return void sites.all();
+  if (channel === "site:act") return sites.act(String(payload.target), String(payload.act), String(payload.value ?? ""));
+  if (channel === "site:look") return void sites.look(typeof payload === "string" ? payload : null);
+  if (channel === "site:refresh") return void sites.refresh(String(payload));
+  if (channel === "site:settings") return void sites.set(payload ?? {});
+  if (channel === "site:watched") return void sites.watched(String(payload?.url), payload?.stop === true);
+  if (channel === "site:answer") return void sites.answer(String(payload?.id), payload?.keep === true);
+  if (channel === "site:drop") return void sites.drop(String(payload));
   if (channel === "agents:list") return findAgents();
   if (channel === "boost:get") return boosts[String(payload)] ?? "";
   if (channel === "boost:set") return void setBoost(String(payload.host), String(payload.css ?? ""));
@@ -603,7 +681,7 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
       running =
         using === "claude-code"
           ? new ClaudeCodeTask(task, { dir: path.join(data, "agent", task), launcher, address, token, emit })
-          : new AgentTask(task, makeClient(key, process.env.AER_AGENT_URL), { run: tool, ask: (_task, id, kind, text) => ask(task, id, kind, text), emit });
+          : new AgentTask(task, makeClient(key, process.env.AER_AGENT_URL), { run: tool, cards: true, ask: (_task, id, kind, text) => ask(task, id, kind, text), emit });
       tasks.set(task, running);
     }
     if (confirm) unasked.delete(task);
@@ -720,7 +798,7 @@ if (process.env.AER_HOST_TEST_TERM) {
     const [target] = [...shells.keys()];
     if (!target) console.log("AER_HOST_TERM no shell started; pages:", [...pages.values()].map(p => p.url).join(" | "));
     else {
-      await tool("aer_type", { id: target, text: "echo host-says-$(6*7)" });
+      await tool("aer_type", { id: target, text: "echo host-says-$((6*7))" });
       await tool("aer_key", { id: target, keys: "enter" });
       await wait(2500);
       console.log("AER_HOST_TERM read", JSON.stringify(String(await tool("aer_read", { id: target })).slice(-160)));
@@ -748,6 +826,7 @@ if (process.env.AER_HOST_TEST_TERM) {
     await wait(3000);
     const review = [...pages.values()].find(p => p.url.startsWith(REVIEW));
     console.log("AER_HOST_TERM reviewpage", review ? JSON.stringify(String(await evaluate(review, "document.body.innerText")).trim().slice(0, 80)) : "did not open");
+    for (const folder of [repo, repo + "-tasks"]) fs.rmSync(folder, { recursive: true, force: true });
     await cdp("Browser.close").catch(() => {});
   })();
 }
