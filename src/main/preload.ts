@@ -115,6 +115,8 @@ contextBridge.exposeInMainWorld("aer", {
   // The browser forgets it between runs, so it is told at the start.
   setFloating: (places: Record<string, unknown>[]) => ipcRenderer.send("floating:set", places),
   onFloating: on("floating:place"),
+  // What a page lies on, which shows where a video has been lifted out of it, and whether it has a corner to be lifted by.
+  setPaper: (paper: { ground: string; dark: boolean; corner: boolean }) => ipcRenderer.send("hole:paper", paper),
   // What each site's own frontend has to say, and what can be pressed there.
   // Told by the host program, which only the Chromium build has.
   onSite: on("site:update"),

@@ -9,7 +9,7 @@ declare const chrome: { send: (name: string, args: unknown[]) => void };
 type Listener = (event: unknown, payload: any) => void;
 const waiting = new Map<number, { channel: string; done: (value: any) => void }>();
 const LISTS = new Set(["agents:list", "logins:list", "logins:remove", "extensions:list", "extensions:remove", "windows:list", "history:search", "history:recent"]);
-const HOSTED = /^(agent:|term:|task:|arc:|boost:|update:|site:|agents:list$|folder:pick$|mcp:connect$|favicon:fetch$)/;
+const HOSTED = /^(agent:|term:|task:|arc:|boost:|update:|site:|hole:|agents:list$|folder:pick$|mcp:connect$|favicon:fetch$)/;
 // Where the last right-click on a page was, for hiding the element there.
 let menuAt = { id: "", x: 0, y: 0 };
 const listeners = new Map<string, Set<Listener>>();
@@ -19,6 +19,8 @@ let next = 1;
 const targetOf = new Map<string, string>();
 const tabOf = new Map<string, string>();
 const agentTargets = new Set<string>();
+// The tabs that have a video out of their page, which the host is told of.
+const floating = new Set<string>();
 // The tab in front, as the shell last said; the host is told which page that is.
 let frontTab: string | null = null;
 // The host may take a moment to be there. What it was told before then is kept
@@ -91,6 +93,14 @@ let tintTurn = 0;
       const said = early.get(payload.target);
       if (said) queueMicrotask(() => deliver("site:update", { id: tabOf.get(said.target), report: said.report }));
       early.delete(payload.target);
+    }
+    if (channel === "media:update") {
+      const target = targetOf.get(payload.id);
+      if (!payload.media?.floating) floating.delete(payload.id);
+      else if (target && !floating.has(payload.id)) {
+        floating.add(payload.id);
+        tellHost("host:floating", target);
+      }
     }
     if (channel === "site:update" || channel === "card:picture") {
       const { target, ...rest } = payload;

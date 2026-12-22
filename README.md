@@ -75,7 +75,11 @@ For any other site, right-click its tab and choose **Make a card for this site�
 
 What a card reads stays on your computer. Pages of banks, health and signing in are not read, except for whether they ask for a code. A tab's menu can keep one site quiet, and Settings turns all of it off.
 
-A video or small page that floats over other windows opens where you last had one of the same site.
+## Video outside its page
+
+On the Chromium build a video shows a corner while the pointer moves over it. Press it, and the video is lifted out of its page and floats over everything else. Where it was there is a hole, with Aer showing through, and a button that puts it back.
+
+What you lift out yourself stays out, whichever tab you go to. What followed you out of its tab comes home when you do. A floating video, or a small window of a site's own, opens where you last had one of the same site.
 
 ## What differs on macOS
 
@@ -88,7 +92,7 @@ A video or small page that floats over other windows opens where you last had on
 - `src/main` — the engine (Electron main process), the agent, the MCP server and the `aer` command.
 - `src/shell` — the window's interface (Preact).
 - `src/chromium`, `src/host` — the same shell hosted inside a Chromium fork, in progress.
-- `src/sites` — the cards' half that runs in the sites' own pages: one reader for each kind of site.
+- `src/sites` — the cards' half that runs in the sites' own pages: one reader for each kind of site. And the hole a lifted video leaves.
 - `chromium` — Aer's part of the fork: its own C++, the patch to Chromium's files, and what builds and ships it. Chromium itself is not in this repository.
 - `test/chromium` — tests for the Chromium build.
 

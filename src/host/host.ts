@@ -20,8 +20,9 @@ import { TerminalActivity } from "../main/terminal-activity";
 import * as pty from "node-pty";
 import { GUIDE } from "./card-guide";
 import { siteLayer } from "./sites";
+import { holeLayer } from "./hole";
 import { type Build, confirmStarted, dataDir, fetchUpdate, readJson } from "./update";
-import { launcherName, writeLauncher, arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, ZAP_JS, PIP_OUT, PIP_BACK } from "../main/work";
+import { launcherName, writeLauncher, arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, ZAP_JS } from "../main/work";
 
 const WINDOWS = process.platform === "win32";
 const MAC = process.platform === "darwin";
@@ -116,6 +117,7 @@ listeners.add((method, params) => {
         pages.delete(id);
         endShell(id);
         sites.gone(id);
+        holes.gone(id);
       }
     if (shell?.session === params.sessionId) shell = null;
   }
@@ -131,7 +133,7 @@ async function dress(page: Page) {
   if (agentTabs.has(page.target)) void drive(page);
   await cdp("Page.enable", {}, page.session).catch(() => {});
   void boostPage(page);
-  void sites.begin(page);
+  void sites.begin(page).then(() => holes.begin(page)).catch(() => {});
 }
 
 const evaluate = async (page: Page, expression: string) => {
@@ -175,7 +177,9 @@ const tellShell = (channel: string, payload: unknown) => shell && void evaluate(
 // ---- the sites' own frontends, drawn by the shell as cards and panels
 
 const frontends = path.join(__dirname, "sites.js");
-const sites = siteLayer({ cdp, listeners, pages, front: () => front, beside: () => beside, tell: tellShell, data, program: fs.existsSync(frontends) ? fs.readFileSync(frontends, "utf8") : "" });
+const program = fs.existsSync(frontends) ? fs.readFileSync(frontends, "utf8") : "";
+const sites = siteLayer({ cdp, listeners, pages, front: () => front, beside: () => beside, tell: tellShell, data, program });
+const holes = holeLayer({ cdp, listeners, pages, program });
 
 listeners.add(async (method, params, session) => {
   if (method !== "Runtime.bindingCalled" || params.name !== "aerHost") return;
@@ -557,18 +561,17 @@ server.listen(0, "127.0.0.1", () => {
 let front: string | null = null;
 let beside: string | null = null;
 let floats = true;
-const asPerson = (page: Page, expression: string) => cdp("Runtime.evaluate", { expression, userGesture: true, awaitPromise: false }, page.session).catch(() => {});
 function nowInFront(target: string | null) {
   const left = front;
   front = target;
   if (left === target) return;
   sites.fronted(target);
   const back = target ? pages.get(target) : undefined;
-  if (back && /^https?:/.test(back.url)) void asPerson(back, PIP_BACK);
+  if (back && /^https?:/.test(back.url)) void holes.home(back).catch(() => {});
   // A moment, so a tab that only moved to the other half of a split stays put.
   setTimeout(() => {
     const page = left ? pages.get(left) : undefined;
-    if (page && floats && left !== front && left !== beside && /^https?:/.test(page.url)) void asPerson(page, PIP_OUT);
+    if (page && floats && left !== front && left !== beside && /^https?:/.test(page.url)) void holes.leave(page).catch(() => {});
   }, 150);
 }
 
@@ -614,6 +617,11 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   if (channel === "host:active") return void (nowInFront(typeof payload === "string" ? payload : null), pictureFront());
   if (channel === "host:beside") return void ((beside = typeof payload === "string" ? payload : null), sites.fronted(beside));
   if (channel === "host:settings") return void (floats = payload?.pip !== false);
+  if (channel === "host:floating") {
+    const page = pages.get(String(payload));
+    return void (page && holes.out(page).catch(() => {}));
+  }
+  if (channel === "hole:paper") return void holes.paper({ ground: String(payload?.ground), dark: payload?.dark === true, corner: payload?.corner !== false });
   if (channel === "host:forget") return void sites.forget();
   if (channel === "site:list") return void sites.all();
   if (channel === "site:act") return sites.act(String(payload.target), String(payload.act), String(payload.value ?? ""));

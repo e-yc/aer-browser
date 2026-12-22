@@ -52,7 +52,7 @@ type Archived = { url: string; title: string; at: number };
 // The layout: tabs in a sidebar or across the top, the sidebar on either
 // side, and the address in a bar of its own or at the head of the sidebar.
 type Settings = {
-  search: "google" | "duckduckgo" | "bing" | "kagi"; archiveHours: number; pip: boolean; glance: boolean; block: boolean; little: boolean; sidebarWidth: number; tabs: "side" | "top"; side: "left" | "right"; address: "top" | "sidebar";
+  search: "google" | "duckduckgo" | "bing" | "kagi"; archiveHours: number; pip: boolean; corner: boolean; glance: boolean; block: boolean; little: boolean; sidebarWidth: number; tabs: "side" | "top"; side: "left" | "right"; address: "top" | "sidebar";
   cards: boolean; // what sites say of themselves, in the sidebar
   quietSites: string[]; // except these
   pulls: boolean;
@@ -60,7 +60,7 @@ type Settings = {
   pullsSpace?: string; // the one space they show in, if not in all
   calendars: string[]; // private addresses of calendars, in the iCal format
 };
-const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [] };
+const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [] };
 type Drag = { id: string; label: string; x: number; y: number; width: number; drop: Drop | null };
 // What was under the pointer when the page was right-clicked.
 type PageMenu = { id: string; x: number; y: number; link: string; image: string; selection: string; editable: boolean; canCopy: boolean; canPaste: boolean; scroll: "aer" | "site" | "detected"; host: string; boosted: boolean };
@@ -152,6 +152,7 @@ declare const aer: {
   watchSeen(url: string, stop?: boolean): void;
   setFloating(places: Floating[]): void;
   onFloating(handler: (place: Floating) => void): () => void;
+  setPaper(paper: { ground: string; dark: boolean; corner: boolean }): void;
   dropCard(site: string): void;
   onUpdateReady(handler: (stamp: string) => void): () => void;
   restartToUpdate(): void;
@@ -929,6 +930,19 @@ function App() {
   useEffect(() => {
     if (ready) aer.setSettings({ search: settings.search, pip: settings.pip, glance: settings.glance, block: settings.block, little: settings.little, side: settings.side });
   }, [settings.search, settings.pip, settings.glance, settings.block, settings.little, settings.side, ready]);
+  // The ground the pages lie on, which shows where a video has been lifted out
+  // of one. The window's own may still be on its way from one colour to another.
+  const sky = skyOf(space);
+  useEffect(() => {
+    if (!ready) return;
+    const ground = document.createElement("div");
+    ground.className = "window";
+    ground.style.cssText = "display: none; transition: none";
+    ground.style.setProperty("--sky", sky);
+    document.body.append(ground);
+    aer.setPaper({ ground: getComputedStyle(ground).backgroundColor, dark, corner: settings.corner });
+    ground.remove();
+  }, [sky, dark, theme, settings.corner, ready]);
   useEffect(() => {
     if (ready) aer.setSites({ cards: settings.cards, quietSites: settings.quietSites, pulls: settings.pulls, calendars: settings.calendars });
   }, [settings.cards, settings.quietSites, settings.pulls, settings.calendars, ready]);
@@ -2340,6 +2354,7 @@ function App() {
                 ["Archive idle tabs after", "archiveHours", [[12, "12 hours"], [24, "A day"], [168, "A week"], [0, "Never"]]],
                 ["Block ads and trackers", "block", [[true, "On"], [false, "Off"]]],
                 ["Video follows you out of its tab", "pip", [[true, "On"], [false, "Off"]]],
+                ...(aer.ownActions ? [["Lift a video out by its corner", "corner", [[true, "On"], [false, "Off"]]]] : []),
                 ["Links out of pinned tabs open as a peek", "glance", [[true, "On"], [false, "Off"]]],
                 ["Links from other apps open in", "little", [[true, "A small window"], [false, "A tab"]]],
                 ["Appearance", "theme", [["light", "Light"], ["dark", "Dark"], ["black", "Black"], ["auto", "Auto"]]],

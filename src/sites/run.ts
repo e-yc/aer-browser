@@ -1,6 +1,7 @@
 // Runs in every page, in a world of its own that the page's scripts cannot see
 // or reach. It finds the frontend made for the site, asks it what there is to
 // say whenever the page changes, and keeps the answer until the host asks.
+import "./hole";
 import type { Report, Site } from "./types";
 import { PRIVATE, SITES } from "./index";
 import { pulls } from "./github";
