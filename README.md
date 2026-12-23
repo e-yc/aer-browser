@@ -54,6 +54,18 @@ That builds and puts the result in the `hot` folder of Aer's data folder. A runn
 
 A hot update carries only what is in `dist/`. A change to the dependencies (Electron, node-pty and the rest) still needs a full installer, and the command says so.
 
+The Chromium build goes one further. While you work on Aer, keep this running:
+
+```
+npm run watch:fork
+```
+
+After every change in `src` it gives the result to the Aer that is running on this computer. If only the interface or the cards have changed, it is there at once, and tabs, terminals and agents stay as they are. If the host has changed too, Aer shows "Restart to update". An interface that does not come up makes way for the one before it, and the command says why. `npm run hot-update:fork` does it once.
+
+`npm run publish:live` gives a build to every installed copy, on Windows and macOS alike. It is signed with a key that only the publishing computer has. Copies ask every two minutes and then show "Update", or "Restart to update" where it takes one. Builds are numbered by the time they were made, so the later one is the newer, whichever computer it comes from.
+
+Neither carries Chromium, Aer's own C++ or the small starter: those take a new package. A copy is only given builds of its package's generation, the number in `chromium/GENERATION`. Raise it when the interface or the host comes to need something new of the C++ or the starter, so that older packages are not given what they cannot run.
+
 ## The agent
 
 Press Ctrl+E (Command+E on a Mac). It runs on Claude Code if that is installed and signed in, and otherwise asks for an Anthropic API key, which is kept encrypted on your computer. It opens tabs of its own, asks before anything it cannot undo, and keeps notes between conversations as markdown files you can read and edit.
@@ -109,8 +121,8 @@ Then `npm run package:fork` makes the app, in `release/fork`.
 
 ## Tests
 
-- `npm run test:sites`, `npm run test:carry` and `npm run test:terminal-activity` need no browser.
-- `npm run test:chromium` drives a build of the fork; `AER_CHROME` says where that is.
+- `npm run test:sites`, `npm run test:carry`, `npm run test:updates` and `npm run test:terminal-activity` need no browser.
+- `npm run test:chromium` drives a build of the fork; `AER_CHROME` says where that is. With `AER_PACKAGE` set as well, to `Aer.exe` or `Aer.app/Contents/MacOS/Aer`, most of them start the packaged app instead.
 - `npm run test:stand-in` is for a Mac without a build. The real host and shell run against ordinary Chrome, which has to be installed, and what needs the fork itself is skipped.
 
-Run `node build.mjs` before the last two.
+Run `node build.mjs` before the last two, and before `test:updates`.

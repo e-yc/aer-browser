@@ -135,6 +135,10 @@ export function holeLayer({ cdp, listeners, pages, program }: Around) {
         if (![...frames.values()].some(frame => frame.session === session)) void cdp("Target.detachFromTarget", { sessionId: session }).catch(() => {});
       }
     },
+    /** Another program, from a newer build. A page has it once it is loaded again: a video may be out of it now. */
+    use(next: string) {
+      program = next;
+    },
     paper(now: Paper) {
       paper = now;
       for (const frame of frames.values()) if (frame.given) void run(frame, `globalThis.aerHole?.paper(${JSON.stringify(paper)})`).catch(() => {});

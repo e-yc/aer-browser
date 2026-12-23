@@ -7,6 +7,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { labelOf, system, type AgentEvent, type Effort, type Request } from "./agent";
+import { forOthers } from "./work";
 
 export interface ClaudeCodeLink {
   dir: string; // a folder of this task's own, for its two small files
@@ -96,7 +97,7 @@ export class ClaudeCodeTask {
         first ? "--session-id" : "--resume", this.session,
       ],
       // A question to the person can wait a long while for its answer.
-      { cwd: this.link.dir, shell: true, windowsHide: true, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, MCP_TOOL_TIMEOUT: "1800000" } },
+      { cwd: this.link.dir, shell: true, windowsHide: true, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], env: { ...forOthers(), MCP_TOOL_TIMEOUT: "1800000" } },
     );
     this.child = child;
     child.stdin!.end(prompt);

@@ -27,6 +27,10 @@ export class TerminalActivity {
     this.change = change;
   }
 
+  get working() {
+    return this.workStart > 0;
+  }
+
   // The person typed, or the terminal changed size or focus.
   touch(now = Date.now()) {
     this.touched = now;

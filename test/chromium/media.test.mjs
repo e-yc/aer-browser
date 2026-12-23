@@ -3,7 +3,7 @@
 // Chromium's own made-up camera and microphone, so nothing is heard or filmed.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { Aer, Hosted, STAND_IN, startSite, until, sleep } from "./harness.mjs";
+import { Aer, Hosted, STAND_IN, closeAll, sleep, startSite, until } from "./harness.mjs";
 
 let site;
 let aer;
@@ -20,10 +20,7 @@ before(async () => {
   await aer.start([], ["--use-fake-device-for-media-stream", "--disable-audio-output"]);
 });
 
-after(async () => {
-  await aer?.dispose();
-  await site?.close();
-});
+after(() => closeAll(aer, site));
 
 const up = () => assert.ok(aer.alive(), "the browser exited: " + (aer.fatal() ?? "no reason in its log"));
 // What was last told about a tab: null if that was "nothing", undefined if it was never mentioned.

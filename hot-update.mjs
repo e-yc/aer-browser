@@ -34,7 +34,7 @@ const installed = read(join(hot, "installed.json"));
 if (!installed) stop("The installed Aer cannot take hot updates yet. Install a full build once (npm run installer:mac, or npm run installer on Windows), start it, then run this again.");
 // A hot update carries only Aer's own code; Electron and the native modules stay as installed.
 if (installed.base !== build.base) stop("The dependencies have changed since the installed build (" + installed.stamp + "), so this needs a full installer rather than a hot update.");
-if (build.number <= installed.number) stop("This build (" + build.stamp + ") is not newer than the installed one (" + installed.stamp + "). If build-number.txt was reset, set it above " + installed.number + ".");
+if (build.number <= installed.number) stop("This build (" + build.stamp + ") is not newer than the installed one (" + installed.stamp + "). Builds are numbered by the time they are made, so one of the two was made with the clock wrong.");
 
 const skipped = read(join(hot, "starting.json"));
 if (skipped && skipped.tries >= 2) console.log("Note: the update b" + skipped.number + " did not start, and Aer went back to an earlier build.");

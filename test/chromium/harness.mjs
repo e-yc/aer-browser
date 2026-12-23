@@ -9,12 +9,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
-export const CHROME = process.env.AER_CHROME ?? "F:\\aer-chromium\\chromium\\src\\out\\Aer\\chrome.exe";
+/** A packaged Aer to test in place of the host and the shell in dist: its Aer.exe, or Aer.app/Contents/MacOS/Aer. */
+const PACKAGE = process.env.AER_PACKAGE;
+export const CHROME = process.env.AER_CHROME ?? PACKAGE ?? "F:\\aer-chromium\\chromium\\src\\out\\Aer\\chrome.exe";
 /** Ordinary Chrome playing the fork's part (see stand-in.mjs). */
 export const STAND_IN = CHROME.includes("stand-in");
 export const SHELL = resolve(process.env.AER_SHELL ?? "dist/chromium");
 const PORT = Number(process.env.AER_TEST_PORT ?? 9455);
 const MAC = process.platform === "darwin";
+/** What every browser under test is started with: without the features Chromium is trying out, as Aer itself, and on a Mac without a word to the person's keychain. */
+export const ALWAYS = ["--disable-field-trial-config", ...(MAC ? ["--use-mock-keychain"] : [])];
 // The keys the tests press: which one it is, and its number to Windows and to a Mac.
 const KEYS = { g: ["KeyG", 0x47, 5], l: ["KeyL", 0x4c, 37], t: ["KeyT", 0x54, 17], "=": ["Equal", 0xbb, 24], Tab: ["Tab", 9, 48] };
 
@@ -82,6 +86,7 @@ const FILES = {
   "/blue.png": ["image/png", square(0, 0, 255)],
   // A sound of a few seconds would be taken for an effect, which has no buttons.
   "/minute.wav": ["audio/wav", silence(60)],
+  "/worker.js": ["text/javascript", "addEventListener('fetch', () => {});"],
 };
 
 const page = (title, body) =>
@@ -94,6 +99,9 @@ const PAGES = {
   "/remote-image": page("Aer test image", `<h1>Image</h1>`),
   "/ask": page("Aer test ask", `<h1>Ask</h1><script>navigator.geolocation.getCurrentPosition(() => (document.title = "asked: allowed"), error => (document.title = "asked: " + (error.code === 1 ? "denied" : "allowed")));</script>`),
   "/notify": page("Aer test notify", `<h1>Notify</h1><script>Notification.requestPermission().then(answer => (document.title = "notify: " + answer));</script>`),
+  // What the page finds when its first own code runs, and a worker behind a page.
+  "/first": page("Aer test first", `<h1>First</h1><script>window.first = getComputedStyle(document.querySelector("h1")).color</script>`),
+  "/worker": page("Aer test worker", `<h1>Worker</h1><script>navigator.serviceWorker.register("/worker.js").then(() => navigator.serviceWorker.ready).then(() => (window.ready = true));</script>`),
   "/tall": page("Aer test tall", `<h1>Tall</h1><div style="height: 5000px"></div>`),
   "/login": page("Aer test login", `<h1>Login</h1><form action="/two" method="post"><input id="u" name="username" autocomplete="username"><input id="p" name="password" type="password" autocomplete="current-password"><button id="go">Sign in</button></form>`),
   "/opener": page("Aer test opener", `<h1>Opener</h1><a id="blank" href="/three" target="_blank">new tab</a>`),
@@ -172,14 +180,14 @@ export class Target {
     });
     return new Target(info, socket);
   }
-  send(method, params = {}) {
+  send(method, params = {}, sessionId) {
     return new Promise((ok, fail) => {
       if (this.socket.readyState !== WebSocket.OPEN) return fail(new Error(`${method}: target closed`));
       const id = this.next++;
       // Once it is answered, and once the tests are over, nothing is left to wait for.
       const timer = setTimeout(() => this.waiting.delete(id) && fail(new Error(`${method}: no answer`)), 20000).unref();
       this.waiting.set(id, data => (clearTimeout(timer), data.error ? fail(new Error(`${method}: ${data.error.message}`)) : ok(data.result)));
-      this.socket.send(JSON.stringify({ id, method, params }));
+      this.socket.send(JSON.stringify({ id, method, params, sessionId }));
     });
   }
   // Runs an expression in the page and gives back its value.
@@ -187,6 +195,11 @@ export class Target {
     const result = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (result.exceptionDetails) throw new Error("page threw: " + (result.exceptionDetails.exception?.description ?? result.exceptionDetails.text));
     return result.result.value;
+  }
+  /** As if someone were at this page: one in a tab out of sight hears no press, unless DevTools says so and it has been drawn. */
+  async attend() {
+    await this.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await this.eval("new Promise(drawn => requestAnimationFrame(() => setTimeout(drawn)))");
   }
   async click(x, y, button = "left") {
     for (const type of ["mousePressed", "mouseReleased"]) await this.send("Input.dispatchMouseEvent", { type, x, y, button, buttons: type === "mousePressed" ? (button === "right" ? 2 : 1) : 0, clickCount: 1 });
@@ -237,10 +250,9 @@ export class Aer {
         "--no-first-run",
         "--no-default-browser-check",
         "--enable-logging=stderr",
-        "--window-size=1200,800",
-        "--window-position=60,60",
         // A window behind others would stop drawing, and the tests read what is drawn.
         "--disable-features=CalculateNativeWinOcclusion,DisableLoadExtensionCommandLineSwitch",
+        ...ALWAYS,
         ...extras,
         ...urls,
       ],
@@ -253,12 +265,29 @@ export class Aer {
   }
 
   async shellUp() {
+    this.whole = null; // it may be a browser started anew
     // The stand-in engine serves the shell from an address of its own.
     const gone = this.exited.then(() => Promise.reject(new Error("the browser closed while starting: " + this.logText().slice(-600))));
     gone.catch(() => {});
     this.shell = await Promise.race([gone, until("the shell's page", () => this.target(t => t.url.startsWith("chrome://aer/index") || /^http:\/\/127\.0\.0\.1:\d+\/index\.html/.test(t.url)), 30000)]);
     await until("the shell to draw", () => this.shell.eval(`!!document.querySelector(".page") && typeof aer === "object"`), 15000);
+    // Which is the host's child, if a host has started it.
+    const { processInfo } = await (await this.browser()).send("SystemInfo.getProcessInfo");
+    this.pids.push(processInfo.find(p => p.type === "browser").id);
+    // The switch for its size would have every window so, the small ones that float as well.
+    if (!STAND_IN) await this.size(...this.room);
     await this.listen();
+  }
+
+  room = [1200, 800];
+  async size(width, height) {
+    const browser = await this.browser();
+    const { targetInfos } = await browser.send("Target.getTargets");
+    // The shell is no tab, so a window is not found by it.
+    for (const { targetId } of targetInfos.filter(t => t.type === "page")) {
+      const { windowId } = await browser.send("Browser.getWindowForTarget", { targetId }).catch(() => ({}));
+      if (windowId) return browser.send("Browser.setWindowBounds", { windowId, bounds: { left: 60, top: 60, width, height } });
+    }
   }
 
   // Keeps what the engine tells the shell, so a test can read it afterwards.
@@ -281,9 +310,13 @@ export class Aer {
   }
 
   alive() {
-    return this.child && this.child.exitCode === null;
+    return this.child && this.child.exitCode === null && this.child.signalCode === null;
   }
 
+  /** The browser as a whole, for what no one page can be asked. */
+  async browser() {
+    return (this.whole ??= await Target.open(await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json()));
+  }
   async targets() {
     return (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
   }
@@ -338,7 +371,7 @@ export class Aer {
   // The reason the browser itself gave up, if it did.
   fatal() {
     // Only the browser's own process counts; a page's process may be killed on purpose.
-    const line = this.logText().split("\n").find(l => l.includes(":FATAL:") && this.pids.some(pid => l.startsWith(`[${pid}:`)));
+    const line = this.logText().split("\n").find(l => (l.includes(":FATAL:") && this.pids.some(pid => l.startsWith(`[${pid}:`))) || l.startsWith("[DanglingSignature]"));
     return line ? line.trim().slice(0, 300) : null;
   }
 
@@ -377,16 +410,12 @@ $out -join ","`;
     return processInfo.some(p => p.type === "browser" && p.id === front);
   }
 
-  // Presses a key with Ctrl held (Command on a Mac), but only if the test
-  // window could be brought to the front. On Windows it is the real keyboard's
-  // key, which would otherwise land in whatever the person at the machine is
-  // using. Gives back whether it pressed.
+  // Presses a key of the real keyboard with Ctrl held, but only if the test
+  // window could be brought to the front: it would otherwise land in whatever
+  // the person at the machine is using. Gives back whether it pressed. On a Mac
+  // these keys are the menu bar's, and nothing DevTools presses gets there.
   async pressWithCtrl(key) {
-    if (MAC) {
-      if (!(await this.inFront())) return false;
-      await this.shell.shortcut(key);
-      return true;
-    }
+    if (MAC) return false;
     const vk = KEYS[key][1];
     const script = `
 Add-Type @"
@@ -432,6 +461,7 @@ if ([AerKey]::GetForegroundWindow() -ne $h) { "no"; exit }
   async quit() {
     if (!this.alive()) return;
     for (const target of this.open.values()) target.close();
+    this.whole?.close();
     this.open.clear();
     try {
       const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
@@ -439,17 +469,37 @@ if ([AerKey]::GetForegroundWindow() -ne $h) { "no"; exit }
       await browser.send("Browser.close").catch(() => {});
     } catch {}
     await Promise.race([this.exited, sleep(8000)]);
-    if (this.alive()) this.child.kill();
+    const late = this.alive();
+    if (late) this.child.kill();
     await Promise.race([this.exited, sleep(3000)]);
+    // Its window is gone long before it is, so nobody would see that go wrong.
+    if (late) throw new Error("the browser was still there 8 seconds after it was closed");
+    if (this.child.exitCode !== 0) throw new Error(`the browser crashed as it closed (${this.child.signalCode ?? this.child.exitCode}): ${this.fatal() ?? "no reason in its log"}`);
   }
 
   async dispose() {
-    await this.quit();
-    await sleep(500);
     try {
-      rmSync(this.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
-    } catch {}
+      await this.quit();
+    } finally {
+      await sleep(500);
+      try {
+        rmSync(this.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+      } catch {}
+    }
   }
+}
+
+/** Closes what a test file had open, one after the other, and each in any case: a server left open keeps the run from ever ending. */
+export async function closeAll(...open) {
+  let wrong;
+  for (const one of open) {
+    try {
+      await (one?.dispose ? one.dispose() : one?.close());
+    } catch (error) {
+      wrong ??= error;
+    }
+  }
+  if (wrong) throw wrong;
 }
 
 // The same browser started by Aer's host, as an installed one is, for what the
@@ -457,8 +507,13 @@ if ([AerKey]::GetForegroundWindow() -ne $h) { "no"; exit }
 export class Hosted extends Aer {
   async start(urls = [], extras = [], env = {}) {
     const out = createWriteStream(this.log, { flags: "a" });
-    const passed = [`--remote-debugging-port=${PORT}`, "--window-size=1200,800", "--window-position=60,60", "--disable-features=CalculateNativeWinOcclusion", ...extras];
-    this.child = spawn(process.execPath, [resolve("dist/host.cjs"), "--chrome", resolve(CHROME), "--shell", SHELL, "--user-data-dir", this.profile, ...passed.map(a => "--pass=" + a), ...urls], { env: { ...process.env, AER_HOST_QUIET: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const passed = [`--remote-debugging-port=${PORT}`, "--disable-features=CalculateNativeWinOcclusion", ...ALWAYS, ...extras];
+    const [program, ...own] = PACKAGE ? [resolve(PACKAGE)] : [process.execPath, resolve("dist/host.cjs"), "--chrome", resolve(CHROME), "--shell", SHELL];
+    // Its updates are kept beside the profile, and never where the person's own Aer has them.
+    // What has been published for people has no part in a test: nobody answers there.
+    const about = { AER_HOST_QUIET: "1", AER_DATA: this.profile, AER_UPDATE_URL: "http://127.0.0.1:9/", ...env };
+    this.begin = urls => spawn(program, [...own, "--user-data-dir", this.profile, ...passed.map(a => "--pass=" + a), ...urls], { env: { ...process.env, ...about }, stdio: ["ignore", "pipe", "pipe"] });
+    this.child = this.begin(urls);
     this.child.stdout.pipe(out);
     this.child.stderr.pipe(out);
     this.pids.push(this.child.pid);
@@ -466,11 +521,27 @@ export class Hosted extends Aer {
     await this.shellUp();
   }
 
+  /** Aer started once more while it runs, as by a second double-click. It hands over what it was to open, and ends. */
+  async again(urls = []) {
+    const second = this.begin(urls);
+    const ended = new Promise(r => second.once("exit", r));
+    const code = await Promise.race([ended, sleep(15000).then(() => "still there after 15 seconds")]);
+    second.kill();
+    return code;
+  }
+
   // An empty window opens the command bar by itself, over everything, a moment after it is drawn.
   async closeBar() {
     await until("the command bar", () => this.shell.eval(`!!document.querySelector(".bar input")`));
     await this.shell.eval(`document.querySelector(".bar input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
     await until("the command bar to go", () => this.shell.eval(`!document.querySelector(".bar")`));
+    // A page opened behind is made as large as the one in front. The window's own
+    // blank one has no size until the window is laid out, which a busy computer may put off.
+    const blank = STAND_IN ? null : (await this.targets()).find(t => t.type === "page" && t.url === "about:blank");
+    if (!blank) return;
+    const page = await Target.open(blank);
+    await until("the window to be laid out", async () => (await page.eval("innerWidth")) > 0);
+    page.close();
   }
 
   // Puts an address in a tab of its own and gives back the tab's id. In the

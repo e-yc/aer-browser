@@ -82,6 +82,10 @@ if (!globalThis.aerHole) {
   let paper: Paper = { ground: "#eceeed", dark: false, corner: true };
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(drawn(paper));
+  // While it is out the picture is not drawn in the page as well: from under the
+  // hole it would show in a hair along a round corner.
+  const away = new CSSStyleSheet();
+  away.replaceSync(":host { object-position: -99999px 0 !important }");
 
   // ---- what the host is asked for, one thing at a time
 
@@ -111,15 +115,17 @@ if (!globalThis.aerHole) {
 
   /** Where in a video element its picture is, from where the element's own padding ends. */
   function pictureOf(video: HTMLVideoElement): Box {
-    const style = getComputedStyle(video);
-    const room = [video.clientWidth - px(style.paddingLeft) - px(style.paddingRight), video.clientHeight - px(style.paddingTop) - px(style.paddingBottom)];
+    away.disabled = true;
+    const { paddingLeft, paddingRight, paddingTop, paddingBottom, objectFit, objectPosition } = getComputedStyle(video);
+    away.disabled = false;
+    const room = [video.clientWidth - px(paddingLeft) - px(paddingRight), video.clientHeight - px(paddingTop) - px(paddingBottom)];
     const own = [video.videoWidth, video.videoHeight];
-    if (!own[0] || !own[1] || style.objectFit === "fill") return { x: 0, y: 0, w: room[0], h: room[1] };
+    if (!own[0] || !own[1] || objectFit === "fill") return { x: 0, y: 0, w: room[0], h: room[1] };
     const [least, most] = [Math.min(room[0] / own[0], room[1] / own[1]), Math.max(room[0] / own[0], room[1] / own[1])];
-    const scale = style.objectFit === "cover" ? most : style.objectFit === "none" ? 1 : style.objectFit === "scale-down" ? Math.min(1, least) : least;
+    const scale = objectFit === "cover" ? most : objectFit === "none" ? 1 : objectFit === "scale-down" ? Math.min(1, least) : least;
     const [across, down] = [0, 1].map(i => {
       const size = own[i] * scale;
-      const at = style.objectPosition.split(" ")[i] ?? "50%";
+      const at = objectPosition.split(" ")[i] ?? "50%";
       const start = at.endsWith("%") ? (parseFloat(at) / 100) * (room[i] - size) : px(at);
       // Whole pixels, and a little over rather than under, or a hair of the page would show.
       const from = Math.max(0, Math.floor(start + 0.01));
@@ -135,8 +141,8 @@ if (!globalThis.aerHole) {
   }
   // Many players are round at the corners. What cuts them so is often not the
   // video but something around it, and on a card that may be the upper two alone.
+  const cornersOf = ({ x, y, w, h }: Box) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
   function roundness(video: HTMLVideoElement): string {
-    const cornersOf = ({ x, y, w, h }: Box) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
     const own = cornersOf(boxOf(video));
     const round = ["", "", "", ""];
     for (let el: Element | null = video; el; el = around(el)) {
@@ -146,6 +152,14 @@ if (!globalThis.aerHole) {
       cornersOf(rectOf(el)).forEach(([x, y], i) => Math.hypot(x - own[i][0], y - own[i][1]) < 2 && px(theirs[i]) && (round[i] ||= theirs[i].split(" ")[0]));
     }
     return round.map(corner => corner || "0").join(" ");
+  }
+  /** What the picture lies on and covers wholly, which is black more often than not. */
+  function under(video: HTMLVideoElement): Element[] {
+    const own = cornersOf(boxOf(video));
+    const found: Element[] = [];
+    for (let el: Element | null = video; el && el !== document.body; el = around(el))
+      if (cornersOf(rectOf(el)).every(([x, y], i) => Math.hypot(x - own[i][0], y - own[i][1]) < 2)) found.push(el);
+    return found;
   }
   /** Shown the other way round, as people see themselves in a call. */
   function mirrored(video: HTMLVideoElement): boolean {
@@ -232,7 +246,15 @@ if (!globalThis.aerHole) {
     if (lifted === video) lifted = sent = null;
     sizes.unobserve(video);
     placeOf(video)?.classList.add("aer-mended");
+    draw(video, true);
   }
+  function draw(video: HTMLVideoElement, on: boolean) {
+    const inside = insides.get(video)!;
+    inside.adoptedStyleSheets = [...inside.adoptedStyleSheets.filter(each => each !== away), ...(on ? [] : [away])];
+    for (const each of bared.splice(0)) each.cancel();
+  }
+  // Nor is what it lies on drawn then, for the same reason. An animation leaves nothing behind in the page's own styles.
+  const bared: Animation[] = [];
   const putBack = () => document.exitPictureInPicture().catch(() => {});
 
   // It has the shape of what was taken out. Black bars beside a picture stay in the page.
@@ -242,7 +264,10 @@ if (!globalThis.aerHole) {
     const { x, y, w, h } = pictureOf(video);
     hole.classList.toggle("aer-small", w < 260 || h < 110);
     hole.classList.toggle("aer-tiny", w < 120 || h < 48);
-    hole.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:${roundness(video)}${mirrored(video) ? ";transform:scaleX(-1)" : ""}`;
+    const round = roundness(video);
+    draw(video, false);
+    if (/[1-9]/.test(round)) for (const el of under(video)) bared.push(el.animate({ background: "none" }, { duration: 0, fill: "forwards" }));
+    hole.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:${round}${mirrored(video) ? ";transform:scaleX(-1)" : ""}`;
     settle(video);
   }
   // Many a site has a button of its own in the middle, if only while the

@@ -5,7 +5,7 @@
 // still up, because a crash is the failure most worth catching here.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { Aer, startSite, until, sleep } from "./harness.mjs";
+import { Aer, closeAll, sleep, startSite, until } from "./harness.mjs";
 
 let site;
 let aer;
@@ -16,10 +16,7 @@ before(async () => {
   await aer.start();
 });
 
-after(async () => {
-  await aer?.dispose();
-  await site?.close();
-});
+after(() => closeAll(aer, site));
 
 const up = () => assert.ok(aer.alive(), "the browser exited: " + (aer.fatal() ?? "no reason in its log"));
 const idOf = async text => (await aer.tabNamed(text)).id;
@@ -170,7 +167,7 @@ test("Windows is told which parts of the window move and resize it", { skip: pro
 
 test("Chromium's shortcuts reach the shell", async t => {
   // On Windows with the real keyboard, all the way from the system, so only with the window in front.
-  if (!(await aer.pressWithCtrl("t"))) return t.skip("the test window could not be brought to the front");
+  if (!(await aer.pressWithCtrl("t"))) return t.skip("the key could not be pressed as a person would");
   await until("Ctrl+T to open the command bar", () => aer.shell.eval(`document.querySelector(".bar") != null`), 4000);
   await aer.shell.key("Escape", "Escape", 27);
   await until("Escape to close it", () => aer.shell.eval(`document.querySelector(".bar") == null`), 4000);
@@ -198,6 +195,15 @@ test("the shell survives a page asking it to show a remote image", async () => {
 
 test("the shell comes back by itself if its process dies", async () => {
   const before = aer.shell;
+  const names = async () => (await aer.tabs()).map(({ id, text, current }) => ({ id, text, current }));
+  const front = (await names()).find(t => t.current).id;
+  await sleep(600); // by then it has written down what is open
+  // All but this one, which has only just come.
+  await aer.visit(site.origin + "/two?just-now");
+  await aer.page("/two?just-now");
+  await until("it to be in front", async () => (await names()).find(t => t.current)?.text.includes("Aer test two"));
+  const had = await names(), pages = async () => (await aer.targets()).filter(t => t.url.startsWith("http")).length;
+  const open = await pages();
   before.send("Page.crash").catch(() => {});
   await sleep(1500);
   aer.open.clear();
@@ -206,6 +212,13 @@ test("the shell comes back by itself if its process dies", async () => {
     return target && (await target.eval(`!!document.querySelector(".page") && typeof aer === "object"`).catch(() => false)) ? target : null;
   }, 15000);
   await aer.listen();
+  // The pages outlived it. It has each of them once, and the same one in front.
+  await sleep(1500);
+  assert.deepEqual(await names(), had);
+  assert.equal(await pages(), open, "none was loaded a second time");
+  await aer.shell.eval(`aerBridge.emit("shortcut", "close-tab")`);
+  await until("the last one to be gone", async () => (await names()).length === had.length - 1);
+  await aer.pressTab(front);
   up();
 });
 

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Hosted, STAND_IN, until, sleep } from "./harness.mjs";
+import { Hosted, STAND_IN, closeAll, sleep, until } from "./harness.mjs";
 import { page, startWeb } from "./web.mjs";
 import { startClaude } from "./claude.mjs";
 
@@ -43,12 +43,7 @@ before(async () => {
   await aer.start([], [...web.flags, "--enable-blink-features=WebMCP"], { AER_GH: "aer-test-has-no-gh", AER_WATCH_MS: "500", AER_AGENT_URL: claude.url, AER_AGENT_KEY: "test-key" });
   await aer.closeBar();
 });
-after(async () => {
-  await aer?.dispose();
-  web?.close();
-  plain?.close();
-  await claude?.close();
-});
+after(() => closeAll(aer, web, plain, claude));
 
 const origin = () => "http://127.0.0.1:" + plain.address().port;
 const quoted = JSON.stringify;
@@ -104,6 +99,7 @@ async function watch(id) {
 // Presses something in a page as a person does.
 async function pick(part, selector) {
   const it = await aer.page(part);
+  await it.attend();
   const at = await until(selector + " in the page", () => it.eval(`(r => r && { x: r.x + r.width / 2, y: r.y + r.height / 2 })(document.querySelector(${quoted(selector)})?.getBoundingClientRect())`));
   await it.click(at.x, at.y);
 }
@@ -1005,6 +1001,7 @@ test("a shop that offers to say what is in the cart has that on its tab, and the
   await sleep(600);
   assert.equal(await tagOf(id), null, "an empty cart is nothing to go back for");
   const at = await shop.eval("(r => ({ x: r.x + 5, y: r.y + 5 }))(add.getBoundingClientRect())");
+  await shop.attend();
   await shop.click(at.x, at.y);
   await until("the cart on its tab", async () => (await tagOf(id)) === "1 in cart");
   await shop.click(at.x, at.y);
@@ -1110,6 +1107,28 @@ async function ask(command, args) {
   return got.result;
 }
 const cardFile = site => join(aer.profile, "aer-host", "cards", site + ".js");
+
+test("what an agent presses and types in a tab out of sight reaches the page", async () => {
+  web.site("form.example", () =>
+    page("A form", `<button style="position: fixed; left: 40px; top: 40px; width: 200px; height: 60px" onclick="this.textContent = 'pressed'">Press</button>
+      <form onsubmit="document.title = 'sent ' + it.value; return false"><input id="it" style="position: fixed; left: 40px; top: 140px"></form>`));
+  const { id } = await ask("aer_open_page", { url: "https://form.example/" });
+  await ask("aer_click", { id, x: 140, y: 70 });
+  // Some of it is taken back, all of it typed over, and then the form is sent.
+  const field = () => ask("aer_eval", { id, code: "it.value" });
+  await ask("aer_type", { id, selector: "#it", text: "hello" });
+  for (const keys of ["left", "backspace"]) await ask("aer_key", { id, keys });
+  assert.equal(await field(), "helo");
+  await ask("aer_key", { id, keys: "ctrl+a" });
+  await ask("aer_key", { id, keys: "shift+x" });
+  assert.equal(await field(), "X");
+  await ask("aer_key", { id, keys: "enter" });
+  const now = () => ask("aer_eval", { id, code: `[document.querySelector("button").textContent, document.title].join()` });
+  await until("it to be sent", async () => (await now()).includes("sent"));
+  assert.equal(await now(), "pressed,sent X");
+  await ask("aer_close", { id });
+  up();
+});
 
 test("a card an agent writes stays only if the person keeps it", async () => {
   web.site("jobs.example", () => page("Jobs", `<ul><li data-job="7" data-state="failed">Nightly</li></ul><button aria-label="Retry">r</button><script>for (const [name, readOnlyHint] of [["how_long", true], ["wipe", false]]) document.modelContext?.registerTool({ name, description: "Of the jobs: " + name, inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint }, execute: async () => ({ minutes: 4 }) }); document.querySelector("button").onclick = () => document.querySelector("li").dataset.state = "running";</script>`));

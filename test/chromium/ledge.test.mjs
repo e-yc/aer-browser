@@ -4,7 +4,7 @@
 // rule for what opens, which is that it answers to the hand and not to the list.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { Hosted, startSite, until, sleep } from "./harness.mjs";
+import { Hosted, STAND_IN, closeAll, sleep, startSite, until } from "./harness.mjs";
 import { page, startWeb } from "./web.mjs";
 
 let web;
@@ -38,7 +38,8 @@ before(async () => {
   [web, site] = await Promise.all([startWeb(), startSite()]);
   for (const [host, body] of Object.entries(PAGES)) web.site(host, () => body);
   aer = new Hosted();
-  await aer.start([], [...web.flags, "--disable-audio-output", "--window-size=1240,1000"], { AER_GH: "aer-test-has-no-gh" });
+  aer.room = [1240, 1000];
+  await aer.start([], [...web.flags, "--disable-audio-output", ...(STAND_IN ? ["--window-size=1240,1000"] : [])], { AER_GH: "aer-test-has-no-gh" });
   await aer.closeBar();
   await like();
   drawable = await inShell(`!!new OffscreenCanvas(1, 1).getContext("webgl2", { failIfMajorPerformanceCaveat: true })?.getExtension("EXT_color_buffer_float")`);
@@ -112,6 +113,8 @@ before(async () => {
   ids.song = await aer.openTab(site.origin + "/song");
   const song = await aer.page("/song");
   const start = await until("the song's button", () => song.eval(`document.readyState === "complete" && !!document.getElementById("sound").src && (r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))(document.getElementById("start").getBoundingClientRect())`));
+  // It lasts a minute, and the tests take longer.
+  await song.eval("document.getElementById('sound').loop = true");
   await song.click(start.x, start.y);
   ids.front = await aer.openTab(site.origin + "/one");
   for (const [name, url] of [["flight", "https://www.flightaware.com/live/flight/BAW117"], ["parcel", "https://tools.usps.com/go/TrackConfirmAction?tLabels=1"], ["weather", "https://weather.com/weather/today/l/1"]]) ids[name] = await aer.openTab(url, true);
@@ -119,11 +122,7 @@ before(async () => {
   await named("song", "First song", "img.live-art");
   await named("flight", "BA117");
 });
-after(async () => {
-  await aer?.dispose();
-  web?.close();
-  await site?.close();
-});
+after(() => closeAll(aer, web, site));
 
 // Marks a card at the foot by the words on it, once it has all it is to have.
 const named = (name, words, also = "div") => until("the card of the " + name, () => inShell(`(card => card && (card.setAttribute("data-${name}", ""), true))([...document.querySelectorAll(".live-card:not(.gone)")].find(c => c.innerText.includes(${quoted(words)}) && c.querySelector(${quoted(also)})))`));

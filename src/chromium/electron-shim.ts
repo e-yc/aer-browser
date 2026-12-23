@@ -21,8 +21,13 @@ const tabOf = new Map<string, string>();
 const agentTargets = new Set<string>();
 // The tabs that have a video out of their page, which the host is told of.
 const floating = new Set<string>();
-// The tab in front, as the shell last said; the host is told which page that is.
-let frontTab: string | null = null;
+// The tab in front and the one beside it, as the shell last said. The host is
+// told which pages those are, as soon as the browser has named them.
+const inSight: Record<string, string | null> = { "host:active": null, "host:beside": null };
+const nowInSight = (channel: string, id: string | null) => {
+  inSight[channel] = id;
+  if (!id || targetOf.has(id)) tellHost(channel, targetOf.get(id ?? "") ?? null);
+};
 // The host may take a moment to be there. What it was told before then is kept
 // for it, the last word on each matter.
 const unheard = new Map<string, unknown>();
@@ -32,11 +37,20 @@ const tellHost = (channel: string, payload: unknown) => {
   else unheard.set(channel, payload);
 };
 // What sites said of tabs the browser has not yet named to the shell.
-const early = new Map<string, any>();
+const unnamed = new Map<string, any>();
 
+// What happens before the shell has its tabs waits until it does, in its order. A
+// tab a page opened then would be lost, and a shortcut would find nothing to act on.
+let early: [string, any][] | null = [];
 const deliver = (channel: string, payload: any) => {
+  if (early) return void early.push([channel, payload]);
   for (const listener of listeners.get(channel) ?? []) listener(null, payload);
 };
+function catchUp() {
+  const kept = early ?? [];
+  early = null;
+  for (const [channel, payload] of kept) deliver(channel, payload);
+}
 
 // The glass frame takes its colour from the page's edges. The host sends a
 // small picture of the whole page; the strips along its four edges are cut
@@ -81,18 +95,26 @@ let tintTurn = 0;
     for (const [channel, payload] of unheard) tellHost(channel, payload);
     unheard.clear();
   },
+  // For the host, when a newer build is to take this one's place: whether the
+  // browser is up to it, and what the shell has that is kept nowhere else.
+  can: () => ipcRenderer.invoke("engine:can"),
+  leave() {
+    let left: unknown = null;
+    if (!early) deliver("shell:leave", (what: unknown) => (left = what));
+    return left;
+  },
   // For the host: which of the shell's tabs a browser tab is.
   tabOf: (target: string) => tabOf.get(target) ?? null,
   emit(channel: string, payload: any) {
     if ((channel === "tab:update" || channel === "tab:adopted") && payload?.target) {
-      // A tab put in front before the browser had named its page.
-      if (payload.id === frontTab && targetOf.get(payload.id) !== payload.target) tellHost("host:active", payload.target);
+      const other = targetOf.get(payload.id) !== payload.target;
       targetOf.set(payload.id, payload.target);
+      if (other) for (const [where, id] of Object.entries(inSight)) if (id === payload.id) tellHost(where, payload.target);
       tabOf.set(payload.target, payload.id);
       if (channel === "tab:adopted" && agentTargets.has(payload.target)) payload = { ...payload, agent: true };
-      const said = early.get(payload.target);
+      const said = unnamed.get(payload.target);
       if (said) queueMicrotask(() => deliver("site:update", { id: tabOf.get(said.target), report: said.report }));
-      early.delete(payload.target);
+      unnamed.delete(payload.target);
     }
     if (channel === "media:update") {
       const target = targetOf.get(payload.id);
@@ -105,7 +127,7 @@ let tintTurn = 0;
     if (channel === "site:update" || channel === "card:picture") {
       const { target, ...rest } = payload;
       const id = tabOf.get(target);
-      if (!id) return void (channel === "site:update" && (payload.report ? early.set(target, payload) : early.delete(target)));
+      if (!id) return void (channel === "site:update" && (payload.report ? unnamed.set(target, payload) : unnamed.delete(target)));
       payload = { id, ...rest };
     }
     if (channel === "page:picture") {
@@ -125,6 +147,8 @@ let tintTurn = 0;
 };
 
 const post = (id: number, channel: string, payload: unknown) => {
+  // The first thing a shell says once it has its tabs.
+  if (channel === "site:settings" && early) queueMicrotask(catchUp);
   // Hiding an element is a boost, and boosts are the host's.
   if (channel === "tab:command" && (payload as { command: string }).command === "zap") {
     channel = "boost:zap";
@@ -140,11 +164,8 @@ const post = (id: number, channel: string, payload: unknown) => {
   }
   // The host keeps a few things about the pages too: which one is in front,
   // which is beside it, and what the settings say.
-  if (channel === "tab:activate") {
-    frontTab = (payload as string | null) ?? null;
-    tellHost("host:active", (frontTab && targetOf.get(frontTab)) ?? null);
-  }
-  if (channel === "page:companion") tellHost("host:beside", targetOf.get((payload as { id?: string } | null)?.id ?? "") ?? null);
+  if (channel === "tab:activate") nowInSight("host:active", (payload as string | null) ?? null);
+  if (channel === "page:companion") nowInSight("host:beside", (payload as { id?: string } | null)?.id ?? null);
   if (channel === "settings:set") tellHost("host:settings", payload);
   if (channel === "history:clear") tellHost("host:forget", null);
   if (channel === "sidebar:mode") tellHost("host:sidebar", payload);

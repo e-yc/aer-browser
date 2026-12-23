@@ -137,5 +137,9 @@ contextBridge.exposeInMainWorld("aer", {
   lookAt: (id: string | null) => ipcRenderer.send("site:look", id),
   onCardPicture: on("card:picture"),
   onUpdateReady: on("update:ready"),
-  restartToUpdate: () => ipcRenderer.send("update:restart"),
+  takeUpdate: () => ipcRenderer.send("update:take"),
+  // Where a newer build's shell takes this one's place without a restart: what the one leaves for the other.
+  onLeave: on("shell:leave"),
+  leftBehind: () => ipcRenderer.invoke("update:left"),
+  keyboard: (shells: boolean) => ipcRenderer.send("keyboard", shells),
 });

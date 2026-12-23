@@ -6,10 +6,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { startSite } from "./harness.mjs";
+import { ALWAYS, Hosted, sleep, startSite, until } from "./harness.mjs";
 import { startClaude } from "./claude.mjs";
 
 // Runs the host with a walk switched on and gives back what it printed, by label.
@@ -19,9 +19,9 @@ function walk(env, seconds = 150, prepare = () => {}) {
   // What is typed into a terminal here stays out of the person's own history,
   // and their shell's settings out of the test.
   writeFileSync(join(profile, ".zshrc"), "");
-  const own = { ZDOTDIR: profile, HISTFILE: join(profile, "history") };
+  const own = { ZDOTDIR: profile, HISTFILE: join(profile, "history"), AER_DATA: profile };
   return new Promise((done, fail) => {
-    const host = spawn(process.execPath, [resolve("dist/host.cjs"), "--user-data-dir", profile, "--pass=--disable-features=CalculateNativeWinOcclusion", "--pass=--window-position=60,60"], { env: { ...process.env, ...own, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const host = spawn(process.execPath, [resolve("dist/host.cjs"), "--user-data-dir", profile, ...["--disable-features=CalculateNativeWinOcclusion", "--window-position=60,60", ...ALWAYS].map(a => "--pass=" + a)], { env: { ...process.env, ...own, ...env }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     host.stdout.on("data", chunk => (out += chunk));
     host.stderr.on("data", chunk => (out += chunk));
@@ -101,5 +101,45 @@ test("the agent's panel: reads the shared page, opens a tab of its own, asks bef
   } finally {
     await claude.close();
     await site.close();
+  }
+});
+
+test("the agent's panel asks for no key while Aer is still looking for what the person has", { skip: process.platform === "win32" && "what is slow here is a script" }, async () => {
+  const aer = new Hosted();
+  const dir = join(aer.profile, "slow");
+  mkdirSync(dir);
+  // On a busy computer the person's shell is long in saying where their programs are, and so is the search for one there.
+  for (const [name, text] of [
+    ["shell", `sleep 6; printf '\\n%s' "$PATH"`],
+    ["which", `sleep 5; [ "$1" = claude ]`],
+  ]) {
+    writeFileSync(join(dir, name), "#!/bin/sh\n" + text + "\n");
+    chmodSync(join(dir, name), 0o755);
+  }
+  try {
+    await aer.start([], [], { AER_GH: "aer-test-has-no-gh", ANTHROPIC_API_KEY: "", SHELL: join(dir, "shell"), PATH: dir + ":" + process.env.PATH });
+    await aer.closeBar();
+    await aer.shell.eval(`aerBridge.emit("shortcut", "agent")`);
+    let asked = false;
+    await until("the panel to say that it runs on Claude Code", async () => {
+      asked ||= await aer.shell.eval(`!!document.querySelector(".agent-key")`);
+      return aer.shell.eval(`document.querySelector(".agent-engine")?.innerText.includes("Claude Code")`);
+    }, 20000);
+    assert.ok(!asked);
+  } finally {
+    await aer.dispose();
+  }
+});
+
+test("what goes wrong in one place does not end the host, and the browser with it", async () => {
+  const aer = new Hosted();
+  try {
+    await aer.start([], [], { AER_GH: "aer-test-has-no-gh" });
+    await aer.shell.eval(`aerHost("no call at all"), 1`);
+    await sleep(800);
+    assert.ok(aer.alive(), "it is still there");
+    assert.equal(await aer.shell.eval(`Promise.race([aer.agentState().then(() => "answered"), new Promise(r => setTimeout(r, 4000, "no answer"))])`), "answered");
+  } finally {
+    await aer.dispose();
   }
 });

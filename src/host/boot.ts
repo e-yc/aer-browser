@@ -1,8 +1,8 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import Module from "node:module";
 import * as path from "node:path";
-import { type Build, MAX_TRIES, payloadDir, readJson, triesOf, updateFile, updatesDir, waiting } from "./update";
+import { type Build, giveUpOn, isRunning, payloadDir, readJson, startAgain, triesOf, updateFile, updatesDir, waiting } from "./update";
 
 // The first code an installed Aer runs (the Chromium build). It starts the
 // newest update that fits this package, or else the code the package came
@@ -15,6 +15,7 @@ import { type Build, MAX_TRIES, payloadDir, readJson, triesOf, updateFile, updat
 //   modules/           the native modules Aer's code is not bundled with
 //   blocker/           the blocker of ads and trackers
 //   app/               Aer's own code, as built when the package was made
+// On a Mac the browser is Aer.app itself, and the rest is in its Resources/aer.
 
 const root = path.resolve(__dirname, "..");
 const pkg = readJson<{ generation: number; chrome: string; launcher: string }>(path.join(root, "aer-package.json"));
@@ -47,21 +48,22 @@ if (process.platform === "win32") {
 
 fs.mkdirSync(updatesDir(), { recursive: true });
 const update = waiting(installed);
-// Only one Aer runs at a time, so every other update on disk is finished with.
+const second = isRunning();
+// Every other update on disk is finished with, unless an Aer is running from it.
 const keep = update ? path.basename(payloadDir(update)) : "";
-for (const name of fs.readdirSync(updatesDir())) {
+for (const name of second ? [] : fs.readdirSync(updatesDir())) {
   if (/^b\d+(\.partial)?$/.test(name) && name !== keep) fs.rmSync(updateFile(name), { recursive: true, force: true });
 }
 
 if (update) {
-  fs.writeFileSync(updateFile("starting.json"), JSON.stringify({ number: update.number, tries: triesOf(update) + 1 }));
+  if (!second) fs.writeFileSync(updateFile("starting.json"), JSON.stringify({ number: update.number, tries: triesOf(update) + 1 }));
   try {
     require(path.join(payloadDir(update), "host.cjs"));
   } catch (error) {
     console.error("The update did not start:", error);
     // Half-started code cannot be unwound, so start again on the installed build.
-    fs.writeFileSync(updateFile("starting.json"), JSON.stringify({ number: update.number, tries: MAX_TRIES }));
-    spawn(process.env.AER_LAUNCHER!, [], { detached: true, stdio: "ignore" }).unref();
+    giveUpOn(update);
+    startAgain();
     process.exit(1);
   }
 } else {

@@ -1,5 +1,6 @@
 // A stand-in for Claude that plays a fixed script over the real API's wire
-// format, so the agent can be tested without an account or a network.
+// format, so the agent can be tested without an account or a network. A text
+// comes in one piece, or in `pieces`, with `every` milliseconds between them.
 import { createServer } from "node:http";
 
 export function startClaude(script) {
@@ -7,7 +8,7 @@ export function startClaude(script) {
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", chunk => (body += chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       const asked = JSON.parse(body);
       seen.model = asked.model;
       seen.tools = (asked.tools ?? []).map(t => t.name);
@@ -20,14 +21,17 @@ export function startClaude(script) {
         ["message_start", { message: { id: "msg_" + seen.requests, type: "message", role: "assistant", model: asked.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } }],
         ...blocks.flatMap((block, index) =>
           block.type === "text"
-            ? [["content_block_start", { index, content_block: { type: "text", text: "" } }], ["content_block_delta", { index, delta: { type: "text_delta", text: block.text } }], ["content_block_stop", { index }]]
+            ? [["content_block_start", { index, content_block: { type: "text", text: "" } }], ...(block.pieces ?? [block.text]).flatMap(text => [["content_block_delta", { index, delta: { type: "text_delta", text } }], ["pause", block.every]]), ["content_block_stop", { index }]]
             : [["content_block_start", { index, content_block: { type: "tool_use", id: block.id, name: block.name, input: {} } }], ["content_block_delta", { index, delta: { type: "input_json_delta", partial_json: JSON.stringify(block.input) } }], ["content_block_stop", { index }]],
         ),
         ["message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 20 } }],
         ["message_stop", {}],
       ];
       res.writeHead(200, { "content-type": "text/event-stream" });
-      for (const [type, data] of events) res.write("event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n");
+      for (const [type, data] of events) {
+        if (type !== "pause") res.write("event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n");
+        else if (data) await new Promise(done => setTimeout(done, data));
+      }
       res.end();
     });
   });

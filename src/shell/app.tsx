@@ -1,10 +1,10 @@
 import { h, render } from "preact";
 import type * as preact from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ICONS } from "./icons";
 import { AGENT_MARKS } from "./agent-marks";
-import { AgentPanel } from "./agent";
-import { brief, hasPanel, hostOf, Icon, isNews, isWriting, Live, Panel, pullReport, samePage, standOf, useSites } from "./cards";
+import { AgentPanel, goOnWith, talkNow, type Talk } from "./agent";
+import { brief, drafts, hasPanel, hostOf, Icon, isNews, isWriting, Live, Panel, pullReport, samePage, standOf, useSites } from "./cards";
 import { allowLedges, lightLedges } from "./ledge";
 import type { Pull } from "../sites/github";
 import type { Act, Choice, Report } from "../sites/types";
@@ -69,7 +69,25 @@ type Session = { tabs: Tab[]; activeId: string | null; spaces?: Space[]; spaceId
 // Where a site's floating window was last put. What else it says is the browser's own affair.
 type Floating = { site: string; kind: string } & Record<string, unknown>;
 
+type Glance = { id: string; url: string; parentId: string };
+// What one shell leaves the next when a newer build takes its place while Aer
+// runs: the tabs as they stand, and what is open.
+type Left = {
+  session: Session;
+  sidebar: boolean;
+  agentOpen: boolean;
+  settingsOpen: boolean;
+  bar: Bar;
+  glance: Glance | null;
+  downloads: Download[];
+  closed: Tab[];
+  talk?: Talk | null;
+  drafts?: [string, string][];
+  typing?: boolean; // whether the keyboard was the shell's
+};
+
 declare const __AER_BUILD__: string;
+declare const __AER_MADE__: number;
 
 declare const aer: {
   loadTab(id: string, url: string | null): Promise<void>;
@@ -155,9 +173,29 @@ declare const aer: {
   onFloating(handler: (place: Floating) => void): () => void;
   setPaper(paper: { ground: string; dark: boolean; corner: boolean }): void;
   dropCard(site: string): void;
-  onUpdateReady(handler: (stamp: string) => void): () => void;
-  restartToUpdate(): void;
+  onUpdateReady(handler: (update: { stamp: string; restart: boolean }) => void): () => void;
+  takeUpdate(): void;
+  onLeave(handler: (take: (left: Left | null) => void) => void): () => void;
+  leftBehind(): Promise<Left | null>;
+  /** What is typed goes to the shell, or to the page in front. A box of the shell's that is given the focus does not have it before that. */
+  keyboard(shells: boolean): void;
 };
+
+// The host answers at once, unless the whole computer is busy. What the person
+// was writing is worth a wait then, and is asked for again in case an answer
+// went missing. The host itself gives up on a shell after ten seconds.
+const whatWasLeft = () =>
+  new Promise<Left | null>(done => {
+    const end = (left: Left | null) => {
+      clearInterval(again);
+      clearTimeout(late);
+      done(left);
+    };
+    const ask = () => void aer.leftBehind().then(end);
+    const again = setInterval(ask, 1000);
+    const late = setTimeout(end, 8000, null);
+    ask();
+  });
 
 // A strip of the page along each of its four edges, as small RGBA pictures.
 type Strip = { w: number; h: number; data: Uint8Array };
@@ -293,26 +331,25 @@ function App() {
   }
 
   // Swap the live page for a picture of it: take the picture, wait until it is
-  // decoded and painted, and only then move the live page out of the way.
+  // decoded and painted, and only then move the live page out of the way. If it
+  // is wanted back by then, it stays.
+  const stillTurn = useRef(0);
   async function freeze(replace: boolean) {
+    const turn = ++stillTurn.current;
     const image = await aer.freezePage();
     if (image) {
       const probe = new Image();
       probe.src = image;
       await probe.decode().catch(() => {});
     }
-    if (image || replace) showStill(image);
+    if (stillTurn.current !== turn) return;
+    if (image || replace) setStill(image);
     // Two frames, so the picture is on screen; but never wait long on a window that is not painting.
     await Promise.race([new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))), new Promise(done => setTimeout(done, 120))]);
-    await aer.hidePage();
+    if (stillTurn.current === turn) await aer.hidePage();
   }
 
   // Coming back, the picture stays up for a moment after the live page returns.
-  const stillTurn = useRef(0);
-  function showStill(image: string | null) {
-    stillTurn.current++;
-    setStill(image);
-  }
   function thaw() {
     const turn = ++stillTurn.current;
     aer.thawPage();
@@ -510,8 +547,8 @@ function App() {
   const findRef = useRef<HTMLInputElement>(null);
   const [asks, setAsks] = useState<{ ask: string; host: string; what: string }[]>([]);
   const [note, setNote] = useState<string | null>(null);
-  // The stamp of a newer build waiting for a restart.
-  const [update, setUpdate] = useState<string | null>(null);
+  // A newer build that waits for the person, and whether it takes a restart.
+  const [update, setUpdate] = useState<{ stamp: string; restart: boolean } | null>(null);
   const [downloads, setDownloads] = useState<Download[]>([]);
   const [suggest, setSuggest] = useState<Entry[]>([]);
   function closeFind() {
@@ -541,7 +578,8 @@ function App() {
       aer.onNote(text => {
         setNote(text);
         clearTimeout(noteTimer);
-        noteTimer = window.setTimeout(() => setNote(null), 1100);
+        // Long enough to be read.
+        noteTimer = window.setTimeout(() => setNote(null), Math.max(1100, text.length * 70));
       }),
       aer.onUpdateReady(setUpdate),
     ];
@@ -801,10 +839,21 @@ function App() {
     return [...list.filter(t => t.kind === "fav"), ...list.filter(t => t.kind === "pin" && t.spaceId === sid), ...list.filter(t => t.kind === "tab" && t.spaceId === sid)];
   };
 
-  function activate(id: string | null) {
-    // Picking a tab from the floating sidebar puts the sidebar away, so the tab is seen at once.
+  // A tab that comes to the front is seen at once, so what lies over the page
+  // goes. Behind the page it would still count as open, and nobody could get at it.
+  function clearTheWay() {
+    if (glanceRef.current) closeGlance(false);
+    if (menuRef.current) closeMenu(null);
+    if (state.current.bar) closeBar();
+    closePicker();
+    closeSettings();
     if (peekFrozen.current) setPeek(false);
+  }
+
+  function activate(id: string | null) {
     const tab = id ? state.current.tabs.find(t => t.id === id) : null;
+    if (tab) clearTheWay();
+    else if (peekFrozen.current) setPeek(false);
     if (tab && !tab.loaded && tab.url) {
       loadTab(tab.id, tab.url);
       patch(tab.id, { loaded: true });
@@ -825,6 +874,7 @@ function App() {
     if (opts.input) navigate(tab.id, opts.input);
     else loadTab(tab.id, url);
     if (!opts.background) {
+      clearTheWay();
       lastActive.current[tab.spaceId] = tab.id;
       setActiveId(tab.id);
       aer.activateTab(tab.id);
@@ -955,16 +1005,16 @@ function App() {
   useEffect(() => sendLayout(), [strip, sideRight, barSide]);
   // Settings are a card over the middle of the window, and across the top a
   // menu or a picker has no sidebar to stay within, so the page is a still
-  // picture for as long as one is open. The thaw waits for the freeze, or a
-  // menu closed at once would leave the page hidden.
+  // picture for as long as one is open.
   const stripOverlay = settingsOpen || (strip && ((!!menu && !menu.anywhere) || picking !== null));
-  const stripFreeze = useRef<Promise<void> | null>(null);
+  const stripFrozen = useRef(false);
   useEffect(() => {
-    if (stripOverlay && !stripFreeze.current && !state.current.bar && !peekFrozen.current && !glanceRef.current) stripFreeze.current = freeze(true);
-    else if (!stripOverlay && stripFreeze.current) {
-      const frozen = stripFreeze.current;
-      stripFreeze.current = null;
-      void frozen.then(() => !state.current.bar && !peekFrozen.current && thaw());
+    if (stripOverlay && !stripFrozen.current && !state.current.bar && !peekFrozen.current && !glanceRef.current) {
+      stripFrozen.current = true;
+      void freeze(true);
+    } else if (!stripOverlay && stripFrozen.current) {
+      stripFrozen.current = false;
+      if (!state.current.bar && !peekFrozen.current) thaw();
     }
   }, [stripOverlay]);
   // The tab in front is kept in view as the row of tabs scrolls.
@@ -974,19 +1024,21 @@ function App() {
 
   // A glance: a link followed out of a pinned tab opens in a page floating
   // over a still picture of that tab, to be kept as a tab of its own or put away.
-  const [glance, setGlanceState] = useState<{ id: string; url: string; parentId: string } | null>(null);
-  const glanceRef = useRef(glance);
-  glanceRef.current = glance;
+  const [glance, setGlanceState] = useState<Glance | null>(null);
+  // Which one it is, from the moment it is asked for: it is drawn only once the page under it is a picture.
+  const glanceRef = useRef<Glance | null>(null);
   const glanceSlot = useRef<HTMLDivElement>(null);
+  async function showGlance(made: Glance) {
+    glanceRef.current = made;
+    await freeze(true);
+    if (glanceRef.current === made) setGlanceState(made);
+  }
   useEffect(() => aer.setPinned(tabs.filter(t => t.kind !== "tab").map(t => t.id)), [tabs]);
   useEffect(
     () =>
-      aer.onGlance(async link => {
+      aer.onGlance(link => {
         if (glanceRef.current || state.current.bar || peekFrozen.current) return void aer.navigate(link.parentId, link.url);
-        const made = { id: newId(), url: link.url, parentId: link.parentId };
-        glanceRef.current = made;
-        await freeze(true);
-        setGlanceState(made);
+        void showGlance({ id: newId(), url: link.url, parentId: link.parentId });
       }),
     [],
   );
@@ -1129,6 +1181,7 @@ function App() {
   const nameOf = (tab: Tab) => tab.name || (tab.title && sites.titleOf(tab)) || labelOf(tab);
   // Puts a tab in front that is being sent somewhere, so where it was is not loaded first.
   function bringForward(id: string) {
+    clearTheWay();
     patch(id, { loaded: true, seen: Date.now(), wants: false });
     lastActive.current[state.current.spaceId] = id;
     setActiveId(id);
@@ -1268,19 +1321,26 @@ function App() {
   useEffect(() => {
     const off = [
       aer.onTabAdopted(made => {
+        // A page outlives the shell's process. One that comes after it has its tab already, and it is awake.
+        if (state.current.tabs.some(t => t.id === made.id)) return patch(made.id, { url: made.url, loaded: true });
+        if (made.id === glanceRef.current?.id) return;
         const tab: Tab = { id: made.id, kind: "tab", spaceId: state.current.spaceId, url: made.url, title: "", loaded: true, seen: Date.now(), name: made.name, byAgent: made.agent || undefined };
         const next = [...state.current.tabs, tab];
         state.current.tabs = next;
         setTabs(next);
         if (made.active) activate(made.id);
       }),
-      aer.onTabSelect(id => goTo(id)),
+      aer.onTabSelect(id => (id === glanceRef.current?.id ? closeGlance(true) : goTo(id))),
       aer.onTabRemove(id => closeTab(id)),
       aer.onTabAgent(id => patch(id, { byAgent: true })),
     ];
     return () => off.forEach(stop => stop());
   }, []);
 
+  function openSettings() {
+    menuHeld.current = true;
+    setSettingsOpen(true);
+  }
   function closeSettings() {
     setSettingsOpen(false);
     menuHeld.current = false;
@@ -1473,13 +1533,15 @@ function App() {
     state.current.bar = next;
     setBar(next);
     await freeze(!peekFrozen.current);
-    requestAnimationFrame(() => {
-      barRef.current?.focus();
-      barRef.current?.select();
-    });
   }
+  // It has the keyboard as soon as it is there, as the first letters are typed right after the shortcut.
+  useLayoutEffect(() => {
+    barRef.current?.focus();
+    barRef.current?.select();
+  }, [!bar]);
 
   function closeBar() {
+    state.current.bar = null;
     setBar(null);
     if (peekFrozen.current) return; // the sidebar is still out over the page
     thaw();
@@ -1541,7 +1603,7 @@ function App() {
       const here = state.current.spaces.find(s => s.id === state.current.spaceId)?.folder;
       const where = here ? "In " + here.split(/[\\/]/).pop() : "A shell in a tab";
       rows.push({ label: "New terminal", hint: where, run: () => void addTab("aer://terminal/#" + newId(), { term: { cwd: here } }) });
-      if (aer.platform === "win32" && (!query || "attach a window".includes(query) || "app".includes(query))) {
+      if (aer.platform === "win32" && !aer.ownActions && (!query || "attach a window".includes(query) || "app".includes(query))) {
         rows.push({ label: "Attach a window", hint: "Another program, in a tab", run: () => setTimeout(() => openBar("windows"), 60) });
       }
       // A task: its own branch and working copy of the project, with an agent started in it.
@@ -1703,14 +1765,19 @@ function App() {
     bringForward(id);
   }
 
-  // Start-up: restore the last session, or open the command bar on an empty window.
+  // Start-up: go on from the shell whose place this one takes, or restore the last session, or open the command bar on an empty window.
   useEffect(() => {
-    aer.loadSession().then(session => {
+    const start = async () => {
+      const left = aer.ownActions ? await whatWasLeft() : null;
+      // The browser says which tabs are awake right after this, so nothing below may wait.
+      const kept = await aer.loadSession();
+      const session = left?.session ?? kept;
       const restoredSpaces = session?.spaces?.length ? session.spaces : state.current.spaces;
       const sid = session?.spaceId && restoredSpaces.some(s => s.id === session.spaceId) ? session.spaceId : restoredSpaces[0].id;
       const restored = (session?.tabs ?? [])
         .filter(t => t.url)
-        .map(t => ({ ...t, seen: t.seen ?? Date.now(), kind: t.kind ?? "tab", spaceId: t.spaceId && restoredSpaces.some(s => s.id === t.spaceId) ? t.spaceId : sid, loaded: false }) as Tab);
+        .map(t => ({ ...t, seen: t.seen ?? Date.now(), kind: t.kind ?? "tab", spaceId: t.spaceId && restoredSpaces.some(s => s.id === t.spaceId) ? t.spaceId : sid, loaded: !!left && !!t.loaded }) as Tab);
+      state.current = { ...state.current, tabs: restored, spaces: restoredSpaces, spaceId: sid };
       setSpaces(restoredSpaces);
       if (session?.theme) setTheme(session.theme);
       if (session?.folders) setFolders(session.folders);
@@ -1723,18 +1790,37 @@ function App() {
       }
       if (session?.split?.every(id => restored.some(t => t.id === id))) {
         // Both halves have to be awake for the split to show.
-        for (const t of restored) if (session.split.includes(t.id)) loadTab(t.id, t.url);
-        setTabs(restored.map(t => (session.split!.includes(t.id) ? { ...t, loaded: true } : t)));
+        for (const t of restored) {
+          if (!session.split.includes(t.id) || t.loaded) continue;
+          loadTab(t.id, t.url);
+          t.loaded = true;
+        }
         setSplit(session.split);
       }
       setSpaceId(sid);
       setTabs(restored);
-      state.current = { ...state.current, tabs: restored, spaces: restoredSpaces, spaceId: sid };
       const wanted = restored.find(t => t.id === session?.activeId && (t.kind === "fav" || t.spaceId === sid));
       if (wanted) activate(wanted.id);
       else if (!restored.length) openBar("new");
+      if (left) {
+        setSidebar(left.sidebar);
+        goOnWith(left.talk ?? null);
+        setAgentOpen(left.agentOpen);
+        for (const [id, words] of left.drafts ?? []) drafts.set(id, words);
+        // The page in front has just been given it, and what is typed on would go there.
+        if (left.typing) aer.keyboard(true);
+        if (left.settingsOpen) openSettings();
+        setDownloads(list => [...list, ...left.downloads.filter(d => !list.some(l => l.id === d.id))]);
+        closed.current = left.closed;
+        if (left.glance) void showGlance(left.glance);
+        if (left.bar) {
+          void openBar(left.bar.mode).then(() => barRef.current?.focus());
+          setBar(left.bar);
+        }
+      }
       setReady(true);
-    });
+    };
+    void start();
     const off = [
       aer.onTabUpdate(update => setTabs(list => list.map(t => (t.id === update.id ? { ...t, ...update, title: update.title || t.title, favicon: update.favicon || t.favicon, url: update.url || t.url } : t)))),
       aer.onTabOpened(opened => addTab(opened.url, { afterId: opened.parentId, background: opened.background })),
@@ -1745,6 +1831,7 @@ function App() {
         if (name === "new-tab") openBar("new");
         if (name === "history") openBar("history");
         if (name === "agent") setAgentOpen(open => !open);
+        if (name === "settings") openSettings();
         if (name === "new-terminal") addTab("aer://terminal/#" + newId(), { term: { cwd: state.current.spaces.find(s => s.id === state.current.spaceId)?.folder } });
         if ((name === "find-next" || name === "find-previous") && id && findRef.current?.value) aer.find(id, findRef.current.value, name === "find-next", false);
         else if (name.startsWith("find") && id) {
@@ -1752,6 +1839,7 @@ function App() {
           requestAnimationFrame(() => {
             findRef.current?.focus();
             findRef.current?.select();
+            aer.keyboard(true);
           });
         }
         if (name === "focus-address") openBar("edit");
@@ -1844,11 +1932,23 @@ function App() {
     };
   }, []);
 
+  const session: Session = { tabs, activeId, spaces, spaceId, theme, split, folders, archived, settings, pullsSeen, floating };
+  const leaving = useRef<Left | null>(null);
+  leaving.current = ready ? { session, sidebar, agentOpen, settingsOpen, bar, glance, downloads, closed: closed.current } : null;
+  useEffect(
+    () =>
+      aer.onLeave(take => {
+        if (findRef.current) closeFind();
+        const typing = document.hasFocus() && !!document.activeElement?.matches("input, textarea");
+        take(leaving.current && { ...leaving.current, talk: talkNow(), drafts: [...drafts], typing });
+      }),
+    [],
+  );
   useEffect(() => {
     if (!ready) return;
     const timer = setTimeout(() => {
       const kept = tabs.filter(t => !t.url.startsWith("aer://window")).map(({ id, kind, spaceId: sid, url, title, favicon, name, home, folder, seen, cwd, base, task, agent }) => ({ id, kind, spaceId: sid, url, title, favicon, name, home, folder, seen, cwd, base, task, agent }));
-      aer.saveSession({ tabs: kept, activeId, spaces, spaceId, theme, split, folders, archived, settings, pullsSeen, floating });
+      aer.saveSession({ ...session, tabs: kept });
     }, 400);
     return () => clearTimeout(timer);
   }, [tabs, activeId, spaces, spaceId, theme, split, folders, archived, settings, pullsSeen, floating, ready]);
@@ -2354,21 +2454,15 @@ function App() {
             <Icon d="M6 2.5v7M2.5 6h7" />
           </button>
           {update ? (
-            <button class="build update" title={"Build " + update + " is ready. Restarting closes terminals and agents that are running."} onClick={() => aer.restartToUpdate()}>
-              Restart to update
+            <button class="build update" title={"Build " + update.stamp + " is ready. " + (update.restart ? "Restarting closes terminals and agents that are running." : "Tabs, terminals and agents stay as they are.")} onClick={() => aer.takeUpdate()}>
+              {update.restart ? "Restart to update" : "Update"}
             </button>
           ) : (
-            <span class="build" title="The build of Aer that is running">{__AER_BUILD__}</span>
+            <span class="build" title={"The build of Aer that is running, made " + new Date(__AER_MADE__).toLocaleString([], { dateStyle: "long", timeStyle: "short" })}>
+              {__AER_BUILD__}
+            </span>
           )}
-          <button
-            class="space-add"
-            title="Settings"
-            aria-label="Settings"
-            onClick={() => {
-              menuHeld.current = true;
-              setSettingsOpen(true);
-            }}
-          >
+          <button class="space-add" title="Settings" aria-label="Settings" onClick={openSettings}>
             <Icon d="M2.5 4h3M8 4h1.5M2.5 8H4M6.5 8h3M5.5 2.8v2.4M4 6.8v2.4" />
           </button>
           <div class="sidebar-grip" role="separator" aria-label="Resize sidebar" onPointerDown={dragSidebar} />
@@ -2409,7 +2503,8 @@ function App() {
                 ["Video follows you out of its tab", "pip", [[true, "On"], [false, "Off"]]],
                 ...(aer.ownActions ? [["Lift a video out by its corner", "corner", [[true, "On"], [false, "Off"]]]] : []),
                 ["Links out of pinned tabs open as a peek", "glance", [[true, "On"], [false, "Off"]]],
-                ["Links from other apps open in", "little", [[true, "A small window"], [false, "A tab"]]],
+                // The fork opens them as tabs; it has no small window yet.
+                ...(aer.ownActions ? [] : [["Links from other apps open in", "little", [[true, "A small window"], [false, "A tab"]]]]),
                 ["Appearance", "theme", [["light", "Light"], ["dark", "Dark"], ["black", "Black"], ["auto", "Auto"]]],
                 ["Tabs", "tabs", [["side", "In a sidebar"], ["top", "Across the top"]]],
                 ["Sidebar on the", "side", [["left", "Left"], ["right", "Right"]]],

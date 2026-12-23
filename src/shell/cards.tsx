@@ -799,7 +799,7 @@ export function Live({ tabs, front, strip, rested, sites, quietSites, go, open, 
 
 // What is being written to a page and has not been sent, by tab. The page may
 // lose its box for a moment, and the panel be folded away: the words are kept.
-const drafts = new Map<string, string>();
+export const drafts = new Map<string, string>();
 export const isWriting = () => !!(document.activeElement as HTMLInputElement | null)?.matches?.(".panel-field") && !!(document.activeElement as HTMLInputElement).value.trim();
 
 type PanelProps = {

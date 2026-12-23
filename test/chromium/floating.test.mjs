@@ -3,7 +3,7 @@
 // shell keeps the places and hands them back is tested on any engine.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { Hosted, STAND_IN, until, sleep } from "./harness.mjs";
+import { Hosted, STAND_IN, closeAll, sleep, until } from "./harness.mjs";
 import { page, startWeb } from "./web.mjs";
 
 const skip = STAND_IN && "ordinary Chrome places its windows its own way";
@@ -31,10 +31,7 @@ before(async () => {
   await aer.start([], web.flags, { AER_GH: "aer-test-has-no-gh" });
   await aer.closeBar();
 });
-after(async () => {
-  await aer?.dispose();
-  web?.close();
-});
+after(() => closeAll(aer, web));
 
 const float = async (path, ready) => {
   const target = await aer.page(path);
@@ -54,8 +51,9 @@ test("a site's small page opens again where the person had it", { skip }, async 
   const small = await until("its target", () => aer.target(t => t.title === "a small page"));
   const { windowId } = await small.send("Browser.getWindowForTarget");
   await small.send("Browser.setWindowBounds", { windowId, bounds: { left: 90, top: 110, width: 520, height: 420 } });
-  const told = await until("the shell to be told", () => aer.shell.eval(`__t.floating.findLast(p => p.site === "call.example")`));
-  assert.deepEqual([told.kind, told.right, told.bottom, told.x], ["page", false, false, 90]);
+  const told = await until("the shell to be told", () => aer.shell.eval(`__t.floating.findLast(p => p.site === "call.example" && p.width === 520)`));
+  // Counted from the edge of the screen's room for windows, which a Dock at the side takes some of.
+  assert.deepEqual([told.kind, told.right, told.bottom, told.x], ["page", false, false, 90 - (await opener.eval("screen.availLeft"))]);
   const left = await box(opener);
   await opener.send("Page.close").catch(() => {});
   await sleep(500);

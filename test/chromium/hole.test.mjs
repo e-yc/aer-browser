@@ -3,7 +3,7 @@
 // DevTools can, so that is how they are seen here.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { Hosted, Target, until, sleep } from "./harness.mjs";
+import { Hosted, Target, closeAll, sleep, until } from "./harness.mjs";
 import { page, startWeb } from "./web.mjs";
 
 let web;
@@ -91,17 +91,14 @@ before(async () => {
   await aer.start([], web.flags, { AER_GH: "aer-test-has-no-gh" });
   await aer.closeBar();
 });
-after(async () => {
-  await aer?.dispose();
-  web?.close();
-});
+after(() => closeAll(aer, web));
 
 let opened = 0;
 const open = async path => {
   const address = `films.example${path}?${++opened}`;
   const tab = await aer.openTab("https://" + address);
   const target = await aer.page(address);
-  await until("the page", () => target.eval(`document.readyState === "complete" && (!window.v || v.videoWidth > 0 && !v.paused)`));
+  await until("the page", () => target.eval(`document.title && document.readyState === "complete" && (!window.v || v.videoWidth > 0 && !v.paused)`));
   return Object.assign(target, { tab });
 };
 // A frame from another site is a target of its own.
@@ -268,23 +265,31 @@ test("the hole has the shape of what was taken out", async () => {
   }
 });
 
-test("nothing of the black a player lies on shows around the hole", async () => {
+test("neither the black a player lies on nor the picture shows around the hole", async () => {
   await aer.shell.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
   const film = await open("/uneven");
   await float(film);
   const hole = await seen(film, "hole");
   const { data } = await film.send("Page.captureScreenshot", { format: "png", clip: { x: hole.x - 4, y: hole.y - 4, width: hole.w + 9, height: hole.h + 9, scale: 2 } });
-  // The darkest there is within eight of the edge, on white paper: the shadow, and it is a light one.
-  const darkest = await film.eval(`(async () => {
+  // On white paper, within eight of the edge. The film goes through all the colours, and there is none in paper. What is darkest is
+  // the shadow, and a light one; at the lower right there is next to none, so anything dark would be of the player.
+  const [darkest, corner, brightest] = await film.eval(`(async () => {
     const image = await createImageBitmap(await (await fetch("data:image/png;base64,${data}")).blob());
     const { width: w, height: h } = image, pen = new OffscreenCanvas(w, h).getContext("2d");
     pen.drawImage(image, 0, 0);
     const dots = pen.getImageData(0, 0, w, h).data;
-    let least = 255;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (Math.min(x, y, w - 1 - x, h - 1 - y) < 24) least = Math.min(least, dots[4 * (y * w + x) + 1]);
-    return least / 255;
+    let least = 255, last = 255, most = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (Math.min(x, y, w - 1 - x, h - 1 - y) < 24) {
+      const dot = dots.slice(4 * (y * w + x), 4 * (y * w + x) + 3);
+      least = Math.min(least, dot[1]);
+      if (x > w - 60 && y > h - 60) last = Math.min(last, dot[1]);
+      most = Math.max(most, Math.max(...dot) - Math.min(...dot));
+    }
+    return [least / 255, last / 255, most / 255];
   })()`);
   assert.ok(darkest > 0.7, `the darkest of it is ${darkest.toFixed(2)}`);
+  assert.ok(corner > 0.8, `the darkest at the lower right is ${corner.toFixed(2)}`);
+  assert.ok(brightest < 0.05, `the most colourful of it is ${brightest.toFixed(2)}`);
   await aer.shell.send("Emulation.setEmulatedMedia", { features: [] });
   await done(film);
 });
@@ -390,9 +395,11 @@ test("a video in a component or a frame is lifted the same way", async () => {
   const frame = await embedded();
   await until("the film", () => frame.eval("window.v?.videoWidth > 0"));
   await enter(holder);
-  await sleep(200);
-  await wander(holder, 300, 300);
-  const corner = await seen(frame, "corner");
+  // The program comes to such a frame when the pointer does, which takes a moment. A hand is still moving then.
+  const corner = await until("the corner", async () => {
+    await wander(holder, 300, 300);
+    return (it => it?.seen === 1 && it)(await inside(frame, "corner"));
+  });
   await holder.click(100 + corner.x + 15, 100 + corner.y + 15);
   await until("it to be out", () => isOut(frame));
   const hole = await seen(frame, "hole");
@@ -443,18 +450,21 @@ test("the hole takes its colours from the shell, and the corner its leave", asyn
   await film.eval("document.exitPictureInPicture()");
   await wander(film, 200, 200);
   await seen(film, "corner");
-  await aer.press('[aria-label="Settings"]');
-  const turn = name => aer.shell.eval(`[...document.querySelectorAll('[aria-label="Lift a video out by its corner"] button')].find(b => b.innerText === "${name}").click()`);
+  const turn = async name => {
+    await aer.press('[aria-label="Settings"]');
+    await aer.shell.eval(`[...document.querySelectorAll('[aria-label="Lift a video out by its corner"] button')].find(b => b.innerText === "${name}").click()`);
+    // The settings lie over the page, and the pointer has to get at that.
+    await aer.shell.key("Escape", "Escape", 27);
+    await until("the settings to close", () => aer.shell.eval(`!document.querySelector('[aria-label="Lift a video out by its corner"]')`));
+  };
   await turn("Off");
   await until("the corner to go", async () => !(await inside(film, "corner")).seen);
   await wander(film, 210, 200);
   await sleep(300);
   assert.ok(!(await inside(film, "corner")).seen, "there is none once it is turned off");
   await turn("On");
-  await sleep(100);
   await wander(film, 220, 210);
   await seen(film, "corner");
-  await aer.shell.key("Escape", "Escape", 27);
   await done(film);
   assert.ok(aer.alive(), "the browser exited: " + (aer.fatal() ?? "no reason in its log"));
 });

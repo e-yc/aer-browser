@@ -2,15 +2,16 @@ import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { numberAfter } from "./build-number.mjs";
 
-// Every build gets the next number, shown in the sidebar so it is plain which
-// build is running. The counter is local to this machine (build-number.txt).
+// Every build has a number, shown in the sidebar so it is plain which build is
+// running, and by which an update is known to be newer.
 const version = JSON.parse(readFileSync("package.json", "utf8")).version;
-let number = 0;
+let last = 0;
 try {
-  number = Number(readFileSync("build-number.txt", "utf8")) || 0;
+  last = Number(readFileSync("build-number.txt", "utf8")) || 0;
 } catch {}
-number += 1;
+const number = numberAfter(last);
 writeFileSync("build-number.txt", String(number));
 const stamp = `${version}b${number}`;
 console.log("Aer " + stamp);
@@ -27,7 +28,7 @@ if (process.platform !== "win32") {
   }
 }
 
-const common = { bundle: true, sourcemap: true, logLevel: "warning", define: { __AER_BUILD__: JSON.stringify(stamp) } };
+const common = { bundle: true, sourcemap: true, logLevel: "warning", define: { __AER_BUILD__: JSON.stringify(stamp), __AER_MADE__: String(Date.now()) } };
 
 // The extension libraries find their own preload scripts beside themselves at
 // run time, so the engine loads them from node_modules instead of bundling them.
@@ -35,7 +36,6 @@ await build({ ...common, entryPoints: ["src/main/main.ts"], outdir: "dist", plat
 await build({ ...common, entryPoints: ["src/main/boot.ts"], outdir: "dist", platform: "node", format: "cjs", external: ["electron"] });
 // The Chromium build's updates fit a generation of package: the browser and runtime they were made to run on.
 const generation = Number(readFileSync("chromium/GENERATION", "utf8"));
-writeFileSync("dist/build.json", JSON.stringify({ stamp, number, base, generation }));
 await build({ ...common, entryPoints: ["src/main/preload.ts", "src/main/page.ts"], outdir: "dist", platform: "node", format: "cjs", external: ["electron"] });
 await build({ ...common, entryPoints: ["src/shell/app.tsx"], outfile: "dist/shell/app.js", platform: "browser", format: "iife", jsx: "automatic", jsxImportSource: "preact" });
 
@@ -65,3 +65,6 @@ cpSync("src/chromium/page-bridge.js", "dist/chromium/page-bridge.js");
 writeFileSync("dist/chromium/terminal.html", readFileSync("src/shell/terminal.html", "utf8").replace('<script src="terminal.js">', '<script src="page-bridge.js"></script><script src="terminal.js">'));
 writeFileSync("dist/chromium/diff.html", readFileSync("src/shell/diff.html", "utf8").replace("<script>", '<script src="page-bridge.js"></script><script>'));
 writeFileSync("dist/chromium/index.html", readFileSync("src/shell/index.html", "utf8").replace("img-src 'self' data: https: http:", "img-src 'self' data:").replace('<script src="app.js">', '<script src="bridge.js"></script><script src="app.js">'));
+
+// The last to be written: an Aer that runs from here takes the build up when this says so.
+writeFileSync("dist/build.json", JSON.stringify({ stamp, number, base, generation }));

@@ -1767,6 +1767,8 @@ function registerBridge() {
     frozen = true;
     applyActive();
   });
+  // Whether what is typed is the shell's now, or goes to the page in front.
+  ipcMain.on("keyboard", (_e, shells: boolean) => ((!shells && activeId && views.get(activeId)) || win).webContents.focus());
   ipcMain.handle("page:thaw", () => {
     frozen = false;
     applyActive();
@@ -1797,7 +1799,7 @@ function registerBridge() {
     if (action === "maximise") win.isMaximized() ? win.unmaximize() : win.maximize();
     if (action === "close") win.close();
   });
-  ipcMain.on("update:restart", () => {
+  ipcMain.on("update:take", () => {
     app.relaunch();
     app.quit();
   });
@@ -2632,7 +2634,7 @@ app.whenReady().then(async () => {
   for (const event of ["focus", "show", "restore"] as const) win.on(event as "focus", () => wakeTint());
   win.on("maximize", () => send("window:state", { maximised: true }));
   win.on("unmaximize", () => send("window:state", { maximised: false }));
-  if (!SHOT_MODE) watchForUpdate(stamp => send("update:ready", stamp));
+  if (!SHOT_MODE) watchForUpdate(stamp => send("update:ready", { stamp, restart: true }));
   if (SHOT_MODE) {
     win.webContents.on("console-message", (_e, _level, message) => console.log("AER_SHOT_CONSOLE", message));
     takeShots();

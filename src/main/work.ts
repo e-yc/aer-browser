@@ -1,7 +1,7 @@
 // The parts of Aer's engine that need nothing of Electron: reading Arc's
 // sidebar, Git tasks, the review of what changed, site icons. The Chromium
 // build's host program uses them as they are.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -147,6 +147,35 @@ export function writeLauncher(dir: string, base: string, program: string, script
   }
   return file;
 }
+// Started from the Finder or the Dock a program is not given what a terminal
+// gives: the PATH the person's own tools (git, gh, claude) are found by, and the
+// language, without which a shell takes its letters one byte at a time. Their
+// own shell knows the first, and may be long in saying so on a busy computer.
+export async function asFromTerminal() {
+  const ask = (program: string, args: string[]) =>
+    new Promise<string>(done => {
+      let said = "";
+      // An interactive shell pays no heed to the milder signal.
+      const asked = spawn(program, args, { timeout: 30_000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"] });
+      asked.stdout.on("data", chunk => (said += chunk));
+      asked.on("error", () => done(""));
+      asked.on("close", () => done(said));
+    });
+  await Promise.all([
+    ask(process.env.SHELL || "/bin/zsh", ["-ilc", 'printf "\\n%s" "$PATH"']).then(said => (process.env.PATH = said.split("\n").pop() || process.env.PATH)),
+    ask("defaults", ["read", "-g", "AppleLocale"]).then(said => {
+      const language = said.trim().split("@")[0] + ".UTF-8";
+      process.env.LANG ??= fs.existsSync("/usr/share/locale/" + language) ? language : "en_US.UTF-8";
+    }),
+  ]);
+}
+
+// The surroundings of a terminal or an agent. How this Aer is put together is
+// left out: whoever works on Aer in one of its own terminals would else start
+// the installed one's parts.
+const OWN = ["AER_PACKAGED", "AER_CHROME", "AER_BLOCKER", "AER_LAUNCHER"];
+export const forOthers = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !OWN.includes(name)));
+
 // How another program should start a launcher.
 export const launcherCommand = (launcher: string) => (WINDOWS ? ["cmd", "/c", launcher] : [launcher]);
 

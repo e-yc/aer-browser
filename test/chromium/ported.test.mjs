@@ -3,25 +3,22 @@
 // clearing history. A browser of its own, started with two small extensions.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { Aer, startSite, until, sleep } from "./harness.mjs";
+import { Aer, closeAll, sleep, startSite, until } from "./harness.mjs";
 
 // The blocker Aer comes with, when it has been fetched.
-const BLOCKER = resolve("vendor/blocker");
+const BLOCKER = existsSync("vendor/blocker") && realpathSync("vendor/blocker");
 let site;
 let aer;
 
 before(async () => {
   site = await startSite();
   aer = new Aer();
-  await aer.start([], [...(existsSync(BLOCKER) ? ["--aer-blocker=" + BLOCKER] : []), "--load-extension=" + ["extension-click", "extension-popup"].map(name => resolve("test/chromium", name)).join(",")]);
+  await aer.start([], [...(BLOCKER ? ["--aer-blocker=" + BLOCKER] : []), "--load-extension=" + ["extension-click", "extension-popup"].map(name => resolve("test/chromium", name)).join(",")]);
 });
 
-after(async () => {
-  await aer?.dispose();
-  await site?.close();
-});
+after(() => closeAll(aer, site));
 
 const up = () => assert.ok(aer.alive(), "the browser exited: " + (aer.fatal() ?? "no reason in its log"));
 const buttons = () => aer.shell.eval(`[...document.querySelectorAll(".caption .action")].map(b => ({ title: b.title, icon: b.querySelector("img")?.src.slice(0, 22) ?? "", badge: b.querySelector(".action-badge")?.innerText ?? "" }))`);
@@ -43,8 +40,13 @@ test("each extension has a button in the top bar, with its icon as data", async 
 });
 
 test("pressing an extension's button reaches the extension", async () => {
-  await press("Aer test clicker");
-  await until("the extension's answer on its button", async () => (await buttons()).find(b => b.title === "Aer test clicker")?.badge === "hi");
+  const answered = async () => (await buttons()).find(b => b.title === "Aer test clicker")?.badge === "hi";
+  // It was loaded a moment ago. Until it has run for the first time Chromium lets a press go by.
+  for (let tries = 0; tries < 5 && !(await answered()); tries++) {
+    await press("Aer test clicker");
+    await until("an answer", answered, 1500).catch(() => {});
+  }
+  assert.ok(await answered(), "the extension's answer is on its button");
   up();
 });
 
@@ -117,13 +119,13 @@ test("a login used on a site is offered to be kept, and settings lists it and ca
 test("making a page larger says how large in the top bar", async t => {
   await aer.shell.eval(`(window.__notes = [], aer.onNote(n => __notes.push(n)), 0)`);
   // Ctrl and the plus key, as the keyboard sends them.
-  if (!(await aer.pressWithCtrl("="))) return t.skip("the test window could not be brought to the front");
+  if (!(await aer.pressWithCtrl("="))) return t.skip("the key could not be pressed as a person would");
   await until("the size in the top bar", async () => (await aer.shell.eval("__notes")).includes("110%"));
   up();
 });
 
 test("ads and trackers are blocked by the blocker Aer comes with, and the setting turns it off", async t => {
-  if (!existsSync(BLOCKER)) return t.skip("the blocker has not been fetched (node chromium/fetch-blocker.mjs)");
+  if (!BLOCKER) return t.skip("the blocker has not been fetched (node chromium/fetch-blocker.mjs)");
   const page = await aer.page("/one");
   // The same server under its other name is another site to the page, as an
   // ad server would be. An address that reaches it answers "not found"; a

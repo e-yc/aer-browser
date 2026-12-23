@@ -7,10 +7,14 @@
 // between the two processes, not a port, so nothing else on the machine can
 // drive the browser through it. Over that channel it answers the shell's
 // calls and works in the browser's tabs.
+//
+// Aer.app alone goes the other way about it: an app on a Mac is one process, and
+// that has to be the browser. See chromium/launcher-mac.c.
 import { spawn } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { AgentTask, makeClient, type AgentEvent, type Effort } from "../main/agent";
@@ -21,8 +25,10 @@ import * as pty from "node-pty";
 import { GUIDE } from "./card-guide";
 import { siteLayer } from "./sites";
 import { holeLayer } from "./hole";
-import { type Build, confirmStarted, dataDir, fetchUpdate, readJson } from "./update";
-import { launcherName, writeLauncher, arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, ZAP_JS } from "../main/work";
+import { buildLayer } from "./builds";
+import { ownCopy } from "./shell-copy";
+import { dataDir, sayGone, sayRunning, startAgain } from "./update";
+import { asFromTerminal, forOthers, launcherName, writeLauncher, arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, ZAP_JS } from "../main/work";
 
 const WINDOWS = process.platform === "win32";
 const MAC = process.platform === "darwin";
@@ -33,29 +39,100 @@ const option = (name: string, fallback = "") => {
   return at > 0 ? process.argv[at + 1] : fallback;
 };
 const chrome = option("chrome", process.env.AER_CHROME ?? "F:\\aer-chromium\\chromium\\src\\out\\Aer\\chrome.exe");
-const shellDir = path.resolve(option("shell", path.join(__dirname, "chromium")));
 const profile = path.resolve(option("user-data-dir", path.join(dataDir(), "Chromium")));
 // The blocker of ads and trackers Aer comes with, if it has been fetched
 // (node chromium/fetch-blocker.mjs).
 const blocker = path.resolve(option("blocker", process.env.AER_BLOCKER ?? path.join(__dirname, "..", "vendor", "blocker")));
 const data = path.join(profile, "aer-host");
 fs.mkdirSync(data, { recursive: true });
+// One started on a profile somewhere else, to try something, has no part in what
+// is laid out for the person's own Aer, and is not taken for it.
+const away = path.relative(dataDir(), profile);
+const persons = !!process.env.AER_PACKAGED || !(away.startsWith("..") || path.isAbsolute(away));
+const shellFiles = ownCopy(data, path.resolve(option("shell", path.join(__dirname, "chromium"))));
+
+// Where the browser is to load the blocker from, by its real path, as the browser
+// knows it by that. It writes its index of the rules in there as well, and an app
+// on a Mac is not to be written to: there the blocker is copied out of it first.
+function readyBlocker(): string {
+  if (!fs.existsSync(path.join(blocker, "manifest.json"))) return "";
+  if (!MAC || !process.env.AER_PACKAGED) return fs.realpathSync(blocker);
+  const copy = path.join(data, "blocker");
+  const release = (dir: string) => fs.existsSync(path.join(dir, "RELEASE")) && fs.readFileSync(path.join(dir, "RELEASE"), "utf8");
+  if (release(copy) !== release(blocker) || !fs.existsSync(copy)) {
+    // Under another name until it is whole, in case Aer is closed meanwhile.
+    fs.rmSync(copy + ".new", { recursive: true, force: true });
+    fs.cpSync(blocker, copy + ".new", { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
+    fs.rmSync(copy, { recursive: true, force: true });
+    fs.renameSync(copy + ".new", copy);
+  }
+  return fs.realpathSync(copy);
+}
 
 // ---- the channel to the browser
 
-const browser = spawn(
-  chrome,
-  [`--user-data-dir=${profile}`, `--aer-shell=${shellDir}`, "--remote-debugging-pipe", "--enable-features=OverlayScrollbar,FluentOverlayScrollbar", ...(fs.existsSync(path.join(blocker, "manifest.json")) ? [`--aer-blocker=${blocker}`] : []), "--no-first-run", "--no-default-browser-check", ...process.argv.slice(2).filter(a => a.startsWith("--pass=")).map(a => a.slice(7)), ...process.argv.slice(2).filter(a => /^https?:/.test(a))],
-  { stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"] },
-);
+const blocking = readyBlocker();
+const words = [
+  `--user-data-dir=${profile}`,
+  `--aer-shell=${shellFiles.dir}`,
+  "--remote-debugging-pipe",
+  "--enable-features=OverlayScrollbar,FluentOverlayScrollbar",
+  // A Chromium that is not Google's own tries out every feature still being worked
+  // on, some eight hundred of them. Aer is what Chrome is without them.
+  "--disable-field-trial-config",
+  ...(blocking ? [`--aer-blocker=${blocking}`] : []),
+  "--no-first-run",
+  "--no-default-browser-check",
+  ...process.argv.slice(2).filter(a => a.startsWith("--pass=")).map(a => a.slice(7)),
+  ...process.argv.slice(2).filter(a => /^https?:/.test(a)),
+];
+let toBrowser: NodeJS.WritableStream;
+let fromBrowser: NodeJS.ReadableStream;
 // Restarting to take an update: the browser is closed first, so the next one finds the profile free.
 let restarting = false;
-browser.on("exit", code => {
-  if (restarting && process.env.AER_LAUNCHER) spawn(process.env.AER_LAUNCHER, [], { detached: true, stdio: "ignore" }).unref();
-  process.exit(code ?? 0);
+function ended(code: number) {
+  sayGone();
+  shellFiles.gone();
+  if (restarting) startAgain();
+  process.exit(code);
+}
+// Should this process end, the browser closes, with every terminal and agent in
+// it. So what goes wrong in one place, often no more than a page that was gone
+// before it had answered, is written down and is not to cost the rest. Only a
+// start that comes to nothing ends here: the next then takes an earlier build.
+let everUp = false;
+process.on("unhandledRejection", error => console.error("aer host:", error));
+process.on("uncaughtException", error => {
+  console.error("aer host:", error);
+  if (!everUp) ended(1);
 });
-const toBrowser = browser.stdio[3] as NodeJS.WritableStream;
-const fromBrowser = browser.stdio[4] as NodeJS.ReadableStream;
+// Set where the browser is this one's parent, and waits to be told what to start
+// with. Nothing that is started from here is to have it as well.
+const BESIDE = !!process.env.AER_BESIDE_BROWSER;
+delete process.env.AER_BESIDE_BROWSER;
+if (BESIDE) {
+  const browser = process.ppid;
+  fromBrowser = new net.Socket({ fd: 3, readable: true, writable: false });
+  toBrowser = new net.Socket({ fd: 4, readable: false, writable: true });
+  // Its channel is closed a while before the browser itself is gone.
+  fromBrowser.on("close", () => {
+    const late = Date.now() + 15_000;
+    setInterval(() => (process.ppid !== browser || Date.now() > late) && ended(0), 50);
+  });
+  fs.writeFileSync(5, words.map(word => word + "\0").join(""));
+  fs.closeSync(5);
+} else {
+  const browser = spawn(chrome, words, { stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"] });
+  // It has no code if something put an end to it.
+  browser.on("exit", code => ended(code ?? 1));
+  toBrowser = browser.stdio[3] as NodeJS.WritableStream;
+  fromBrowser = browser.stdio[4] as NodeJS.ReadableStream;
+}
+// Nobody reads any more what is written as the browser closes.
+toBrowser.on("error", () => {});
+
+// Whatever needs the person's own tools waits for this, or would find none of them.
+const surroundings = BESIDE ? asFromTerminal() : Promise.resolve();
 
 type Answer = { result?: any; error?: { message: string } };
 let nextCall = 1;
@@ -95,26 +172,43 @@ const bindTerminal = (page: Page) => {
   void cdp("Runtime.enable", {}, page.session).then(() => cdp("Runtime.addBinding", { name: "aerHost" }, page.session)).catch(() => {});
 };
 const pages = new Map<string, Page>();
+const SHELL = "chrome://aer/index.html";
 let shell: Page | null = null;
+// Whose pages these are, as the browser names the person's own. Any other is a private window's.
+let own = "";
 
 listeners.add((method, params) => {
-  if (method === "Target.attachedToTarget" && params.targetInfo.type === "page") {
-    const page: Page = { target: params.targetInfo.targetId, session: params.sessionId, url: params.targetInfo.url, title: params.targetInfo.title };
+  const { targetId: target, type, url, title, browserContextId: whose } = params?.targetInfo ?? {};
+  // Only a window of the person's own has the shell.
+  if (url?.startsWith(SHELL)) own ||= whose;
+  // What is done in a private window is not read, and nothing about it is kept.
+  const kept = !own || whose === own;
+  if (method === "Target.attachedToTarget" && type === "page" && kept) {
+    const page: Page = { target, session: params.sessionId, url, title };
     pages.set(page.target, page);
-    if (page.url.startsWith("chrome://aer/index.html")) void adoptShell(page);
+    if (url.startsWith(SHELL) && !shell) void adoptShell(page);
     bindTerminal(page);
-    void dress(page);
+    dress(page);
+  }
+  // The browser holds a new tab until it is let go, and with a window that a page
+  // opens by script that page as well; a small floating page is one too, and not of
+  // the type "page". What Aer puts into a page has been asked for by now, so it is
+  // there before anything of the page's own.
+  if (method === "Target.attachedToTarget") {
+    void cdp("Runtime.runIfWaitingForDebugger", {}, params.sessionId).catch(() => {});
+    if (!kept) void cdp("Target.detachFromTarget", { sessionId: params.sessionId }).catch(() => {});
   }
   if (method === "Target.targetInfoChanged") {
-    const page = pages.get(params.targetInfo.targetId);
-    if (page) Object.assign(page, { url: params.targetInfo.url, title: params.targetInfo.title });
-    if (page && !shell && page.url.startsWith("chrome://aer/index.html")) void adoptShell(page);
+    const page = pages.get(target);
+    if (page) Object.assign(page, { url, title });
+    if (page && !shell && url.startsWith(SHELL)) void adoptShell(page);
     if (page) bindTerminal(page);
   }
   if (method === "Target.detachedFromTarget") {
     for (const [id, page] of pages)
       if (page.session === params.sessionId) {
         pages.delete(id);
+        attending.delete(page.session);
         endShell(id);
         sites.gone(id);
         holes.gone(id);
@@ -126,12 +220,13 @@ listeners.add((method, params) => {
 const agentTabs = new Set<string>(); // the tabs agents may reach, by target
 
 // What Aer puts into a page of the web: the person's boost, and the site's own
-// frontend. Unless the page is watched the browser gives them to the first
+// frontend. All of it is asked for at once and nothing waited for, as the page is
+// let go right after. Unless it is watched the browser gives them to the first
 // document only, and has forgotten them by the next.
-async function dress(page: Page) {
+function dress(page: Page) {
   if (page.url.startsWith("chrome://aer/")) return;
   if (agentTabs.has(page.target)) void drive(page);
-  await cdp("Page.enable", {}, page.session).catch(() => {});
+  void cdp("Page.enable", {}, page.session).catch(() => {});
   void boostPage(page);
   void sites.begin(page).then(() => holes.begin(page)).catch(() => {});
 }
@@ -142,44 +237,82 @@ const evaluate = async (page: Page, expression: string) => {
   return done.result.value;
 };
 
+// A page out of sight stands still: it draws nothing, and neither a key nor a
+// press gets to it. For whoever works in one, or looks at a picture of it, it
+// goes on as if it were in front of the person, until the last of them is done.
+const attending = new Map<string, Set<string>>(); // by session
+async function attend(page: Page, who: string, on: boolean) {
+  const those = attending.get(page.session) ?? new Set<string>();
+  const before = those.size > 0;
+  if (on) those.add(who);
+  else those.delete(who);
+  attending.set(page.session, those);
+  if (before === those.size > 0) return;
+  await cdp("Emulation.setFocusEmulationEnabled", { enabled: on }, page.session);
+  // It hears a press once it has been drawn.
+  if (on) await Promise.race([evaluate(page, "new Promise(drawn => requestAnimationFrame(() => setTimeout(drawn)))").catch(() => {}), new Promise(r => setTimeout(r, 700))]);
+}
+
 // ---- the shell's calls
 
 async function adoptShell(page: Page) {
   shell = page;
+  everUp = true;
   await cdp("Runtime.enable", {}, page.session);
   await cdp("Runtime.addBinding", { name: "aerHost" }, page.session);
   // What the shell had to say before there was anyone to hear it.
   await evaluate(page, "window.aerBridge?.hosted?.()").catch(() => {});
   sites.all();
-  watchForUpdates();
+  beFound();
+}
+// What a shell that has only just come up cannot know: the browser tells it of the
+// tabs, and this of what goes on here. Some of it may have changed while none was there.
+function greet() {
+  for (const [target, tab] of terminalTabs) tellShell("tab:working", { id: tab, working: activity.get(target)?.working === true, ranFor: 0 });
+  picturedSize = "";
+  pictureFront();
 }
 
-// An installed Aer asks now and then whether a newer build has been published,
-// fetches it, and tells the shell. Nothing restarts by itself: terminals and
-// agents in tabs would be lost.
-let watching = false;
-function watchForUpdates() {
-  const running = readJson<Build>(path.join(__dirname, "build.json"));
-  if (watching || !process.env.AER_PACKAGED || !running) return;
-  watching = true;
-  // The shell is up, so this build is no longer on trial.
-  confirmStarted(running);
-  const check = () =>
-    fetchUpdate(running)
-      .then(ready => ready && tellShell("update:ready", ready.stamp))
-      .catch(error => console.error("Looking for an update:", error instanceof Error ? error.message : error));
-  setTimeout(check, 4000);
-  setInterval(check, Number(process.env.AER_UPDATE_EVERY) || 120_000);
+// While one shell takes another's place, what is said only once is kept for the next.
+let held: [string, unknown][] | null = null;
+function tellShell(channel: string, payload: unknown) {
+  if (held && /^(agent:event|tab:working|tab:attention)$/.test(channel)) return void held.push([channel, payload]);
+  if (shell) void evaluate(shell, `window.aerBridge && aerBridge.emit(${JSON.stringify(channel)}, ${JSON.stringify(payload ?? null)})`).catch(() => {});
 }
-
-const tellShell = (channel: string, payload: unknown) => shell && void evaluate(shell, `window.aerBridge && aerBridge.emit(${JSON.stringify(channel)}, ${JSON.stringify(payload ?? null)})`).catch(() => {});
+function hold(on: boolean) {
+  const kept = held;
+  held = on ? (kept ?? []) : null;
+  if (!on) for (const [channel, payload] of kept ?? []) tellShell(channel, payload);
+}
 
 // ---- the sites' own frontends, drawn by the shell as cards and panels
 
 const frontends = path.join(__dirname, "sites.js");
 const program = fs.existsSync(frontends) ? fs.readFileSync(frontends, "utf8") : "";
-const sites = siteLayer({ cdp, listeners, pages, front: () => front, beside: () => beside, tell: tellShell, data, program });
+const sites = siteLayer({ cdp, listeners, pages, front: () => front, beside: () => beside, attend, tell: tellShell, surroundings, data, program });
 const holes = holeLayer({ cdp, listeners, pages, program });
+
+// ---- newer builds
+
+const builds = buildLayer({
+  cdp,
+  listeners,
+  shell: () => shell?.session,
+  ask: expression => (shell ? evaluate(shell, expression) : Promise.reject(new Error("there is no shell"))),
+  tell: tellShell,
+  hold,
+  files: shellFiles,
+  use(program) {
+    holes.use(program);
+    return sites.use(program);
+  },
+  restart() {
+    restarting = true;
+    void cdp("Browser.close").catch(() => {});
+  },
+  watches: persons,
+  fetches: !!process.env.AER_PACKAGED,
+});
 
 listeners.add(async (method, params, session) => {
   if (method !== "Runtime.bindingCalled" || params.name !== "aerHost") return;
@@ -231,9 +364,9 @@ async function boostPage(page: Page) {
   if (page.url.startsWith("chrome://")) return;
   const old = boostIds.get(page.session);
   if (old) await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: old }, page.session).catch(() => {});
-  const made = await cdp("Page.addScriptToEvaluateOnNewDocument", { source: boostScript() }, page.session).catch(() => null);
+  // In the page that is there as well, which may have only just begun.
+  const made = await cdp("Page.addScriptToEvaluateOnNewDocument", { source: boostScript(), runImmediately: true }, page.session).catch(() => null);
   if (made) boostIds.set(page.session, made.identifier);
-  await evaluate(page, boostScript()).catch(() => {});
 }
 function setBoost(site: string, css: string) {
   if (css.trim()) boosts[site] = css;
@@ -248,12 +381,14 @@ const shells = new Map<string, pty.IPty>(); // by the terminal page's target
 const terminalOptions = new Map<string, { cwd?: string; run?: string; base?: string }>(); // by the shell's tab id
 const terminalOutput = new Map<string, string>();
 const activity = new Map<string, TerminalActivity>();
+const terminalTabs = new Map<string, string>(); // the shell's tab for each, by target
 const plain = (text: string) => text.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").replace(/\x1b[@-Z\\-_]/g, "").replace(/\r(?!\n)/g, "");
 const endShell = (target: string) => {
   const running = shells.get(target);
   shells.delete(target);
   activity.get(target)?.end();
   activity.delete(target);
+  terminalTabs.delete(target);
   try {
     running?.kill();
   } catch {
@@ -276,6 +411,8 @@ async function fromTerminal(page: Page, channel: string, payload: any) {
   if (channel === "term:resize") return void running?.resize(Math.max(20, payload.cols | 0), Math.max(5, payload.rows | 0));
   if (channel === "term:bell") return tellShell("tab:attention", await tabOfPage(page));
   if (channel !== "term:start") return;
+  // The shell in it knows the way to the tools by itself, and is not kept waiting for that.
+  await Promise.race([surroundings, new Promise(r => setTimeout(r, 5000))]);
   endShell(page.target);
   const tab = await tabOfPage(page);
   const options = terminalOptions.get(tab) ?? {};
@@ -287,11 +424,12 @@ async function fromTerminal(page: Page, channel: string, payload: any) {
     rows: Math.max(5, payload.rows | 0),
     cwd: options.cwd && fs.existsSync(options.cwd) ? options.cwd : os.homedir(),
     // The aer command and the MCP server find this Aer through these.
-    env: { ...process.env, TERM_PROGRAM: "Aer", COLORTERM: "truecolor", AER_BROWSER: address, AER_TOKEN: token, PATH: data + path.delimiter + (process.env.PATH ?? ""), Path: data + path.delimiter + (process.env.Path ?? process.env.PATH ?? "") } as Record<string, string>,
+    env: { ...forOthers(), TERM_PROGRAM: "Aer", COLORTERM: "truecolor", AER_BROWSER: address, AER_TOKEN: token, PATH: data + path.delimiter + (process.env.PATH ?? ""), Path: data + path.delimiter + (process.env.Path ?? process.env.PATH ?? "") } as Record<string, string>,
   });
   shells.set(page.target, made);
   const working = new TerminalActivity((on, ranFor) => tellShell("tab:working", { id: tab, working: on, ranFor }));
   activity.set(page.target, working);
+  terminalTabs.set(page.target, tab);
   made.onData(text => {
     if (shells.get(page.target) !== made) return;
     void evaluate(page, `aerTermIn("data", ${JSON.stringify(text)})`).catch(() => {});
@@ -322,8 +460,15 @@ const AGENTS = [
   ["gemini", "Gemini"],
   ["opencode", "OpenCode"],
 ] as const;
-const findAgents = () =>
-  Promise.all(AGENTS.map(([command, name]) => new Promise<{ id: string; name: string; command: string } | null>(done => spawn(FIND, [command], { windowsHide: true }).on("close", code => done(code === 0 ? { id: command, name, command } : null))))).then(found => found.filter(Boolean));
+/** Whether the person has a program of this name. */
+async function has(command: string) {
+  await surroundings;
+  return new Promise<boolean>(done => spawn(FIND, [command], { windowsHide: true }).on("error", () => done(false)).on("close", code => done(code === 0)));
+}
+async function findAgents() {
+  const found = await Promise.all(AGENTS.map(async ([command, name]) => (await has(command)) && { id: command, name, command }));
+  return found.filter(Boolean);
+}
 
 // ---- the agent
 
@@ -331,17 +476,18 @@ const findAgents = () =>
 // an agent acts in a tab the answer there is yes, and for a while after, as it
 // may only be thinking; in the person's own tabs it is no.
 const driven = new Map<string, NodeJS.Timeout>(); // by session
+const attended = new Map<string, NodeJS.Timeout>();
 async function drive(page: Page) {
-  clearTimeout(driven.get(page.session));
-  const fresh = !driven.has(page.session);
-  driven.set(
-    page.session,
-    setTimeout(() => {
-      driven.delete(page.session);
-      void cdp("Emulation.setAutomationOverride", { enabled: false }, page.session).catch(() => {});
-    }, 600_000).unref(),
-  );
-  if (fresh) await cdp("Emulation.setAutomationOverride", { enabled: true }, page.session).catch(() => {});
+  // Whether this is the first there is to do for some time. `after` is for when there has been nothing for that long.
+  const first = (timers: Map<string, NodeJS.Timeout>, ms: number, after: () => Promise<unknown>) => {
+    const running = timers.get(page.session);
+    clearTimeout(running);
+    timers.set(page.session, setTimeout(() => (timers.delete(page.session), void after().catch(() => {})), ms).unref());
+    return !running;
+  };
+  const tell = (enabled: boolean) => cdp("Emulation.setAutomationOverride", { enabled }, page.session);
+  if (first(driven, 600_000, () => tell(false))) await tell(true).catch(() => {});
+  if (first(attended, 60_000, () => attend(page, "agent", false))) await attend(page, "agent", true).catch(() => {});
   await sites.touched(page.target);
 }
 const settle = async (page: Page) => {
@@ -358,6 +504,10 @@ const settle = async (page: Page) => {
 const toUrl = (input: string) => (/^[a-z][a-z0-9+.-]*:/i.test(input) ? input : /^[^\s/]+\.[^\s/.]{2,}(\/|$)/.test(input) ? "https://" + input : "https://www.google.com/search?q=" + encodeURIComponent(input));
 const describe = (page: Page) => ({ id: page.target, kind: "page", title: page.title, url: page.url });
 const KEYS: Record<string, [string, number]> = { enter: ["Enter", 13], tab: ["Tab", 9], escape: ["Escape", 27], backspace: ["Backspace", 8], delete: ["Delete", 46], up: ["ArrowUp", 38], down: ["ArrowDown", 40], left: ["ArrowLeft", 37], right: ["ArrowRight", 39], space: [" ", 32], home: ["Home", 36], end: ["End", 35], pageup: ["PageUp", 33], pagedown: ["PageDown", 34] };
+const MAC_EDITS: Record<"plain" | "command", Record<string, string>> = {
+  plain: { backspace: "deleteBackward", delete: "deleteForward", up: "moveUp", down: "moveDown", left: "moveLeft", right: "moveRight", home: "moveToBeginningOfLine", end: "moveToEndOfLine" },
+  command: { a: "selectAll", c: "copy", v: "paste", x: "cut", z: "undo" },
+};
 
 // The same tools, by the same names, as the Electron engine offers.
 async function tool(command: string, args: Record<string, unknown>): Promise<unknown> {
@@ -457,9 +607,19 @@ async function tool(command: string, args: Record<string, unknown>): Promise<unk
   if (command === "aer_key") {
     const parts = text("keys").toLowerCase().split("+").map(part => part.trim());
     const name = parts.pop() ?? "";
-    const [key, code] = KEYS[name] ?? [name, name.toUpperCase().charCodeAt(0)];
-    const modifiers = (parts.includes("alt") ? 1 : 0) | (parts.includes("ctrl") ? 2 : 0) | (parts.includes("shift") ? 8 : 0);
-    for (const type of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode: code, modifiers, ...(type === "rawKeyDown" && key === "Enter" ? { text: "\r" } : {}) }, page.session);
+    const held = (...names: string[]) => names.some(each => parts.includes(each));
+    const plain = /^[a-z0-9]$/.test(name);
+    const [key, number] = KEYS[name] ?? [held("shift") ? name.toUpperCase() : name, plain ? name.toUpperCase().charCodeAt(0) : 0];
+    // What Ctrl does to text elsewhere, Command does on a Mac.
+    const command = held("cmd", "command", "meta") || (MAC && held("ctrl") && name in MAC_EDITS.command);
+    const modifiers = (held("alt") ? 1 : 0) | (held("ctrl") && !command ? 2 : 0) | (command ? 4 : 0) | (held("shift") ? 8 : 0);
+    // A key is pressed, to a page, if it comes with what it types: that is what sends a form.
+    const types = modifiers & 7 ? "" : key === "Enter" ? "\r" : key.length === 1 ? key : "";
+    // What a key does to text is for the system to say on a Mac, and it is not asked here.
+    const edit = MAC ? (command ? MAC_EDITS.command : modifiers ? {} : MAC_EDITS.plain)[name] : undefined;
+    const pressed = { key, code: key === " " ? "Space" : KEYS[name] ? key : plain ? (/\d/.test(name) ? "Digit" : "Key") + name.toUpperCase() : "", windowsVirtualKeyCode: number, modifiers };
+    await cdp("Input.dispatchKeyEvent", { type: types ? "keyDown" : "rawKeyDown", ...pressed, ...(types ? { text: types } : {}), ...(edit ? { commands: [edit] } : {}) }, page.session);
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...pressed }, page.session);
     return "pressed";
   }
   throw new Error("unknown tool: " + command);
@@ -498,11 +658,16 @@ const protect = (text: string, undo: boolean) =>
     shell.stdin.end(text);
   });
 let key = process.env.AER_AGENT_KEY ?? "";
-if (!key && fs.existsSync(keyFile)) void protect(fs.readFileSync(keyFile, "utf8"), true).then(found => (key = found));
-if (!key) key = process.env.ANTHROPIC_API_KEY ?? "";
-
 let claudeCode = false;
-spawn(FIND, ["claude"], { windowsHide: true }).on("close", code => (claudeCode = code === 0));
+// Both take a moment to find. Told before then that there is neither, the
+// agent's panel would ask for a key.
+const looked = Promise.all([
+  (async () => {
+    if (!key && fs.existsSync(keyFile)) key = await protect(fs.readFileSync(keyFile, "utf8"), true);
+    key ||= process.env.ANTHROPIC_API_KEY ?? "";
+  })(),
+  has("claude").then(found => (claudeCode = found)),
+]);
 const engineFile = path.join(data, "agent-engine");
 const memoryDir = path.join(data, "memory");
 const engine = (): "claude-code" | "key" => {
@@ -548,13 +713,19 @@ async function fromCommand(command: string, args: Record<string, string>): Promi
   throw new Error("unknown command: " + command);
 }
 const launcher = path.join(data, launcherName("aer-mcp"));
-server.listen(0, "127.0.0.1", () => {
+const listening = new Promise<void>(done => server.listen(0, "127.0.0.1", done)).then(() => {
   address = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+});
+// Says where this Aer is to be found, once it has a shell: one that was started
+// while another runs never does, and that other is still the one to be found.
+async function beFound() {
+  await listening;
   const link = path.join(data, "agent.json");
   fs.writeFileSync(link, JSON.stringify({ address, token, cards: true }));
   writeLauncher(data, "aer-mcp", process.execPath, path.join(__dirname, "aer-mcp.cjs"), [link], false);
   writeLauncher(data, "aer", process.execPath, path.join(__dirname, "aer-cli.cjs"), [], false);
-});
+  if (persons) sayRunning();
+}
 
 // Which page is in front and which is beside it, so a video left playing in a
 // tab that goes out of sight can float over the screen until its tab is back.
@@ -610,7 +781,8 @@ listeners.add((method, params, session) => {
 });
 
 async function fromShell(channel: string, payload: any): Promise<unknown> {
-  if (channel === "update:restart") return void ((restarting = true), cdp("Browser.close").catch(() => {}));
+  if (channel === "update:left") return builds.begun();
+  if (channel === "update:take") return void builds.take();
   if (channel === "host:sidebar") return void ((sidebarMode = String(payload)), pictureFront());
   if (channel === "host:bounds") return void ((pageSize = { width: Math.round(payload?.width ?? 0), height: Math.round(payload?.height ?? 0) }), pictureFront());
   if (channel === "host:hidden") return void ((pageHidden = !!payload), pictureFront());
@@ -627,7 +799,12 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   if (channel === "site:act") return sites.act(String(payload.target), String(payload.act), String(payload.value ?? ""));
   if (channel === "site:look") return void sites.look(typeof payload === "string" ? payload : null);
   if (channel === "site:refresh") return void sites.refresh(String(payload));
-  if (channel === "site:settings") return void sites.set(payload ?? {});
+  if (channel === "site:settings") {
+    sites.set(payload ?? {});
+    // The first thing a shell says once it has its tabs.
+    if (builds.up()) greet();
+    return;
+  }
   if (channel === "site:watched") return void sites.watched(String(payload?.url), payload?.stop === true);
   if (channel === "site:answer") return void sites.answer(String(payload?.id), payload?.keep === true);
   if (channel === "site:drop") return void sites.drop(String(payload));
@@ -666,6 +843,7 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
     terminalOptions.set(payload.id, { cwd: text(payload.options?.cwd), run: text(payload.options?.run), base: text(payload.options?.base) });
     return null;
   }
+  if (/^agent:(state|engine|key|send)$/.test(channel)) await looked;
   if (channel === "agent:state") return state();
   if (channel === "agent:engine") {
     fs.writeFileSync(engineFile, payload === "key" ? "key" : "claude-code");
@@ -722,7 +900,10 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
 
 void (async () => {
   await cdp("Target.setDiscoverTargets", { discover: true });
-  await cdp("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  // Not to the workers behind pages: one that is watched never goes to rest, and
+  // every site ever opened would keep its own running.
+  const filter = [...["browser", "tab", "service_worker", "shared_worker"].map(type => ({ type, exclude: true })), {}];
+  await cdp("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter });
 })();
 
 // A walk through the agent for checking a build: AER_HOST_TEST holds the

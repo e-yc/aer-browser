@@ -19,6 +19,7 @@ declare const aer: {
   agentForget(task: string): void;
   agentMemory(): void;
   onAgentEvent(handler: (event: AgentEvent) => void): () => void;
+  keyboard(shells: boolean): void;
 };
 
 // What the agent runs on: the person's own Claude Code, or their API key.
@@ -40,22 +41,48 @@ const EFFORTS = [
 
 const newTask = () => "t" + Math.random().toString(36).slice(2, 10);
 
+// The conversation as it stands, for as long as the panel is open. When a newer
+// build's shell takes the place of this one, its panel goes on with it.
+export type Talk = { task: string; entries: Entry[]; running: boolean; effort: (typeof EFFORTS)[number][0]; confirm: boolean; draft: string; typing: boolean };
+let talk: (() => Talk) | null = null;
+let left: Talk | null = null;
+export const talkNow = () => talk?.() ?? null;
+export const goOnWith = (one: Talk | null) => void (left = one);
+
 export function AgentPanel({ activeId, hand, onClose }: { activeId: string | null; hand: { text: string; send: boolean; n: number } | null; onClose: () => void }) {
-  const [entries, setEntries] = useState<Entry[]>([]);
-  const [running, setRunning] = useState(false);
+  const [from] = useState(() => {
+    const one = left;
+    left = null;
+    return one;
+  });
+  const [entries, setEntries] = useState<Entry[]>(from?.entries ?? []);
+  const [running, setRunning] = useState(from?.running ?? false);
   const [engine, setEngine] = useState<Engine | null>(null);
   const hasKey = engine === null ? null : engine.engine === "claude-code" || engine.hasKey;
   const [editingKey, setEditingKey] = useState(false);
-  const [effort, setEffort] = useState<(typeof EFFORTS)[number][0]>("medium");
-  const [confirm, setConfirm] = useState(true);
-  const [draft, setDraft] = useState("");
-  const task = useRef(newTask());
+  const [effort, setEffort] = useState<Talk["effort"]>(from?.effort ?? "medium");
+  const [confirm, setConfirm] = useState(from?.confirm ?? true);
+  const [draft, setDraft] = useState(from?.draft ?? "");
+  const task = useRef(from?.task ?? newTask());
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const write = () => {
+    input.current?.focus();
+    aer.keyboard(true);
+  };
+  talk = () => ({ task: task.current, entries, running, effort, confirm, draft, typing: document.activeElement === input.current });
+  useEffect(
+    () => () => {
+      talk = null;
+      if (document.hasFocus()) aer.keyboard(false);
+    },
+    [],
+  );
 
   useEffect(() => {
     void aer.agentState().then(setEngine);
-    input.current?.focus();
+    if (!from) write();
+    else if (from.typing) input.current?.focus();
     return aer.onAgentEvent(event => {
       if (event.task !== task.current) return;
       if (event.type === "done") {
@@ -103,7 +130,7 @@ export function AgentPanel({ activeId, hand, onClose }: { activeId: string | nul
     taken.current = hand.n;
     if (hand.send && hasKey && !running) return send(hand.text);
     setDraft(hand.text);
-    input.current?.focus();
+    write();
   }, [hand?.n, hasKey]);
 
   const answer = (id: string, value: string) => {
@@ -116,7 +143,7 @@ export function AgentPanel({ activeId, hand, onClose }: { activeId: string | nul
     task.current = newTask();
     setEntries([]);
     setRunning(false);
-    input.current?.focus();
+    write();
   };
 
   return (

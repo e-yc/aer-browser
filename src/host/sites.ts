@@ -50,7 +50,11 @@ type Around = {
   /** Which page is in front, by target, and which one shares the window with it. */
   front: () => string | null;
   beside: () => string | null;
+  /** Has a page out of sight go on as if it were not, for as long as `who` has use for it. */
+  attend: (page: Page, who: string, on: boolean) => Promise<void>;
   tell: (channel: string, payload: unknown) => void;
+  /** Done once the person's own tools can be found. */
+  surroundings: Promise<void>;
   /** Where Aer keeps its things. */
   data: string;
   /** The program for the pages, built from src/sites. */
@@ -146,7 +150,7 @@ export function flawIn(site: string, code: string): string {
   }
 }
 
-export function siteLayer({ cdp, listeners, pages, front, beside, tell, data, program }: Around) {
+export function siteLayer({ cdp, listeners, pages, front, beside, attend, tell, surroundings, data, program }: Around) {
   let settings: Settings = {};
   const reports = new Map<string, Report>(); // by target
   const turns = new Map<string, number>(); // the document each page is at, counted
@@ -184,13 +188,18 @@ export function siteLayer({ cdp, listeners, pages, front, beside, tell, data, pr
   const scripts = new Map<string, string>(); // by session
   async function begin(page: Page) {
     try {
-      const { frameTree } = await cdp("Page.getFrameTree", {}, page.session);
+      // Both at once: the page goes on as soon as they are asked for.
+      const [{ identifier }, { frameTree }] = await Promise.all([
+        cdp("Page.addScriptToEvaluateOnNewDocument", { source: whole(), worldName: WORLD, runImmediately: true }, page.session),
+        cdp("Page.getFrameTree", {}, page.session),
+      ]);
+      scripts.set(page.session, identifier);
+      // It has gone on meanwhile and said so, and is being followed from there.
+      if (frames.has(page.target)) return;
       frames.set(page.target, frameTree.frame.id);
       // It may have been at its site since before Aer was listening.
       page.url = frameTree.frame.url;
       seen(page.url);
-      const { identifier } = await cdp("Page.addScriptToEvaluateOnNewDocument", { source: whole(), worldName: WORLD, runImmediately: true }, page.session);
-      scripts.set(page.session, identifier);
       // The browser's own pages have nothing to say, but the tab may go on from there.
       if (!/^(chrome|devtools)/.test(page.url)) void follow(page);
     } catch {
@@ -321,17 +330,15 @@ export function siteLayer({ cdp, listeners, pages, front, beside, tell, data, pr
   let watched: Page | null = null;
   function look(target: string | null) {
     if (watched && watched.target !== target) {
-      const { session } = watched;
-      void cdp("Page.stopScreencast", {}, session).catch(() => {});
-      void cdp("Emulation.setFocusEmulationEnabled", { enabled: false }, session).catch(() => {});
+      void cdp("Page.stopScreencast", {}, watched.session).catch(() => {});
+      void attend(watched, "card", false).catch(() => {});
       watched = null;
     }
     const page = target && target !== front() ? pages.get(target) : undefined;
     if (!page || watched) return;
     watched = page;
-    // A page out of sight draws nothing until it is told it is being looked at.
-    void cdp("Emulation.setFocusEmulationEnabled", { enabled: true }, page.session)
-      .then(() => cdp("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: 520, maxHeight: 320 }, page.session))
+    void attend(page, "card", true)
+      .then(() => watched === page && cdp("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: 520, maxHeight: 320 }, page.session))
       .catch(() => (watched = null));
   }
 
@@ -569,6 +576,7 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
     async pulls() {
       if (settings.pulls === false || settings.cards === false) return void (lists.pulls = { pulls: [] });
       if (!used.github) return;
+      await surroundings;
       const told = await fromCommand();
       let got: { pulls: Pull[]; signedOut?: true } | null = told && { pulls: told };
       got ??= await hidden("https://github.com", page => listIn<{ pulls: Pull[]; signedOut?: true }>(page, "pulls"));
@@ -682,17 +690,19 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
 
   // Puts a site's card into a page that is open: the one given, or the one that was kept, if any.
   const putCard = (page: Page, site: string, code = made().find(m => m.site === site)?.code) => inWorld(page, `aerCards.add(${JSON.stringify(site)}, ${code ? asSite(site, code) : "null"})`).catch(() => {});
-  // A new or changed card is put into the pages that are open as well.
-  async function renew(site: string) {
-    for (const page of pages.values()) {
-      const old = scripts.get(page.session);
-      if (!old) continue;
-      await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: old }, page.session).catch(() => {});
-      const added = await cdp("Page.addScriptToEvaluateOnNewDocument", { source: whole(), worldName: WORLD }, page.session).catch(() => null);
-      if (added) scripts.set(page.session, added.identifier);
-      if (under(hostOf(page.url), site)) await putCard(page, site);
-    }
-  }
+  // What has changed is put into the pages that are open as well.
+  const renew = (put: (page: Page) => unknown) =>
+    Promise.all(
+      [...pages.values()].map(async page => {
+        const old = scripts.get(page.session);
+        if (!old) return;
+        await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: old }, page.session).catch(() => {});
+        const added = await cdp("Page.addScriptToEvaluateOnNewDocument", { source: whole(), worldName: WORLD }, page.session).catch(() => null);
+        if (added) scripts.set(page.session, added.identifier);
+        await put(page);
+      }),
+    );
+  const renewCard = (site: string) => renew(page => under(hostOf(page.url), site) && putCard(page, site));
   // A card on trial works in the one page it is tried on, until the person has
   // answered, or no more is heard of it for a while.
   const trials = new Map<string, { site: string; timer: NodeJS.Timeout }>(); // by target
@@ -806,7 +816,7 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
       if (kept) {
         fs.mkdirSync(madeDir, { recursive: true });
         fs.writeFileSync(path.join(madeDir, offer.site.replace(/[^\w.-]/g, "") + ".js"), offer.code);
-        await renew(offer.site);
+        await renewCard(offer.site);
       }
       offer.done(kept);
     },
@@ -814,9 +824,20 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
       const file = path.join(madeDir, site.replace(/[^\w.-]/g, "") + ".js");
       if (!fs.existsSync(file)) return false;
       fs.unlinkSync(file);
-      await renew(site);
+      await renewCard(site);
       cardsChanged();
       return true;
+    },
+    /** Another program, from a newer build. The pages that are open go on with it where they stand. */
+    async use(next: string) {
+      if (next === program) return;
+      program = next;
+      await renew(async page => {
+        // A card on trial is seen to its end first.
+        if (trials.has(page.target) || !/^https?:/.test(page.url)) return;
+        await inWorld(page, `globalThis.aerCards?.end?.(); delete globalThis.aerCards; ${whole()}\n;0`).catch(() => {});
+        void follow(page);
+      });
     },
   };
 }

@@ -32,6 +32,8 @@ declare global {
         list: (name: string, of: string) => Promise<unknown>;
         /** A frontend made for this person, by the site it is for; null when it is gone. These come before the ones Aer brings. */
         add: (site: string, made: Site | null) => void;
+        /** The same from a newer build is about to take the place of all this. */
+        end: () => void;
         kit: typeof kit;
       }
     | undefined;
@@ -101,7 +103,9 @@ if (window === window.top && /^https?:$/.test(location.protocol) && !globalThis.
     for (const tell of told) tell(said);
   };
 
+  let over = false;
   async function look() {
+    if (over) return;
     clearTimeout(timer);
     clearTimeout(again);
     timer = 0;
@@ -169,6 +173,12 @@ if (window === window.top && /^https?:$/.test(location.protocol) && !globalThis.
       // The one for a part of a site comes before the one for all of it.
       made = [...made.filter(s => s.name !== name), ...(frontend ? [frontend] : [])].sort((a, b) => b.name.length - a.name.length);
       if (begun) settle();
+    },
+    end() {
+      over = true;
+      watcher.disconnect();
+      clearTimeout(timer);
+      clearTimeout(again);
     },
     kit,
   };

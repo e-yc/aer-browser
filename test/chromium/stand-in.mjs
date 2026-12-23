@@ -44,6 +44,8 @@ const chrome = spawn(
   { stdio: ["ignore", "ignore", process.env.AER_STAND_IN_LOUD ? "inherit" : "ignore", "pipe", "pipe"] },
 );
 chrome.on("exit", code => process.exit(code ?? 0));
+// Asked of a page that is gone by then, as all are when Chrome closes.
+process.on("unhandledRejection", error => console.error("stand-in:", error?.message ?? error));
 
 const fromHost = new Socket({ fd: 3 });
 const toHost = new Socket({ fd: 4 });
@@ -188,12 +190,19 @@ function heard(method, params, session) {
   }
   if (method === "Target.targetCreated" && params.targetInfo.type === "page") {
     // One that the shell did not ask for: opened by a page, or by the host for an agent.
-    const { targetId, url, openerId } = params.targetInfo;
+    const { targetId, url, openerId, browserContextId } = params.targetInfo;
     setTimeout(async () => {
       if (ofTarget(targetId) || targetId === shell.target || targetId === blank) return;
+      // A private window's are nobody's business.
+      const { targetInfo } = await send("Target.getTargetInfo", { targetId: shell.target }, root);
+      if (browserContextId !== targetInfo.browserContextId) return;
       const id = "s" + targetId.slice(0, 10).toLowerCase();
       const tab = { id, title: "", url };
-      await hold(tab, targetId);
+      try {
+        await hold(tab, targetId);
+      } catch {
+        return void tabs.delete(id); // it was gone again before anybody had looked at it
+      }
       await emit("tab:adopted", { id, target: targetId, url, active: !!openerId });
       // It may have loaded in the meantime, and then nothing more is heard of it.
       tab.icon = await iconOf(tab);
