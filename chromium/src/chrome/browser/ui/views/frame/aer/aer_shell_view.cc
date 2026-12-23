@@ -7,16 +7,21 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_handler.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_ui.h"
+#include "chrome/browser/ui/views/frame/aer/aer_window.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/controls/native/native_view_host.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "base/containers/flat_map.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/profiles/profile.h"
 #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
@@ -30,6 +35,13 @@
 namespace aer {
 
 namespace {
+
+// The window with the shell, for each profile.
+base::flat_map<Profile*, BrowserWindowInterface*>& Windows() {
+  static base::NoDestructor<base::flat_map<Profile*, BrowserWindowInterface*>>
+      windows;
+  return *windows;
+}
 
 // Shows a tab that is not the active one. Clicking into it tells the shell,
 // which makes it the active side of the split.
@@ -61,14 +73,33 @@ class PointerWatch : public ui::EventObserver {
   base::RepeatingClosure moved_;
 };
 
+BrowserWindowInterface* ShellWindow(Profile* profile) {
+  const auto window = Windows().find(profile);
+  // One that is on its way out is no longer there for anything.
+  return window == Windows().end() || window->second->IsDeleteScheduled()
+             ? nullptr
+             : window->second;
+}
+
+bool GetsShell(BrowserWindowInterface* browser) {
+  Profile* const profile = browser->GetProfile();
+  return Enabled() &&
+         browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+         !profile->IsOffTheRecord() && !ShellWindow(profile);
+}
+
 ShellView::ShellView(BrowserView* browser_view)
     : views::WebView(browser_view->GetProfile()), browser_view_(browser_view) {
   RegisterShell();
+  Windows()[browser_view->GetProfile()] = browser_view->browser();
   place_.whole = base::BindRepeating(&ShellView::WholePage,
                                      base::Unretained(this));
 }
 
 ShellView::~ShellView() {
+  const BrowserWindowInterface* const window = browser_view_->browser();
+  base::EraseIf(Windows(),
+                [window](const auto& entry) { return entry.second == window; });
   if (loaded_ && web_contents()) {
     ShellHost::Attach(web_contents(), nullptr);
     web_contents()->SetDelegate(nullptr);
@@ -171,7 +202,9 @@ void ShellView::SetGlance(content::WebContents* contents,
   if (!glance_) {
     return;
   }
-  if (glance_->web_contents() != contents) {
+  content::WebContents* const before = glance_->web_contents();
+  bool typed_into = false;
+  if (before != contents) {
     // The shell draws the frame a peek floats in, and has to be seen for it.
     // Windows sends messages while the window changes; one may close it.
     if (contents) {
@@ -181,15 +214,50 @@ void ShellView::SetGlance(content::WebContents* contents,
         return;
       }
     }
+    if (before && before->GetRenderWidgetHostView()) {
+      typed_into = before->GetRenderWidgetHostView()->HasFocus();
+    }
     glance_->SetWebContents(contents);
   }
   place_.has_glance = contents != nullptr;
   place_.glance = bounds;
   browser_view_->InvalidateLayout();
+  if (before == contents) {
+    return;
+  }
+  // A peek is what the person has turned to, so it has the keyboard; and when
+  // it goes, the page beneath it has it again.
+  if (contents) {
+    // It takes it only once it stands in its place.
+    browser_view_->GetWidget()->LayoutRootViewIfNecessary();
+    contents->Focus();
+  } else if (content::WebContents* const beneath =
+                 browser_view_->browser()
+                     ->GetTabStripModel()
+                     ->GetActiveWebContents();
+             typed_into && beneath) {
+    beneath->Focus();
+  }
 }
 
 content::WebContents* ShellView::GetGlance() {
   return glance_ ? glance_->web_contents() : nullptr;
+}
+
+void ShellView::LetGo(content::WebContents* contents) {
+  if (contents && GetCompanion() == contents) {
+    SetCompanion(nullptr, gfx::Rect());
+  }
+  if (contents && GetGlance() == contents) {
+    SetGlance(nullptr, gfx::Rect());
+  }
+}
+
+std::unique_ptr<views::View> ShellView::MakeBoxAnchor() {
+  auto anchor = std::make_unique<views::View>();
+  anchor->SetCanProcessEventsWithinSubtree(false);
+  place_.boxes = anchor.get();
+  return anchor;
 }
 
 views::View* ShellView::AnchorAt(const gfx::Rect& bounds) {

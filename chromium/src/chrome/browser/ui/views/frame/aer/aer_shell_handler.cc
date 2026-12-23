@@ -62,6 +62,7 @@
 #include "components/zoom/zoom_controller.h"
 #include "components/history/core/browser/history_service.h"
 #include "components/keyed_service/core/service_access_type.h"
+#include "chrome/browser/extensions/extension_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search/search.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
@@ -130,6 +131,19 @@ base::flat_map<BrowserWindowInterface*, ShellHandler*>& Handlers() {
   return *map;
 }
 
+// What sites have asked the person and not been answered yet. The questions wait
+// here and not in a handler, so a shell that comes up anew can put them again.
+struct Question {
+  base::WeakPtr<content::WebContents> page;
+  std::string what;
+  base::OnceCallback<void(bool)> answer;
+};
+
+std::map<std::string, Question>& Questions() {
+  static base::NoDestructor<std::map<std::string, Question>> map;
+  return *map;
+}
+
 base::FilePath SessionFile(Profile* profile) {
   return profile->GetPath().AppendASCII("aer-session.json");
 }
@@ -185,6 +199,19 @@ std::string TargetOf(content::WebContents* contents) {
 
 std::string NewId() {
   return "c" + base::HexEncode(base::RandBytesAsString(5));
+}
+
+// Which of the shell's tabs a page is, kept with the page itself. Should the
+// shell's process die, all the rest goes with it, and the shell that takes its
+// place finds its tabs again by this.
+constexpr char kTabKey[] = "aer_tab";
+struct TabOf : public base::SupportsUserData::Data {
+  explicit TabOf(const std::string& id) : id(id) {}
+  const std::string id;
+};
+std::string KnownAs(content::WebContents* contents) {
+  const auto* tab = static_cast<TabOf*>(contents->GetUserData(kTabKey));
+  return tab ? tab->id : std::string();
 }
 
 // An extension's icon file as data the shell's page may show.
@@ -257,84 +284,84 @@ content::WebContents* PeekIn(BrowserWindowInterface* browser) {
   return handler ? handler->Peek() : nullptr;
 }
 
-bool HandleCommand(BrowserWindowInterface* browser, int command_id) {
-  if (!ShellHandler::For(browser)) {
-    return false;
-  }
+namespace {
+
+// The shell's name for what a browser command does, or nothing if that command
+// is not the shell's to answer.
+std::string ShortcutFor(int command_id) {
   // Ctrl+1 to Ctrl+8 are the first eight tabs in the sidebar; Ctrl+9 the ninth.
   if (command_id >= IDC_SELECT_TAB_0 && command_id <= IDC_SELECT_TAB_7) {
-    LeaveFullscreen(browser);
-    return SendShortcut(
-        browser,
-        "tab-" + base::NumberToString(command_id - IDC_SELECT_TAB_0 + 1));
+    return "tab-" + base::NumberToString(command_id - IDC_SELECT_TAB_0 + 1);
   }
-  const char* name = nullptr;
   switch (command_id) {
     case IDC_NEW_TAB:
     case IDC_TAB_SEARCH:
       // The command bar finds open tabs as well.
-      name = "new-tab";
-      break;
+      return "new-tab";
     case IDC_CLOSE_TAB:
-      name = "close-tab";
-      break;
+      return "close-tab";
     case IDC_FOCUS_LOCATION:
-      name = "focus-address";
-      break;
+      return "focus-address";
     case IDC_FOCUS_SEARCH:
       // Ctrl+E, which in Aer opens the agent.
-      name = "agent";
-      break;
+      return "agent";
     case IDC_SELECT_NEXT_TAB:
     case IDC_CYCLE_TO_NEXT_TAB:
       // Ctrl+Tab is the second of these. Chromium's own order of tabs knows
       // nothing of spaces, pins and tabs that are asleep.
-      name = "next-tab";
-      break;
+      return "next-tab";
     case IDC_SELECT_PREVIOUS_TAB:
     case IDC_CYCLE_TO_PREV_TAB:
-      name = "previous-tab";
-      break;
+      return "previous-tab";
     case IDC_RESTORE_TAB:
-      name = "reopen-tab";
-      break;
+      return "reopen-tab";
     case IDC_BOOKMARK_THIS_TAB:
-      name = "toggle-pin";
-      break;
+      return "toggle-pin";
     case IDC_SAVE_PAGE:
-      name = "toggle-sidebar";
-      break;
+      return "toggle-sidebar";
     case IDC_SHOW_HISTORY:
-      name = "history";
-      break;
+      return "history";
     case IDC_SELECT_LAST_TAB:
-      name = "tab-9";
-      break;
+      return "tab-9";
     case IDC_FIND:
       // The shell has its own find bar.
-      name = "find";
-      break;
+      return "find";
     case IDC_FIND_NEXT:
-      name = "find-next";
-      break;
+      return "find-next";
     case IDC_FIND_PREVIOUS:
-      name = "find-previous";
-      break;
+      return "find-previous";
     case IDC_DEV_TOOLS_INSPECT:
       // Ctrl+Shift+C, which in Aer copies the page's address.
-      name = "copy-link";
-      break;
+      return "copy-link";
     case IDC_NEW_TAB_TO_RIGHT:
       // Ctrl+`, which in Aer opens a terminal. (Chromium binds no key to this
       // command; Aer's key for terminals is bound to it.)
-      name = "new-terminal";
-      break;
-    case IDC_NEW_SPLIT_TAB:
-      // Chromium would split its own strip, which nobody sees. In Aer two tabs
-      // are put side by side in the sidebar.
-      return true;
+      return "new-terminal";
+    case IDC_OPTIONS:
+      return "settings";
     default:
-      return false;
+      return std::string();
+  }
+}
+
+}  // namespace
+
+bool AnswersCommand(BrowserWindowInterface* browser, int command_id) {
+  return !ShortcutFor(command_id).empty() && ShellHandler::For(browser);
+}
+
+bool HandleCommand(BrowserWindowInterface* browser, int command_id) {
+  if (!ShellHandler::For(browser)) {
+    return false;
+  }
+  // Chromium would split its own strip, which nobody sees. In Aer two tabs are
+  // put side by side in the sidebar.
+  if (command_id == IDC_NEW_SPLIT_TAB) {
+    return true;
+  }
+  const std::string name = ShortcutFor(command_id);
+  if (name.empty()) {
+    return false;
   }
   // These two have nothing to show; for any other the shell has to be seen.
   if (command_id != IDC_DEV_TOOLS_INSPECT &&
@@ -406,11 +433,7 @@ std::string AskPermission(content::WebContents* contents,
 }
 
 void CancelPermission(const std::string& ask) {
-  for (const auto& [window, handler] : Handlers()) {
-    if (handler->CancelPermission(ask)) {
-      return;
-    }
-  }
+  Questions().erase(ask);
 }
 
 std::string ShellHandler::AskPermission(
@@ -418,23 +441,27 @@ std::string ShellHandler::AskPermission(
     const std::string& what,
     base::OnceCallback<void(bool)> answer) {
   const std::string ask = NewId();
-  asks_[ask] = std::move(answer);
+  Questions()[ask] = {contents->GetWeakPtr(), what, std::move(answer)};
   // The question stands in the shell's bar, which this page may be covering.
   if (contents->IsFullscreen()) {
     if (BrowserWindowInterface* const window = browser()) {
       LeaveFullscreen(window);
     }
   }
-  base::DictValue question;
-  question.Set("ask", ask);
-  question.Set("host", contents->GetVisibleURL().GetHost());
-  question.Set("what", what);
-  Emit("permission:ask", base::Value(std::move(question)));
+  Ask(ask);
   return ask;
 }
 
-bool ShellHandler::CancelPermission(const std::string& ask) {
-  return asks_.erase(ask) > 0;
+void ShellHandler::Ask(const std::string& ask) {
+  const Question& waiting = Questions()[ask];
+  if (!waiting.page) {
+    return;
+  }
+  base::DictValue question;
+  question.Set("ask", ask);
+  question.Set("host", waiting.page->GetVisibleURL().GetHost());
+  question.Set("what", waiting.what);
+  Emit("permission:ask", base::Value(std::move(question)));
 }
 
 bool ShellHandler::PeekInstead(content::WebContents* contents,
@@ -620,6 +647,7 @@ void ShellHandler::EnsureAnchor() {
 
 void ShellHandler::Keep(const std::string& id, content::WebContents* contents) {
   tabs_[id] = contents;
+  contents->SetUserData(kTabKey, std::make_unique<TabOf>(id));
   auto* finder = find_in_page::FindTabHelper::FromWebContents(contents);
   if (finder && !finds_.IsObservingSource(finder)) {
     finds_.AddObservation(finder);
@@ -639,9 +667,20 @@ void ShellHandler::Drop(const std::string& id) {
     finds_.RemoveObservation(finder);
   }
   tabs_.erase(id);
+  contents->RemoveUserData(kTabKey);
   // Nothing plays in a tab that is gone, or asleep.
   media_.erase(id);
   MediaChanged(id);
+}
+
+void ShellHandler::TellAdopted(content::WebContents* contents, bool active) {
+  base::DictValue made;
+  made.Set("id", IdOf(contents));
+  made.Set("target", TargetOf(contents));
+  made.Set("url", Outward(contents->GetVisibleURL()));
+  made.Set("active", active);
+  Emit("tab:adopted", base::Value(std::move(made)));
+  Report(contents);
 }
 
 void ShellHandler::MediaChanged(const std::string& id) {
@@ -986,7 +1025,17 @@ void ShellHandler::OnMessage(const base::ListValue& args) {
     Handlers()[window] = this;
     window->GetTabStripModel()->AddObserver(this);
     EnsureAnchor();
-    downloads_.Observe(window->GetProfile()->GetDownloadManager());
+    content::DownloadManager* const manager =
+        window->GetProfile()->GetDownloadManager();
+    downloads_.Observe(manager);
+    // Some may be under way since before this shell came up.
+    content::DownloadManager::DownloadVector items;
+    manager->GetAllDownloads(&items);
+    for (download::DownloadItem* const item : items) {
+      if (item->GetState() == download::DownloadItem::IN_PROGRESS) {
+        OnDownloadCreated(manager, item);
+      }
+    }
     actions_.Observe(
         extensions::ExtensionActionDispatcher::Get(window->GetProfile()));
     extensions_.Observe(
@@ -998,9 +1047,15 @@ void ShellHandler::OnMessage(const base::ListValue& args) {
     if (!blocker_.empty()) {
       // Loaded the way an extension named on the command line is: one loaded
       // as a developer's would be switched off unless developer mode is on.
+      const scoped_refptr<extensions::UnpackedInstaller> installer =
+          extensions::UnpackedInstaller::Create(window->GetProfile());
+      // Otherwise the whole browser would stand still behind a box that says so.
+      installer->set_be_noisy_on_failure(false);
       std::string id;
-      if (!extensions::UnpackedInstaller::Create(window->GetProfile())
-               ->LoadFromCommandLine(blocker_, &id, false)) {
+      if (installer->LoadFromCommandLine(blocker_, &id, false)) {
+        // Chromium keeps an extension out of private windows until it is let in.
+        extensions::util::SetIsIncognitoEnabled(id, window->GetProfile(), true);
+      } else {
         LOG(ERROR) << "Aer: the blocker did not load from " << blocker_;
       }
     }
@@ -1185,13 +1240,42 @@ base::Value ShellHandler::Handle(const std::string& channel,
     return found ? *found : std::string();
   };
 
+  if (channel == "engine:can") {
+    // What the host, which is updated more often than this, may count on.
+    // "reload": the shell's page can be loaded anew, and has its tabs again.
+    base::ListValue can;
+    can.Append("reload");
+    return base::Value(std::move(can));
+  }
+
   if (channel == "session:load") {
     *later = true;
+    // The tabs a shell had whose page has gone, or was loaded anew, are this
+    // one's from the start.
+    std::vector<base::WeakPtr<content::WebContents>> before;
+    content::WebContents* const active = strip->GetActiveWebContents();
+    const base::WeakPtr<content::WebContents> front =
+        active ? active->GetWeakPtr() : nullptr;
+    for (int i = 0; i < strip->count(); ++i) {
+      content::WebContents* const contents = strip->GetWebContentsAt(i);
+      const std::string id = KnownAs(contents);
+      if (!id.empty() && !Find(id)) {
+        Keep(id, contents);
+        before.push_back(contents->GetWeakPtr());
+      }
+    }
+    if (!before.empty()) {
+      // How it had them laid out went with it.
+      host()->SetCompanion(nullptr, gfx::Rect());
+      host()->SetGlance(nullptr, gfx::Rect());
+    }
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
         base::BindOnce(&ReadSession, SessionFile(window->GetProfile())),
         base::BindOnce(
-            [](base::WeakPtr<ShellHandler> self, int call, base::Value data) {
+            [](base::WeakPtr<ShellHandler> self, int call,
+               std::vector<base::WeakPtr<content::WebContents>> before,
+               base::WeakPtr<content::WebContents> front, base::Value data) {
               if (!self) {
                 return;
               }
@@ -1202,21 +1286,39 @@ base::Value ShellHandler::Handle(const std::string& channel,
                 }
               }
               self->Reply(call, std::move(data));
+              // It has them in its list by now, and hears that they are awake,
+              // and what they have been waiting to have answered.
+              for (const auto& contents : before) {
+                if (!contents || !self->Holds(contents.get())) {
+                  continue;
+                }
+                self->TellAdopted(contents.get(),
+                                  contents.get() == front.get());
+                for (const auto& [ask, question] : Questions()) {
+                  if (question.page.get() == contents.get()) {
+                    self->Ask(ask);
+                  }
+                }
+              }
             },
-            weak_.GetWeakPtr(), call));
-    // Whatever the window opened with before the shell was up: a blank
-    // start page goes, a real address becomes a tab of the shell's.
+            weak_.GetWeakPtr(), call, std::move(before), front));
+    // Whatever else the window has from before the shell was up: a blank start
+    // page goes, a real address becomes a tab of the shell's.
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
         FROM_HERE,
         base::BindOnce(
-            [](base::WeakPtr<ShellHandler> self) {
+            [](base::WeakPtr<ShellHandler> self,
+               base::WeakPtr<content::WebContents> front) {
               if (!self || !self->browser()) {
                 return;
               }
               TabStripModel* strip = self->browser()->GetTabStripModel();
-              for (int i = strip->count() - 1; i >= 0; --i) {
-                content::WebContents* contents = strip->GetWebContentsAt(i);
-                if (!self->IdOf(contents).empty() || contents == self->anchor_) {
+              std::vector<content::WebContents*> there;
+              for (int i = 0; i < strip->count(); ++i) {
+                there.push_back(strip->GetWebContentsAt(i));
+              }
+              for (content::WebContents* const contents : there) {
+                if (contents == self->anchor_ || self->Holds(contents)) {
                   continue;
                 }
                 const GURL url = contents->GetVisibleURL();
@@ -1224,20 +1326,16 @@ base::Value ShellHandler::Handle(const std::string& channel,
                     search::IsNTPOrRelatedURL(url,
                                               self->browser()->GetProfile()) ||
                     url.SchemeIs("chrome")) {
-                  strip->CloseWebContentsAt(i, TabCloseTypes::CLOSE_NONE);
-                } else {
-                  const std::string id = NewId();
-                  self->Keep(id, contents);
-                  base::DictValue made;
-                  made.Set("id", id);
-                  made.Set("target", TargetOf(contents));
-                  made.Set("url", url.spec());
-                  made.Set("active", true);
-                  self->Emit("tab:adopted", base::Value(std::move(made)));
+                  strip->CloseWebContentsAt(
+                      strip->GetIndexOfWebContents(contents),
+                      TabCloseTypes::CLOSE_NONE);
+                  continue;
                 }
+                self->Keep(NewId(), contents);
+                self->TellAdopted(contents, contents == front.get());
               }
             },
-            weak_.GetWeakPtr()),
+            weak_.GetWeakPtr(), front),
         base::Milliseconds(700));
     return base::Value();
   }
@@ -1304,13 +1402,6 @@ base::Value ShellHandler::Handle(const std::string& channel,
     content::WebContents* contents =
         payload.is_string() ? Find(payload.GetString()) : nullptr;
     host()->SetPageHidden(!contents);
-    // A tab can be shown in one place only.
-    if (contents && host()->GetCompanion() == contents) {
-      host()->SetCompanion(nullptr, gfx::Rect());
-    }
-    if (contents && host()->GetGlance() == contents) {
-      host()->SetGlance(nullptr, gfx::Rect());
-    }
     // With no tab of the shell's to show, the window's own blank tab is the
     // active one, out of sight.
     EnsureAnchor();
@@ -1470,10 +1561,10 @@ base::Value ShellHandler::Handle(const std::string& channel,
   }
 
   if (channel == "permission:answer" && dict) {
-    auto found = asks_.find(text("ask"));
-    if (found != asks_.end()) {
-      base::OnceCallback<void(bool)> answer = std::move(found->second);
-      asks_.erase(found);
+    auto found = Questions().find(text("ask"));
+    if (found != Questions().end()) {
+      base::OnceCallback<void(bool)> answer = std::move(found->second.answer);
+      Questions().erase(found);
       std::move(answer).Run(dict->FindBool("ok").value_or(false));
     }
     return base::Value();
@@ -1553,6 +1644,14 @@ base::Value ShellHandler::Handle(const std::string& channel,
     view->CopyFromSurface(gfx::Rect(), gfx::Size(), base::Milliseconds(400),
                           base::BindOnce(&ShellHandler::Froze,
                                          weak_.GetWeakPtr(), call));
+    return base::Value();
+  }
+
+  if (channel == "keyboard") {
+    // Whether it is the shell's now, or that of the page in front.
+    content::WebContents* const page = strip->GetActiveWebContents();
+    const bool shells = payload.GetIfBool().value_or(true) || !page;
+    (shells ? web_ui()->GetWebContents() : page)->Focus();
     return base::Value();
   }
 
@@ -1852,23 +1951,6 @@ void ShellHandler::OnTabStripModelChanged(
   if (selection.active_tab_changed()) {
     // What an extension's button shows can differ from tab to tab.
     ActionsChanged();
-  }
-}
-
-void ShellHandler::OnTabWillBeRemoved(tabs::TabHandle tab) {
-  // A tab closing by some other road (the page closing itself, say): the tab
-  // Chromium shows next may be one already on show in a split or a peek, so
-  // those let go first.
-  if (creating_ || !host()) {
-    return;
-  }
-  tabs::TabInterface* going = tab.Get();
-  BrowserWindowInterface* window = browser();
-  if (going && window &&
-      going->GetContents() ==
-          window->GetTabStripModel()->GetActiveWebContents()) {
-    host()->SetCompanion(nullptr, gfx::Rect());
-    host()->SetGlance(nullptr, gfx::Rect());
   }
 }
 

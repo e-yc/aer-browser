@@ -63,7 +63,13 @@ class ShellView : public views::WebView, public ShellHost {
   void SetGlance(content::WebContents* contents,
                  const gfx::Rect& bounds) override;
   content::WebContents* GetGlance() override;
+
+  // This page is about to be the active tab, and a page is shown in one place
+  // only.
+  void LetGo(content::WebContents* contents);
   views::View* AnchorAt(const gfx::Rect& bounds) override;
+  // What Chromium's own boxes hang from, see PagePlace.
+  std::unique_ptr<views::View> MakeBoxAnchor();
   void SetSidebar(const std::string& mode) override;
   void SetSidebarRight(bool right) override;
 

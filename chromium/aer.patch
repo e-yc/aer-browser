@@ -1,3 +1,99 @@
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 89035fb141..a5c1adb26a 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -4,6 +4,10 @@
+ 
+ #import "chrome/browser/app_controller_mac.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
++#include "chrome/browser/ui/views/frame/aer/aer_window.h"
++#include "components/version_info/version_info.h"
++
+ #include <AppKit/AppKit.h>
+ #include <dispatch/dispatch.h>
+ #include <stddef.h>
+@@ -1164,7 +1168,8 @@ - (void)windowDidBecomeMain:(NSNotification*)notify {
+ 
+ - (void)onVerticalTabStripModeChanged:
+     (tabs::VerticalTabStripStateController*)stateController {
+-  if (!_tabMenuBridge) {
++  // Aer: its menu has none of the items that come in two kinds.
++  if (!_tabMenuBridge || aer::Enabled()) {
+     return;
+   }
+ 
+@@ -1974,7 +1979,8 @@ - (void)initProfileMenu {
+   NSMenu* mainMenu = [NSApp mainMenu];
+   NSMenuItem* profileMenu = [mainMenu itemWithTag:IDC_PROFILE_MAIN_MENU];
+ 
+-  if (!profiles::IsMultipleProfilesEnabled()) {
++  // Aer: spaces are what it has for that.
++  if (aer::Enabled() || !profiles::IsMultipleProfilesEnabled()) {
+     [mainMenu removeItem:profileMenu];
+     return;
+   }
+@@ -2115,6 +2121,10 @@ - (IBAction)showPreferencesForProfile:(Profile*)profile {
+   }
+   // Re-use an existing browser, or create a new one.
+   if (BrowserWindowInterface* browser = ActivateBrowser(profile)) {
++    // Aer: the shell has settings of its own, and a way on to Chromium's.
++    if (aer::HandleCommand(browser, IDC_OPTIONS)) {
++      return;
++    }
+     chrome::ShowSettings(browser);
+   } else {
+     chrome::OpenOptionsWindow(profile);
+@@ -2122,6 +2132,25 @@ - (IBAction)showPreferencesForProfile:(Profile*)profile {
+ }
+ 
+ - (IBAction)orderFrontStandardAboutPanel:(id)sender {
++  // Aer: Chromium's page says what Chromium is.
++  if (aer::Enabled()) {
++    NSString* const built = [@"Built on Chromium "
++        stringByAppendingString:base::SysUTF8ToNSString(
++                                    version_info::GetVersionNumber())];
++    [NSApp orderFrontStandardAboutPanelWithOptions:@{
++      NSAboutPanelOptionApplicationName : @"Aer",
++      NSAboutPanelOptionApplicationVersion : @"",
++      NSAboutPanelOptionVersion : @"",
++      NSAboutPanelOptionCredits : [[NSAttributedString alloc]
++          initWithString:built
++              attributes:@{
++                NSFontAttributeName : [NSFont
++                    systemFontOfSize:NSFont.smallSystemFontSize],
++                NSForegroundColorAttributeName : NSColor.secondaryLabelColor
++              }],
++    }];
++    return;
++  }
+   // Asynchronously load profile first if needed.
+   app_controller_mac::RunInLastProfileSafely(
+       base::BindOnce(^(Profile* profile) {
+diff --git a/chrome/browser/chrome_browser_main_mac.mm b/chrome/browser/chrome_browser_main_mac.mm
+index 3362a526b8..d66be05503 100644
+--- a/chrome/browser/chrome_browser_main_mac.mm
++++ b/chrome/browser/chrome_browser_main_mac.mm
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/chrome_browser_main_mac.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_window.h"
++
+ #import <Cocoa/Cocoa.h>
+ 
+ #include <memory>
+@@ -168,7 +170,9 @@
+   CHECK_NE(nil, NSApp.delegate);
+ 
+   chrome::BuildMainMenu(NSApp, app_controller,
+-                        l10n_util::GetStringUTF16(IDS_PRODUCT_NAME),
++                        aer::Enabled()
++                            ? std::u16string(u"Aer")
++                            : l10n_util::GetStringUTF16(IDS_PRODUCT_NAME),
+                         /*is_pwa=*/false,
+                         /*is_rtl=*/base::i18n::IsRTL());
+   [app_controller mainMenuCreated];
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 index cb73e904e2..6c348fb2f8 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
@@ -48,6 +144,22 @@ index 4e41528d09..9d22bf54a3 100644
      // Tab Group Shortcuts
      keys.push_back(
          {true, false, true, false, kVK_ANSI_C, IDC_ADD_NEW_TAB_TO_GROUP});
+diff --git a/chrome/browser/mac/code_sign_clone_manager.mm b/chrome/browser/mac/code_sign_clone_manager.mm
+index 5d6d0a2025..247d13b3e0 100644
+--- a/chrome/browser/mac/code_sign_clone_manager.mm
++++ b/chrome/browser/mac/code_sign_clone_manager.mm
+@@ -413,7 +413,10 @@ bool ValidateUniqueTempDirPath(const base::FilePath& unique_temp_dir_path) {
+ 
+ namespace code_sign_clone_manager {
+ 
+-BASE_FEATURE(kMacAppCodeSignClone, base::FEATURE_ENABLED_BY_DEFAULT);
++// Aer: this is for an app that is updated in its place while it runs, which
++// Aer.app is not. And when the app is started once more meanwhile, macOS may
++// take the clone for it, as the two share the program, and refuse to run that.
++BASE_FEATURE(kMacAppCodeSignClone, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+ BASE_FEATURE(kMacAppCodeSignCloneRenameAsBundle,
+              base::FEATURE_ENABLED_BY_DEFAULT);
 diff --git a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
 index d96d3a7b96..f5143a633d 100644
 --- a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
@@ -100,7 +212,7 @@ index 541382039d..cd5c8a1503 100644
      {ui::VKEY_NUMPAD1, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_TAB_0},
      {ui::VKEY_2, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_TAB_1},
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index e068b253fd..49e95a2900 100644
+index e068b253fd..c935cb1342 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -4,6 +4,8 @@
@@ -112,7 +224,26 @@ index e068b253fd..49e95a2900 100644
  #include <algorithm>
  #include <string>
  #include <string_view>
-@@ -533,6 +535,13 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+@@ -520,12 +522,16 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
+ ////////////////////////////////////////////////////////////////////////////////
+ // BrowserCommandController, CommandUpdater implementation:
+ 
++// Aer: what the shell answers it always can, whatever Chromium itself has at the
++// time to do it with. A Mac's menu bar asks these two before it passes a key on.
+ bool BrowserCommandController::SupportsCommand(int id) const {
+-  return command_updater_->SupportsCommand(id);
++  return aer::AnswersCommand(browser_, id) ||
++         command_updater_->SupportsCommand(id);
+ }
+ 
+ bool BrowserCommandController::IsCommandEnabled(int id) const {
+-  return command_updater_->IsCommandEnabled(id);
++  return aer::AnswersCommand(browser_, id) ||
++         command_updater_->IsCommandEnabled(id);
+ }
+ 
+ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+@@ -533,6 +539,13 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
      ui::mojom::WindowOpenDisposition disposition,
      std::optional<actions::ActionInvocationContext> context,
      base::TimeTicks time_stamp) {
@@ -126,11 +257,83 @@ index e068b253fd..49e95a2900 100644
    if (!SupportsCommand(id) || !IsCommandEnabled(id)) {
      return false;
    }
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+index 29468331f3..4dfa912771 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
++
+ #include "base/check_deref.h"
+ #include "base/feature_list.h"
+ #include "base/metrics/histogram_macros.h"
+@@ -833,7 +835,10 @@ void BrowserWebContentsDelegate::ActivateContents(
+   if (index == TabStripModel::kNoTab) {
+     return;
+   }
+-  browser_->GetTabStripModel()->ActivateTabAt(index);
++  // Aer: a peek is in front already, over the active tab.
++  if (aer::PeekIn(&browser_.get()) != contents) {
++    browser_->GetTabStripModel()->ActivateTabAt(index);
++  }
+   window_->Activate();
+ }
+ 
+diff --git a/chrome/browser/ui/browser_window/internal/browser_window_features.cc b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+index f91bd7dd31..fa4a6b4d05 100644
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_window.h"
++
+ #include <memory>
+ 
+ #include "base/containers/to_vector.h"
+@@ -340,6 +342,7 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
+               ->browser_window_create_params()
+               .is_trusted_source,
+           browser->GetUnownedUserDataHost());
++  window_feature_controller_->set_has_aer_shell(aer::GetsShell(browser));
+ 
+   side_panel_registry_ =
+       GetUserDataFactory().CreateInstance<SidePanelRegistry>(*browser, browser);
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.h b/chrome/browser/ui/cocoa/main_menu_builder.h
+index b33a613382..6df6e73498 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.h
++++ b/chrome/browser/ui/cocoa/main_menu_builder.h
+@@ -83,6 +83,13 @@ class MenuItemBuilder {
+     return tag(command_id).action(@selector(commandDispatch:));
+   }
+ 
++  // Aer: what the item is called, instead of a string of Chromium's. If it is
++  // given a key as well, that is its key, whatever else its command is bound to.
++  MenuItemBuilder& title(const std::u16string& title) {
++    title_ = title;
++    return *this;
++  }
++
+   // Specifies the string to substitute for the $1 found in the string for
+   // |string_id_|.
+   MenuItemBuilder& string_format_1(const std::u16string& arg) {
+@@ -146,6 +153,7 @@ class MenuItemBuilder {
+ 
+   int string_id_ = 0;
+   std::u16string string_arg1_;
++  std::u16string title_;
+ 
+   int tag_ = 0;
+ 
 diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
-index 5e507eb268..497c58f9ea 100644
+index 5e507eb268..7e3ef29ca1 100644
 --- a/chrome/browser/ui/cocoa/main_menu_builder.mm
 +++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
-@@ -4,6 +4,8 @@
+@@ -4,11 +4,14 @@
  
  #import "chrome/browser/ui/cocoa/main_menu_builder.h"
  
@@ -139,7 +342,64 @@ index 5e507eb268..497c58f9ea 100644
  #include <AvailabilityVersions.h>
  
  #include "base/feature_list.h"
-@@ -216,9 +218,13 @@
+ #include "base/i18n/rtl.h"
+ #include "base/mac/mac_util.h"
++#include "base/strings/sys_string_conversions.h"
+ #include "build/branding_buildflags.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/browser_features.h"
+@@ -34,6 +37,13 @@
+ 
+ using Item = internal::MenuItemBuilder;
+ 
++// Aer: in a menu bar of its own, and not in that of a web app, what is about
++// parts of Chromium's interface that Aer does not have is left out, and what
++// the shell answers goes by the shell's name for it.
++bool IsAerMenu(bool is_pwa) {
++  return aer::Enabled() && !is_pwa;
++}
++
+ // Capitalization Policy (go/chrome-capitalization):
+ // Native macOS system menu bar items follow Apple Human Interface
+ // Guidelines (HIG) and must use Title Case (via `_MAC` string variants or
+@@ -115,6 +125,7 @@
+                           const std::u16string& product_name,
+                           bool is_pwa,
+                           bool is_rtl) {
++  const bool is_aer = IsAerMenu(is_pwa);
+   // clang-format off
+   NSMenuItem* item =
+       Item(IDS_FILE_MENU_MAC)
+@@ -153,7 +164,8 @@
+                   .command_id(IDC_CLOSE_TAB)
+                   .remove_if(is_pwa),
+               Item(IDS_SAVE_PAGE_MAC)
+-                  .command_id(IDC_SAVE_PAGE),
++                  .command_id(IDC_SAVE_PAGE)
++                  .remove_if(is_aer),
+               Item().is_separator()
+                   .remove_if(is_pwa),
+               Item(IDS_SHARE_MAC)
+@@ -177,6 +189,7 @@
+                           const std::u16string& product_name,
+                           bool is_pwa,
+                           bool is_rtl) {
++  const bool is_aer = IsAerMenu(is_pwa);
+   // clang-format off
+   NSMenuItem* item =
+       Item(IDS_EDIT_MENU_MAC)
+@@ -195,6 +208,10 @@
+               Item(IDS_COPY_MAC)
+                   .tag(IDC_CONTENT_CONTEXT_COPY)
+                   .action(@selector(copy:)),
++              Item().title(u"Copy Page Address")
++                  .command_id(IDC_DEV_TOOLS_INSPECT)
++                  .key_equivalent(@"C", NSEventModifierFlagCommand)
++                  .remove_if(!is_aer),
+               Item(IDS_PASTE_MAC)
+                   .tag(IDC_CONTENT_CONTEXT_PASTE)
+                   .action(@selector(paste:)),
+@@ -216,9 +233,13 @@
                Item(IDS_EDIT_FIND_SUBMENU_MAC)
                    .tag(IDC_FIND_MENU)
                    .submenu({
@@ -155,7 +415,7 @@ index 5e507eb268..497c58f9ea 100644
                        Item(IDS_EDIT_FIND_MAC)
                            .command_id(IDC_FIND),
                        Item(IDS_EDIT_FIND_NEXT_MAC)
-@@ -227,7 +233,8 @@
+@@ -227,7 +248,8 @@
                            .command_id(IDC_FIND_PREVIOUS),
                        Item(IDS_EDIT_USE_SELECTION_MAC)
                            .action(@selector(copyToFindPboard:))
@@ -165,7 +425,103 @@ index 5e507eb268..497c58f9ea 100644
                        Item(IDS_EDIT_JUMP_TO_SELECTION_MAC)
                            .action(@selector(centerSelectionInVisibleArea:))
                            .key_equivalent(@"j", NSEventModifierFlagCommand),
-@@ -518,12 +525,17 @@
+@@ -288,31 +310,50 @@
+                           const std::u16string& product_name,
+                           bool is_pwa,
+                           bool is_rtl) {
++  const bool is_aer = IsAerMenu(is_pwa);
+   // clang-format off
+   NSMenuItem* item =
+       Item(IDS_VIEW_MENU_MAC)
+           .tag(IDC_VIEW_MENU)
+           .submenu({
++              Item().title(u"Show or Hide Sidebar")
++                  .command_id(IDC_SAVE_PAGE)
++                  .remove_if(!is_aer),
++              Item().title(u"Agent")
++                  .command_id(IDC_FOCUS_SEARCH)
++                  .key_equivalent(@"e", NSEventModifierFlagCommand)
++                  .remove_if(!is_aer),
++              Item().title(u"New Terminal")
++                  .command_id(IDC_NEW_TAB_TO_RIGHT)
++                  .key_equivalent(@"`", NSEventModifierFlagControl)
++                  .remove_if(!is_aer),
+               Item(IDS_BOOKMARK_BAR_ALWAYS_SHOW_MAC)
+                   .command_id(IDC_SHOW_BOOKMARK_BAR)
+-                  .remove_if(is_pwa),
++                  .remove_if(is_pwa || is_aer),
+               Item(IDS_TOGGLE_FULLSCREEN_TOOLBAR_MAC)
+-                  .command_id(IDC_TOGGLE_FULLSCREEN_TOOLBAR),
++                  .command_id(IDC_TOGGLE_FULLSCREEN_TOOLBAR)
++                  .remove_if(is_aer),
+               Item(IDS_CONTEXT_MENU_SHOW_FULL_URLS)
+-                  .command_id(IDC_SHOW_FULL_URLS),
++                  .command_id(IDC_SHOW_FULL_URLS)
++                  .remove_if(is_aer),
+               Item(IDS_CONTEXT_MENU_SHOW_GOOGLE_LENS_SHORTCUT)
+-                  .command_id(IDC_SHOW_GOOGLE_LENS_SHORTCUT),
++                  .command_id(IDC_SHOW_GOOGLE_LENS_SHORTCUT)
++                  .remove_if(is_aer),
+                Item(IDS_AI_MODE_ENTRYPOINT_CONTEXT_MENU_SHOW)
+                    .string_format_1(
+                        l10n_util::GetStringUTF16(IDS_AI_MODE_ENTRYPOINT_LABEL))
+-                   .command_id(IDC_SHOW_AI_MODE_OMNIBOX_BUTTON),
++                   .command_id(IDC_SHOW_AI_MODE_OMNIBOX_BUTTON)
++                   .remove_if(is_aer),
+               Item(IDS_CONTEXT_MENU_SHOW_SEARCH_TOOLS)
+-                  .command_id(IDC_SHOW_SEARCH_TOOLS),
++                  .command_id(IDC_SHOW_SEARCH_TOOLS)
++                  .remove_if(is_aer),
+                Item(IDS_SWITCH_TO_VERTICAL_TAB_MAC)
+-                   .command_id(IDC_TOGGLE_VERTICAL_TABS),
++                   .command_id(IDC_TOGGLE_VERTICAL_TABS)
++                   .remove_if(is_aer),
+               Item(IDS_VERTICAL_TABS_VIEW_MENU_TOGGLE_COLLAPSE)
+                   .command_id(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE)
+-                  .key_equivalent(@"L", NSEventModifierFlagCommand),
++                  .key_equivalent(@"L", NSEventModifierFlagCommand)
++                  .remove_if(is_aer),
+               Item(IDS_CUSTOMIZE_TOUCH_BAR)
+                   .tag(IDC_CUSTOMIZE_TOUCH_BAR)
+                   .action(@selector(toggleTouchBarCustomizationPalette:))
+@@ -352,7 +393,8 @@
+                       Item(IDS_DEV_TOOLS_MAC)
+                           .command_id(IDC_DEV_TOOLS),
+                       Item(IDS_DEV_TOOLS_ELEMENTS_MAC)
+-                          .command_id(IDC_DEV_TOOLS_INSPECT),
++                          .command_id(IDC_DEV_TOOLS_INSPECT)
++                          .remove_if(is_aer),
+                       Item(IDS_DEV_TOOLS_CONSOLE_MAC)
+                           .command_id(IDC_DEV_TOOLS_CONSOLE),
+                       Item(IDS_ALLOW_JAVASCRIPT_APPLE_EVENTS_MAC)
+@@ -376,7 +418,7 @@
+           .submenu({
+               Item(IDS_HISTORY_HOME_MAC)
+                   .command_id(IDC_HOME)
+-                  .remove_if(is_pwa),
++                  .remove_if(is_pwa || aer::Enabled()),
+               Item(IDS_HISTORY_BACK_MAC)
+                   .command_id(IDC_BACK),
+               Item(IDS_HISTORY_FORWARD_MAC)
+@@ -431,11 +473,14 @@
+               Item().is_separator()
+                   .tag(IDC_BOOKMARK_THIS_TAB),
+               Item(IDS_BOOKMARK_THIS_TAB_MAC)
+-                  .command_id(IDC_BOOKMARK_THIS_TAB),
++                  .command_id(IDC_BOOKMARK_THIS_TAB)
++                  .remove_if(aer::Enabled()),
+               Item(IDS_BOOKMARK_ALL_TABS_MAC)
+-                  .command_id(IDC_BOOKMARK_ALL_TABS),
++                  .command_id(IDC_BOOKMARK_ALL_TABS)
++                  .remove_if(aer::Enabled()),
+               Item().is_separator()
+-                  .tag(IDC_BOOKMARK_THIS_TAB),
++                  .tag(IDC_BOOKMARK_THIS_TAB)
++                  .remove_if(aer::Enabled()),
+           })
+           .Build();
+   // clang-format on
+@@ -518,16 +563,24 @@
        Item(IDS_TAB_MENU_MAC)
            .tag(IDC_TAB_MENU)
            .submenu({
@@ -185,7 +541,14 @@ index 5e507eb268..497c58f9ea 100644
                Item(IDS_NEXT_TAB_MAC)
                    .command_id(IDC_CYCLE_TO_NEXT_TAB),
                Item(IDS_PREV_TAB_MAC)
-@@ -541,29 +553,38 @@
+                   .command_id(IDC_CYCLE_TO_PREV_TAB),
++              Item().title(u"Pin or Unpin Tab")
++                  .command_id(IDC_BOOKMARK_THIS_TAB)
++                  .remove_if(!aer::Enabled()),
+               Item(IDS_DUPLICATE_TAB_MAC)
+                   .command_id(IDC_DUPLICATE_TAB),
+               Item(IDS_DUPLICATE_TARGET_TAB_MAC)
+@@ -541,29 +594,38 @@
                    .is_alternate()
                    .key_equivalent(@"", NSEventModifierFlagOption),
                Item(IDS_PIN_TAB_MAC)
@@ -231,6 +594,36 @@ index 5e507eb268..497c58f9ea 100644
                Item(IDS_SEARCH_TABS)
                    .command_id(IDC_TAB_SEARCH),
                Item().is_separator(),
+@@ -598,7 +660,8 @@
+ #endif
+   items.push_back(Item(IDS_HELP_MAC)
+                       .string_format_1(product_name)
+-                      .command_id(IDC_HELP_PAGE_VIA_MENU));
++                      .command_id(IDC_HELP_PAGE_VIA_MENU)
++                      .remove_if(aer::Enabled()));
+   NSMenuItem* item =
+       Item(IDS_HELP_MENU_MAC)
+           .submenu(items)
+@@ -676,7 +739,9 @@
+   }
+ 
+   NSString* title;
+-  if (!string_arg1_.empty()) {
++  if (!title_.empty()) {
++    title = base::SysUTF16ToNSString(title_);
++  } else if (!string_arg1_.empty()) {
+     title = l10n_util::GetNSStringFWithFixup(string_id_, string_arg1_);
+   } else {
+     title = l10n_util::GetNSStringWithFixup(string_id_);
+@@ -704,7 +769,7 @@
+   // equivalent.
+   NSString* key_equivalent = key_equivalent_;
+   NSEventModifierFlags key_equivalent_flags = key_equivalent_flags_;
+-  if (tag_ != 0) {
++  if (tag_ != 0 && (title_.empty() || !key_equivalent_.length)) {
+     if (const ui::Accelerator* accelerator =
+             AcceleratorsCocoa::GetInstance()->GetAcceleratorForCommand(tag_)) {
+       KeyEquivalentAndModifierMask* equivalent =
 diff --git a/chrome/browser/ui/exclusive_access/browser_view_exclusive_access_context.cc b/chrome/browser/ui/exclusive_access/browser_view_exclusive_access_context.cc
 index f6ebffe371..58e1f2072d 100644
 --- a/chrome/browser/ui/exclusive_access/browser_view_exclusive_access_context.cc
@@ -308,6 +701,41 @@ index 94d977bdfc..df9c99f2eb 100644
    base::UmaHistogramBoolean("Startup.CrashBubbleShown", should_display_bubble);
    if (should_display_bubble) {
      ShowSessionCrashedBubbleIfNotOffTheRecordProfile(
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index 6baa759f6c..f15db3de5e 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/startup/startup_browser_creator_impl.h"
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_window.h"
++
+ #include <algorithm>
+ #include <memory>
+ #include <string>
+@@ -282,6 +284,21 @@ void StartupBrowserCreatorImpl::Launch(
+   }
+ #endif
+ 
++  // Aer: started once more with nothing to open, it comes to the front.
++  if (process_startup == chrome::startup::IsProcessStartup::kNo &&
++      !command_line_->HasSwitch(switches::kOpenInNewWindow) &&
++      StartupTabProviderImpl()
++          .GetCommandLineTabs(*command_line_, cur_dir_, profile_)
++          .empty()) {
++    if (BrowserWindowInterface* const window = aer::ShellWindow(profile_)) {
++      if (window->GetWindow()->IsMinimized()) {
++        window->GetWindow()->Restore();
++      }
++      window->GetWindow()->Activate();
++      return;
++    }
++  }
++
+   DetermineURLsAndLaunch(process_startup, restore_tabbed_browser);
+   // Synchronous session restore runs a nested UI loop. If shutdown started
+   // there, don't apply startup actions to the last active browser.
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
 index aaf9e19cd7..1f23cb598a 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
@@ -420,7 +848,7 @@ index c1b6a88cf6..a223ed5a1d 100644
    void OnWindowFullscreenTransitionStart() override;
    void OnWindowFullscreenTransitionComplete() override;
 diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
-index adcce431fe..d2cefa2ea0 100644
+index adcce431fe..bd18f20867 100644
 --- a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
 +++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
 @@ -4,6 +4,8 @@
@@ -460,44 +888,92 @@ index adcce431fe..d2cefa2ea0 100644
  void BrowserNativeWidgetMac::OnFocusWindowToolbar() {
    if (browser_view_) {
      chrome::ExecuteCommand(browser_view_->browser(), IDC_FOCUS_TOOLBAR);
+@@ -711,7 +727,7 @@ - (NSTouchBar*)makeTouchBar {
+         }
+       }
+     }
+-  } else if (command == IDC_NEW_SPLIT_TAB) {
++  } else if (command == IDC_NEW_SPLIT_TAB && !browser_view_->IsAerWindow()) {
+     const bool is_tab_menu =
+         IsCommandTriggeredFromMacMenu(IDC_TAB_MENU, IDC_NEW_SPLIT_TAB);
+ 
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index c16ee33694..8d189214e0 100644
+index c16ee33694..37d571dc30 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -154,6 +154,8 @@
+@@ -154,6 +154,9 @@
  #include "chrome/browser/ui/views/find_bar_host.h"
  #include "chrome/browser/ui/views/find_bar_owner.h"
  #include "chrome/browser/ui/views/frame/app_menu_button.h"
 +#include "chrome/browser/ui/views/frame/aer/aer_shell_ui.h"
 +#include "chrome/browser/ui/views/frame/aer/aer_shell_view.h"
++#include "chrome/browser/ui/views/frame/aer/aer_window.h"
  #include "chrome/browser/ui/views/frame/browser_frame_view.h"
  #include "chrome/browser/ui/views/frame/browser_native_widget.h"
  #include "chrome/browser/ui/views/frame/browser_widget.h"
-@@ -716,6 +718,11 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -716,6 +719,10 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
  
    browser_->GetTabStripModel()->AddObserver(this);
  
-+  if (aer::Enabled() &&
-+      browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++  if (aer::GetsShell(browser_)) {
 +    aer_shell_view_ = AddChildView(std::make_unique<aer::ShellView>(this));
 +  }
 +
    main_background_region_ =
        AddChildView(std::make_unique<MainBackgroundRegionView>(*this));
    main_background_region_->SetProperty(
-@@ -739,6 +746,11 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -739,6 +746,12 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
  
    set_contents_view(multi_contents_view_);
  
 +  if (aer_shell_view_) {
 +    aer_companion_view_ = AddChildView(aer_shell_view_->MakeCompanionView());
 +    aer_glance_view_ = AddChildView(aer_shell_view_->MakeGlanceView());
++    AddChildView(aer_shell_view_->MakeBoxAnchor());
 +  }
 +
    // InfoBarContainer needs to be added as a child here for drop-shadow, but
    // needs to come after toolbar in focus order (see EnsureFocusOrder()).
    infobar_container_ =
-@@ -4527,6 +4539,13 @@ void BrowserView::GetAccessiblePanes(std::vector<views::View*>* panes) {
+@@ -940,6 +953,9 @@ BrowserView::~BrowserView() {
+   vertical_tab_strip_bottom_corner_ = nullptr;
+   organizer_tray_ = nullptr;
+   side_panel_ = nullptr;
++  aer_shell_view_ = nullptr;
++  aer_companion_view_ = nullptr;
++  aer_glance_view_ = nullptr;
+ 
+ #if BUILDFLAG(IS_MAC)
+   tab_overlay_view_ = nullptr;
+@@ -1887,6 +1903,11 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
+   // Update various elements that are interested in knowing the current
+   // WebContents.
+ 
++  // Aer: until now it may have been beside the active tab, or a peek over it.
++  if (aer_shell_view_) {
++    aer_shell_view_->LetGo(new_contents);
++  }
++
+   // When we toggle the NTP floating bookmarks bar and/or the info bar,
+   // we don't want any WebContents to be attached, so that we
+   // avoid an unnecessary resize and re-layout of a WebContents.
+@@ -2017,7 +2038,15 @@ void BrowserView::OnTabDetached(content::WebContents* contents,
+   infobar_container_->ChangeInfoBarManager(nullptr);
+ }
+ 
++views::View* BrowserView::GetAerBoxAnchor() {
++  return aer_shell_view_ ? aer_shell_view_->place()->boxes.get() : nullptr;
++}
++
+ void BrowserView::ZoomChangedForActiveTab(bool can_show_bubble) {
++  // Aer: the shell says how large the page is, in its top bar.
++  if (aer_shell_view_) {
++    return;
++  }
+   auto* app_menu_control = toolbar_button_provider()->GetAppMenuControl();
+   bool app_menu_showing = app_menu_control && app_menu_control->IsMenuShowing();
+   toolbar_button_provider()->ZoomChangedForActiveTab(can_show_bubble &&
+@@ -4527,6 +4556,13 @@ void BrowserView::GetAccessiblePanes(std::vector<views::View*>* panes) {
  bool BrowserView::ShouldDescendIntoChildForEventHandling(
      gfx::NativeView child,
      const gfx::Point& location) {
@@ -511,7 +987,7 @@ index c16ee33694..8d189214e0 100644
    // Window for PWAs with window-controls-overlay display override should claim
    // mouse events that fall within the draggable region.
    web_app::AppBrowserController* controller =
-@@ -4713,6 +4732,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4713,6 +4749,13 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
    views::View::ConvertPointToTarget(parent(), this,
                                      &point_in_browser_view_coords);
  
@@ -525,7 +1001,7 @@ index c16ee33694..8d189214e0 100644
    // Check if the point is in the web_app_frame_toolbar_. Because this toolbar
    // can entirely be within the window controls overlay area, this check needs
    // to be done before the window controls overlay area check below.
-@@ -5151,6 +5177,12 @@ void BrowserView::AddedToWidget() {
+@@ -5151,6 +5194,12 @@ void BrowserView::AddedToWidget() {
    layout_views.multi_contents_view = multi_contents_view_;
    layout_views.side_panel = side_panel_;
    layout_views.top_container_separator = top_container_separator_;
@@ -539,7 +1015,7 @@ index c16ee33694..8d189214e0 100644
  
    SetLayoutManager(BrowserViewLayout::CreateLayout(
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 55bc99290e..6fe5722e87 100644
+index 55bc99290e..39752db32f 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
 @@ -80,6 +80,9 @@ class BookmarkBarController;
@@ -552,17 +1028,19 @@ index 55bc99290e..6fe5722e87 100644
  class ContentsContainerView;
  class ContentsWebView;
  class CustomFloatingCorner;
-@@ -468,6 +471,9 @@ class BrowserView : public BrowserWindow,
+@@ -468,6 +471,11 @@ class BrowserView : public BrowserWindow,
    // of a full titlebar. This is only supported for desktop web apps.
    bool IsWindowControlsOverlayEnabled() const;
  
 +  // Aer: whether this window's interface is the shell.
 +  bool IsAerWindow() const { return aer_shell_view_ != nullptr; }
++  // And what hangs there from the top of the page, instead of the toolbar.
++  views::View* GetAerBoxAnchor();
 +
    // Enable or disable the window controls overlay and notify the browser frame
    // view of the update.
    void ToggleWindowControlsOverlayEnabled(base::OnceClosure done);
-@@ -1234,6 +1240,11 @@ class BrowserView : public BrowserWindow,
+@@ -1234,6 +1242,11 @@ class BrowserView : public BrowserWindow,
    // The view that contains all visible WebContents.
    raw_ptr<MultiContentsView> multi_contents_view_ = nullptr;
  
@@ -853,33 +1331,73 @@ index 90ef97b1a4..b602e731ad 100644
    content::WebContentsGuard guard(*web_contents_);
    BuildMenuAsync(render_frame_host, params,
                   base::BindOnce(&ChromeWebContentsViewDelegateViews::ShowMenu,
+diff --git a/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views_mac.mm b/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views_mac.mm
+index 9f0bd509ce..187acfbaed 100644
+--- a/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views_mac.mm
++++ b/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views_mac.mm
+@@ -7,6 +7,8 @@
+ #include <memory>
+ #include <optional>
+ 
++#include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
++
+ #import "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+@@ -72,6 +74,10 @@
+ void ChromeWebContentsViewDelegateViewsMac::ShowContextMenu(
+     content::RenderFrameHost& render_frame_host,
+     const content::ContextMenuParams& params) {
++  // Aer: the shell draws the menu for a page in one of its windows.
++  if (aer::ShowPageMenu(web_contents_, params)) {
++    return;
++  }
+   BuildMenuAsync(
+       render_frame_host, params,
+       base::BindOnce(&ChromeWebContentsViewDelegateViewsMac::ShowMenu,
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index d35b76e19e..a1ed592277 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1973,6 +1973,10 @@ gfx::Size ToolbarView::GetToolbarButtonSize() const {
+ }
+ 
+ views::BubbleAnchor ToolbarView::GetDefaultExtensionDialogAnchor() {
++  // Aer: nobody sees the toolbar there.
++  if (browser_view_ && browser_view_->IsAerWindow()) {
++    return views::BubbleAnchor(browser_view_->GetAerBoxAnchor());
++  }
+   ExtensionsContainerViews* extensions_container =
+       GetExtensionsContainerViews();
+   if (extensions_container && extensions_container->IsVisible()) {
+@@ -2051,6 +2055,10 @@ views::AccessiblePaneView* ToolbarView::GetAsAccessiblePaneView() {
+ 
+ views::BubbleAnchor ToolbarView::GetBubbleAnchor(
+     std::optional<actions::ActionId> action_id) {
++  // Aer: nobody sees the toolbar there.
++  if (browser_view_ && browser_view_->IsAerWindow()) {
++    return views::BubbleAnchor(browser_view_->GetAerBoxAnchor());
++  }
+   // If a pinned toolbar actions button exists for the action_id, return that.
+   if (pinned_toolbar_actions_ && action_id.has_value() &&
+       pinned_toolbar_actions_->IsActionPinnedOrPoppedOut(action_id.value())) {
 diff --git a/chrome/browser/ui/window_feature_controller/window_feature_controller.cc b/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
-index 4380222265..de6ba3bbba 100644
+index 4380222265..8ad8dbdd70 100644
 --- a/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
 +++ b/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
-@@ -4,6 +4,8 @@
- 
- #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
- 
-+#include "chrome/browser/ui/views/frame/aer/aer_window.h"
-+
- #include "base/check.h"
- #include "base/check_deref.h"
- #include "build/build_config.h"
-@@ -61,6 +63,12 @@ bool WindowFeatureController::IsTrustedSource() const {
+@@ -61,6 +61,11 @@ bool WindowFeatureController::IsTrustedSource() const {
  
  #if BUILDFLAG(IS_MAC)
  bool WindowFeatureController::UsesImmersiveFullscreenMode() const {
 +  // Aer: the shell stays in full screen, and none of Chromium's own interface
 +  // may slide in over it.
-+  if (aer::Enabled() &&
-+      browser_type_ == BrowserWindowInterface::Type::TYPE_NORMAL) {
++  if (has_aer_shell_) {
 +    return false;
 +  }
    const bool is_pwa = app_controller_ != nullptr;
    const bool is_tabbed_window =
        CanSupportWindowFeature(WindowFeature::kFeatureTabStrip);
-@@ -68,6 +76,9 @@ bool WindowFeatureController::UsesImmersiveFullscreenMode() const {
+@@ -68,6 +73,9 @@ bool WindowFeatureController::UsesImmersiveFullscreenMode() const {
  }
  
  bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
@@ -889,7 +1407,7 @@ index 4380222265..de6ba3bbba 100644
    const bool is_pwa = app_controller_ != nullptr;
    const bool is_tabbed_window =
        CanSupportWindowFeature(WindowFeature::kFeatureTabStrip);
-@@ -83,8 +94,10 @@ bool WindowFeatureController::NormalBrowserSupportsWindowFeature(
+@@ -83,8 +91,10 @@ bool WindowFeatureController::NormalBrowserSupportsWindowFeature(
        return true;
      case WindowFeature::kFeatureTabStrip:
      case WindowFeature::kFeatureToolbar:
@@ -897,10 +1415,130 @@ index 4380222265..de6ba3bbba 100644
        return check_can_support || !IsFullscreen();
 +    case WindowFeature::kFeatureLocationBar:
 +      // Aer: the address is the shell's, which full screen leaves in place.
-+      return check_can_support || !IsFullscreen() || aer::Enabled();
++      return check_can_support || !IsFullscreen() || has_aer_shell_;
      case WindowFeature::kFeatureTitleBar:
      case WindowFeature::kFeatureNone:
        return false;
+diff --git a/chrome/browser/ui/window_feature_controller/window_feature_controller.h b/chrome/browser/ui/window_feature_controller/window_feature_controller.h
+index 3e12ea5d95..114957aca9 100644
+--- a/chrome/browser/ui/window_feature_controller/window_feature_controller.h
++++ b/chrome/browser/ui/window_feature_controller/window_feature_controller.h
+@@ -61,6 +61,9 @@ class WindowFeatureController {
+ 
+   bool IsTrustedSource() const;
+ 
++  // Aer: that the window's interface is the shell, see aer_window.h.
++  void set_has_aer_shell(bool has) { has_aer_shell_ = has; }
++
+ #if BUILDFLAG(IS_MAC)
+   // Returns if the window will use immersive fullscreen mode.
+   bool UsesImmersiveFullscreenMode() const;
+@@ -91,6 +94,7 @@ class WindowFeatureController {
+ 
+   const BrowserWindowInterface::Type browser_type_;
+   const bool is_trusted_source_;
++  bool has_aer_shell_ = false;
+ 
+   ui::ScopedUnownedUserData<WindowFeatureController> scoped_unowned_user_data_;
+ };
+diff --git a/components/os_crypt/common/keychain_password_mac.mm b/components/os_crypt/common/keychain_password_mac.mm
+index 212b930952..3e5ad3fcbf 100644
+--- a/components/os_crypt/common/keychain_password_mac.mm
++++ b/components/os_crypt/common/keychain_password_mac.mm
+@@ -35,8 +35,10 @@
+ const char kDefaultServiceName[] = "Chrome Safe Storage";
+ const char kDefaultAccountName[] = "Chrome";
+ #else
+-const char kDefaultServiceName[] = "Chromium Safe Storage";
+-const char kDefaultAccountName[] = "Chromium";
++// Aer: a key of its own. Chromium's belongs to whatever other Chromium there is
++// on this Mac.
++const char kDefaultServiceName[] = "Aer Safe Storage";
++const char kDefaultAccountName[] = "Aer";
+ #endif
+ 
+ // These values are persisted to logs. Entries should not be renumbered and
+diff --git a/content/browser/devtools/protocol/target_handler.cc b/content/browser/devtools/protocol/target_handler.cc
+index af48a64c8f..d046b9e57c 100644
+--- a/content/browser/devtools/protocol/target_handler.cc
++++ b/content/browser/devtools/protocol/target_handler.cc
+@@ -525,6 +525,27 @@ class TargetHandler::RequestThrottle : public TargetHandler::Throttle {
+   }
+ };
+ 
++// Aer: a tab that the browser itself opens sets out for its first page before
++// it is put into a window, and only there does it get an agent. So there is
++// nobody yet to wait for when the request starts. By the time the page has come
++// there is, and it is held then, before any of it runs.
++class TargetHandler::LateThrottle : public TargetHandler::Throttle {
++ public:
++  LateThrottle(base::WeakPtr<protocol::TargetHandler> target_handler,
++               TargetAutoAttacher* auto_attacher,
++               NavigationThrottleRegistry& registry)
++      : Throttle(target_handler, auto_attacher, registry) {}
++  ~LateThrottle() override = default;
++
++ private:
++  // NavigationThrottle implementation:
++  ThrottleCheckResult WillProcessResponse() override { return MaybeThrottle(); }
++
++  ThrottleCheckResult WillFailRequest() override { return MaybeThrottle(); }
++
++  ThrottleCheckResult MaybeThrottle();
++};
++
+ class TargetHandler::Session : public DevToolsAgentHostClient {
+  public:
+   static std::optional<std::string> Attach(TargetHandler* handler,
+@@ -813,6 +834,20 @@ void TargetHandler::Throttle::SetThrottledAgentHost(
+   }
+ }
+ 
++NavigationThrottle::ThrottleCheckResult
++TargetHandler::LateThrottle::MaybeThrottle() {
++  if (target_handler_) {
++    DevToolsAgentHost* host = RenderFrameDevToolsAgentHost::GetFor(
++        NavigationRequest::From(navigation_handle())->frame_tree_node());
++    Session* waiting_session = target_handler_->FindWaitingSession(host);
++    if (waiting_session && !waiting_session->HasThrottle()) {
++      SetThrottledAgentHost(host);
++    }
++  }
++  is_deferring_ = !!agent_host_;
++  return is_deferring_ ? DEFER : PROCEED;
++}
++
+ const char* TargetHandler::Throttle::GetNameForLogging() {
+   return "DevToolsTargetNavigationThrottle";
+ }
+@@ -976,10 +1011,15 @@ void TargetHandler::MaybeCreateAndAddNavigationThrottle(
+     // `waitForDebuggerOnStart` is honored for the Tab target, it is ignored
+     // for the Page target), so in case no Page-level sessions are waiting,
+     // also check the tab target.
++    const bool has_agent = host;
+     host = WebContentsDevToolsAgentHost::GetFor(
+         WebContentsImpl::FromFrameTreeNode(frame_tree_node));
+     waiting_session = FindWaitingSession(host);
+     if (!waiting_session) {
++      if (!has_agent) {
++        registry.AddThrottle(std::make_unique<LateThrottle>(
++            weak_factory_.GetWeakPtr(), auto_attacher, registry));
++      }
+       return;
+     }
+   }
+diff --git a/content/browser/devtools/protocol/target_handler.h b/content/browser/devtools/protocol/target_handler.h
+index c64765ef0b..e7192f94b4 100644
+--- a/content/browser/devtools/protocol/target_handler.h
++++ b/content/browser/devtools/protocol/target_handler.h
+@@ -164,6 +164,7 @@ class TargetHandler : public DevToolsDomainHandler,
+   class Throttle;
+   class RequestThrottle;
+   class ResponseThrottle;
++  class LateThrottle;
+   class TargetFilter;
+ 
+   // TargetAutoAttacher::Delegate implementation.
 diff --git a/content/child/runtime_features.cc b/content/child/runtime_features.cc
 index 49987879e5..81d4d9588f 100644
 --- a/content/child/runtime_features.cc
@@ -915,3 +1553,22 @@ index 49987879e5..81d4d9588f 100644
        {wrf::EnableFileSystem, switches::kDisableFileSystem, false},
        {wrf::EnableNetInfoDownlinkMax,
         switches::kEnableNetworkInformationDownlinkMax, true},
+diff --git a/device/fido/mac/icloud_keychain_sys.mm b/device/fido/mac/icloud_keychain_sys.mm
+index a1697ff3ff..0671daaea2 100644
+--- a/device/fido/mac/icloud_keychain_sys.mm
++++ b/device/fido/mac/icloud_keychain_sys.mm
+@@ -16,6 +16,14 @@
+ #include "device/fido/mac/icloud_keychain_internals.h"
+ #include "device/fido/public/features.h"
+ 
++// Xcode 26.0 and 26.1 do not know this call yet. It is only made on macOS 26.2
++// and later, so to build with them it is enough to say that it exists.
++#if !defined(__MAC_26_2)
++@interface ASAuthorizationWebBrowserPublicKeyCredentialManager (macOS262SDK)
+++ (BOOL)isDeviceConfiguredForPasskeys API_AVAILABLE(macos(26.2));
++@end
++#endif
++
+ namespace {
+ 
+ // This function is needed by the interfaces below, but interfaces must be

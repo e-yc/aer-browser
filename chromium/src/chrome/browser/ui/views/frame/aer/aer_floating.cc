@@ -24,6 +24,7 @@
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/ui/views/frame/aer/aer_float_place.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/display/display.h"
 #include "ui/display/screen.h"
@@ -186,8 +187,10 @@ void KeepFloating(content::WebContents* opener,
                   Floating kind,
                   const gfx::Rect& bounds) {
   Open* open = OpenOf(opener, kind);
-  // Chromium may have pushed it aside to keep something else in view.
+  // Nothing of a private window is written down. And Chromium may have pushed
+  // it aside to keep something else in view.
   if (!open || bounds.IsEmpty() ||
+      opener->GetBrowserContext()->IsOffTheRecord() ||
       PictureInPictureWindowManager::GetInstance()
           ->IsPictureInPictureForceTucked()) {
     return;

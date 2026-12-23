@@ -64,16 +64,20 @@ export function look(names) {
 }
 look();
 
-const CPU = /^[ \t]*target_cpu\s*=.*(\n|$)/m;
-/** The build settings for a side that has some, which goes on building for the processor it did. */
+// Each machine has its own processor, and a Mac builds the browser in one piece.
+const MACHINES = ["target_cpu", "is_component_build"].map(name => new RegExp(`^[ \\t]*${name}\\s*=.*(\\n|$)`, "m"));
+/** The build settings for a side that has some, which goes on building the way that suits its machine. */
 export function settings(text, other) {
   if (other === undefined) return text;
-  const line = CPU.test(other) ? other.match(CPU)[0].trim() + "\n" : "";
-  return CPU.test(text) ? text.replace(CPU, () => line) : text.replace(/\n*$/, "\n") + line;
+  for (const its of MACHINES) {
+    const line = its.test(other) ? other.match(its)[0].trim() + "\n" : "";
+    text = its.test(text) ? text.replace(its, () => line) : line ? text.replace(/\n*$/, "\n") + line : text;
+  }
+  return text;
 }
 // The part of a piece that counts. How git shortens the fingerprints of files,
 // and which function it names beside a place, is its own affair.
-const bare = (name, text) => (isOwn(name) ? text.replace(/^index .*\n/gm, "").replace(/^(@@ -[\d,]+ \+[\d,]+ @@).*$/gm, "$1") : name === "args.gn" ? text.replace(CPU, "").trim() : name === "BASE" ? text.trim() : text);
+const bare = (name, text) => (isOwn(name) ? text.replace(/^index .*\n/gm, "").replace(/^(@@ -[\d,]+ \+[\d,]+ @@).*$/gm, "$1") : name === "args.gn" ? MACHINES.reduce((rest, its) => rest.replace(its, ""), text).trim() : name === "BASE" ? text.trim() : text);
 const mark = (name, text) => (text === undefined ? undefined : createHash("sha256").update(bare(name, text), "latin1").digest("hex"));
 
 /** What a piece of the patch makes of Chromium's own file, tried on a copy: its text, null for no file at all, or why it does not fit. */

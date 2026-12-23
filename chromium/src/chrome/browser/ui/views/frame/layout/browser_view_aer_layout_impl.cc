@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "chrome/browser/ui/views/frame/aer/aer_page_place.h"
+#include "chrome/browser/ui/views/frame/aer/aer_window.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/controls/native/native_view_host.h"
@@ -90,6 +91,17 @@ BrowserViewAerLayoutImpl::CalculateProposedLayout(
     layout.AddChild(views().aer_place->anchor.get(),
                     views().aer_place->anchor_bounds + area.OffsetFromOrigin(),
                     true);
+  }
+
+  if (views().aer_place && views().aer_place->boxes) {
+    // Where no page is to be seen, below the row the window's buttons are in.
+    gfx::Rect line = page;
+    if (whole != aer::Whole::kPage && !shown) {
+      line = area;
+      line.Offset(0, aer::kBarHeight);
+    }
+    line.set_height(1);
+    layout.AddChild(views().aer_place->boxes.get(), line, true);
   }
 
   for (views::View* child : views().browser_view->children()) {

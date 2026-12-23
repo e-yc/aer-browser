@@ -72,6 +72,11 @@ bool SendShortcut(BrowserWindowInterface* browser, const std::string& name);
 // true when the shell took the command.
 bool HandleCommand(BrowserWindowInterface* browser, int command_id);
 
+// Whether the shell of `browser` answers that command. It always can, also
+// while Chromium itself has nothing to do it with. A Mac's menu asks this
+// before it passes a key on.
+bool AnswersCommand(BrowserWindowInterface* browser, int command_id);
+
 // Takes the full screen back from the page that has it, because the shell has
 // something to show, which that page would cover. A window the person made
 // full screen themselves stays so.

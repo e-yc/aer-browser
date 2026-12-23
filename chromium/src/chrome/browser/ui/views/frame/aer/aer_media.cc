@@ -308,8 +308,8 @@ base::DictValue TabMedia::Facts() const {
     capturing.Append("screen");
   }
 
-  // Many pages set up buttons as they load and never play a thing. Only the
-  // buttons of a call say that there is something going on.
+  // Many pages set up buttons as they load and never play a thing, and those of
+  // a call are still on offer when it is over. So buttons alone say nothing.
   bool something = !capturing.empty();
   if (content::MediaSession* session = Session()) {
     const media_session::mojom::MediaSessionInfoPtr info =
@@ -349,10 +349,6 @@ base::DictValue TabMedia::Facts() const {
     for (const Named& known : kActions) {
       if (std::ranges::contains(offered, known.action)) {
         can.Append(known.name);
-        something = something ||
-                    known.action == MediaSessionAction::kToggleMicrophone ||
-                    known.action == MediaSessionAction::kToggleCamera ||
-                    known.action == MediaSessionAction::kHangUp;
       }
     }
     facts.Set("can", std::move(can));

@@ -88,7 +88,6 @@ class ShellHandler : public content::WebUIMessageHandler,
   std::string AskPermission(content::WebContents* contents,
                             const std::string& what,
                             base::OnceCallback<void(bool)> answer);
-  bool CancelPermission(const std::string& ask);
   bool Holds(content::WebContents* contents) { return !IdOf(contents).empty(); }
   // Whether a link followed in this tab should open as a peek; if so the
   // shell has been told to open it.
@@ -105,7 +104,6 @@ class ShellHandler : public content::WebUIMessageHandler,
   void OnTabStripModelChanged(TabStripModel* model,
                               const TabStripModelChange& change,
                               const TabStripSelectionChange& selection) override;
-  void OnTabWillBeRemoved(tabs::TabHandle tab) override;
   void OnTabChanged(tabs::TabHandle tab, TabChangeType change_type) override;
   void OnTabAudioChanged(tabs::TabInterface* tab) override;
 
@@ -142,6 +140,10 @@ class ShellHandler : public content::WebUIMessageHandler,
   void SearchWith(const std::string& engine, bool retry);
   void Keep(const std::string& id, content::WebContents* contents);
   void Drop(const std::string& id);
+  // Tells the shell of a tab it did not open itself, or has open from before.
+  void TellAdopted(content::WebContents* contents, bool active);
+  // Puts a question that waits for an answer before the person.
+  void Ask(const std::string& ask);
   // Tells the shell what a tab is playing now.
   void MediaChanged(const std::string& id);
   void GotHistory(int call, history::QueryResults results);
@@ -176,7 +178,6 @@ class ShellHandler : public content::WebUIMessageHandler,
   bool observing_ = false;
   // Where the last right-click was, for the menu's commands about that spot.
   gfx::Point menu_point_;
-  std::map<std::string, base::OnceCallback<void(bool)>> asks_;
   // The pinned tabs, by the shell's ids, and whether their links peek.
   std::set<std::string> pinned_;
   bool peeks_ = true;

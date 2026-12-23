@@ -37,6 +37,10 @@ struct PagePlace {
   // that stands there, and where it stands.
   raw_ptr<views::View> anchor = nullptr;
   gfx::Rect anchor_bounds;
+  // The boxes Chromium has of its own, such as the one that offers to keep an
+  // address, hang from its toolbar. Nobody sees that here, so they hang from
+  // this, which lies along the top of the page.
+  raw_ptr<views::View> boxes = nullptr;
 };
 
 }  // namespace aer
