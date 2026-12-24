@@ -60,9 +60,15 @@ cp -R "$HERE/src/." .
 git apply "$HERE/aer.patch"
 
 # In one piece, unlike on Windows: many small libraries would lie beside
-# Chromium.app, and an Aer.app made from it could not start.
+# Chromium.app, and an Aer.app made from it could not start. And without the
+# checks Chromium has for its own developers: they slow it down, and any one of
+# them that fails closes the whole browser. To look for a mistake in Aer's C++
+# make it true below; all of it is compiled again.
 mkdir -p out/Aer
-sed -e "s/^target_cpu = .*/target_cpu = \"$CPU\"/" -e "s/^is_component_build = .*/is_component_build = false/" "$HERE/args.gn" > out/Aer/args.gn
+{
+  sed -e "s/^target_cpu = .*/target_cpu = \"$CPU\"/" -e "s/^is_component_build = .*/is_component_build = false/" -e "/^dcheck_always_on = /d" "$HERE/args.gn"
+  echo "dcheck_always_on = false"
+} > out/Aer/args.gn
 gn gen out/Aer
 
 # How much is compiled at once goes by the memory as well as by the cores.

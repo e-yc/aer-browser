@@ -64,8 +64,9 @@ export function look(names) {
 }
 look();
 
-// Each machine has its own processor, and a Mac builds the browser in one piece.
-const MACHINES = ["target_cpu", "is_component_build"].map(name => new RegExp(`^[ \\t]*${name}\\s*=.*(\\n|$)`, "m"));
+// Each machine has its own processor, and a Mac builds the browser in one piece
+// and without the checks Chromium has for its own developers.
+const MACHINES = ["target_cpu", "is_component_build", "dcheck_always_on"].map(name => new RegExp(`^[ \\t]*${name}\\s*=.*(\\n|$)`, "m"));
 /** The build settings for a side that has some, which goes on building the way that suits its machine. */
 export function settings(text, other) {
   if (other === undefined) return text;

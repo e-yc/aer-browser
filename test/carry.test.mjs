@@ -287,18 +287,19 @@ describe("carrying", { concurrency: true }, () => {
     assert.match((await w.run("import")).says, /has everything/);
   });
 
-  test("each machine goes on building for its own processor, and in one piece or in many", async () => {
+  test("each machine goes on building for its own processor, in one piece or in many, and with Chromium's checks or without", async () => {
     const w = world();
-    const all = (debug, pieces, cpu, codecs) => `# Aer\nis_debug = ${debug}\nis_component_build = ${pieces}\ntarget_cpu = "${cpu}"\n\ncodecs = ${codecs}\n`;
+    const all = (debug, pieces, cpu, codecs, checks = "") => `# Aer\nis_debug = ${debug}\nis_component_build = ${pieces}\ntarget_cpu = "${cpu}"\n\ncodecs = ${codecs}\n${checks}`;
+    const NONE = "dcheck_always_on = false\n";
     w.write("args.gn", all(false, true, "x64", true));
     await w.run("import");
-    w.change("out/Aer/args.gn", all(false, false, "arm64", true));
+    w.change("out/Aer/args.gn", all(false, false, "arm64", true, NONE));
     assert.match((await w.run("import")).says, /has everything/);
     assert.match((await w.run("export")).says, /Nothing was changed/);
     w.write("args.gn", all(false, true, "x64", false));
     assert.match((await w.run("import")).says, /all of Chromium is compiled again/);
-    assert.equal(w.there("out/Aer/args.gn"), all(false, false, "arm64", false));
-    w.change("out/Aer/args.gn", all(true, false, "arm64", false));
+    assert.equal(w.there("out/Aer/args.gn"), all(false, false, "arm64", false, NONE));
+    w.change("out/Aer/args.gn", all(true, false, "arm64", false, NONE));
     assert.ok((await w.run("export")).ok);
     assert.equal(w.here("args.gn"), all(true, true, "x64", false));
   });

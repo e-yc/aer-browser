@@ -115,7 +115,7 @@ What you lift out yourself stays out, whichever tab you go to. What followed you
 `chromium/BASE` names the Chromium commit Aer's changes are for.
 
 - **Windows**: in a checkout of that commit, `node chromium/import.mjs [path to chromium/src]` puts Aer's changes in, and `node chromium/export.mjs` brings back what was changed there. Each carries only what was changed on its own side since the two last agreed. Where the same file was changed on both, they stop, touch nothing, and say how to have git merge the two. Compile with `autoninja -C out/Aer chrome`.
-- **macOS**: `sh chromium/mac-build.sh` fetches Chromium, puts the changes in and compiles. It needs Xcode, about 50 GB and, the first time, some three hours (on an M3 Pro). Changes to Aer's own C++ take minutes.
+- **macOS**: `sh chromium/mac-build.sh` fetches Chromium, puts the changes in and compiles. It needs Xcode, about 50 GB and, the first time, some three hours (on an M3 Pro). Changes to Aer's own C++ take minutes. It leaves out the checks Chromium has for its own developers, any of which closes the browser when it fails. The Windows build still has them; `dcheck_always_on = false` in `out/Aer/args.gn` there takes them out, and all of it is compiled again.
 
 Then `npm run package:fork` makes the app, in `release/fork`.
 
