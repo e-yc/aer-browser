@@ -142,6 +142,10 @@ void ShellView::SetPageBounds(const gfx::Rect& bounds) {
   browser_view_->InvalidateLayout();
 }
 
+gfx::Rect ShellView::GetPageBounds() {
+  return place_.bounds;
+}
+
 void ShellView::SetPageHidden(bool hidden) {
   if (place_.hidden == hidden) {
     return;

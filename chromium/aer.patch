@@ -1572,3 +1572,20 @@ index a1697ff3ff..0671daaea2 100644
  namespace {
  
  // This function is needed by the interfaces below, but interfaces must be
+diff --git a/third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_rendering_context.cc b/third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_rendering_context.cc
+index cebae001fa..85234183f3 100644
+--- a/third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_rendering_context.cc
++++ b/third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_rendering_context.cc
+@@ -48,6 +48,12 @@ scoped_refptr<StaticBitmapImage> ImageBitmapRenderingContext::MakeAccelerated(
+         context_provider_wrapper) {
+   bool can_use_source_directly = source->IsTextureBacked();
+ #if BUILDFLAG(IS_MAC)
++  // Aer: once the graphics chip has been reset there is nothing left of what
++  // was drawn with it, and to ask for its usage would bring the page down.
++  if (can_use_source_directly && !source->GetSharedImage()) {
++    return nullptr;
++  }
++
+   //  On MacOS, if |source| doesn't have SCANOUT usage, it is worth copying it
+   //  to a new buffer with the SCANOUT even when |source| is
+   //  already on the GPU, to keep using delegated compositing.

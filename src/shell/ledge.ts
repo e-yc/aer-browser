@@ -801,6 +801,8 @@ export class Stage {
     gl.uniform3fv(at("ground"), light.ground);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE0);
+    // Reset in the middle of it, the chip has no picture to give, and this ledge is about to go.
+    if (gl.isContextLost()) return false;
     this.canvas.getContext("bitmaprenderer")!.transferFromImageBitmap(shop.canvas.transferToImageBitmap());
     return true;
   }

@@ -4,9 +4,9 @@
 // profile of a copy the user is running.
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, createWriteStream } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
 /** A packaged Aer to test in place of the host and the shell in dist: its Aer.exe, or Aer.app/Contents/MacOS/Aer. */
@@ -228,7 +228,18 @@ export class Target {
   }
 }
 
+/** What Chromium has written down of its processes that died, by the names of the files. */
+export function crashesIn(profile) {
+  try {
+    return readdirSync(join(profile, "Crashpad"), { recursive: true }).filter(name => name.endsWith(".dmp"));
+  } catch {
+    return []; // nothing was
+  }
+}
+
 export class Aer {
+  /** How many of its processes a test has ended on purpose. */
+  meant = 0;
   constructor() {
     if (!existsSync(CHROME)) throw new Error(`no Chromium build of Aer at ${CHROME} (set AER_CHROME)`);
     if (!existsSync(join(SHELL, "bridge.js"))) throw new Error(`no shell at ${SHELL}; run "node build.mjs" first`);
@@ -247,6 +258,7 @@ export class Aer {
         `--user-data-dir=${this.profile}`,
         `--aer-shell=${SHELL}`,
         `--remote-debugging-port=${PORT}`,
+        `--breakpad-dump-location=${join(this.profile, "Crashpad")}`,
         "--no-first-run",
         "--no-default-browser-check",
         "--enable-logging=stderr",
@@ -266,10 +278,11 @@ export class Aer {
 
   async shellUp() {
     this.whole = null; // it may be a browser started anew
-    // The stand-in engine serves the shell from an address of its own.
+    // The stand-in engine serves the shell from an address of its own. And the first time a Mac runs
+    // a program it looks through it before, for half a minute if it is busy.
     const gone = this.exited.then(() => Promise.reject(new Error("the browser closed while starting: " + this.logText().slice(-600))));
     gone.catch(() => {});
-    this.shell = await Promise.race([gone, until("the shell's page", () => this.target(t => t.url.startsWith("chrome://aer/index") || /^http:\/\/127\.0\.0\.1:\d+\/index\.html/.test(t.url)), 30000)]);
+    this.shell = await Promise.race([gone, until("the shell's page", () => this.target(t => t.url.startsWith("chrome://aer/index") || /^http:\/\/127\.0\.0\.1:\d+\/index\.html/.test(t.url)), 90000)]);
     await until("the shell to draw", () => this.shell.eval(`!!document.querySelector(".page") && typeof aer === "object"`), 15000);
     // Which is the host's child, if a host has started it.
     const { processInfo } = await (await this.browser()).send("SystemInfo.getProcessInfo");
@@ -475,6 +488,13 @@ if ([AerKey]::GetForegroundWindow() -ne $h) { "no"; exit }
     // Its window is gone long before it is, so nobody would see that go wrong.
     if (late) throw new Error("the browser was still there 8 seconds after it was closed");
     if (this.child.exitCode !== 0) throw new Error(`the browser crashed as it closed (${this.child.signalCode ?? this.child.exitCode}): ${this.fatal() ?? "no reason in its log"}`);
+    // A page's process can die, or the shell's, and be back before anybody looks.
+    const crashes = STAND_IN ? [] : crashesIn(this.profile);
+    if (crashes.length <= this.meant) return;
+    this.meant = crashes.length;
+    const kept = mkdtempSync(join(tmpdir(), "aer-crash-"));
+    for (const name of crashes) cpSync(join(this.profile, "Crashpad", name), join(kept, basename(name)));
+    throw new Error("a process of the browser died that was not meant to; what is known of it is in " + kept);
   }
 
   async dispose() {
@@ -535,13 +555,6 @@ export class Hosted extends Aer {
     await until("the command bar", () => this.shell.eval(`!!document.querySelector(".bar input")`));
     await this.shell.eval(`document.querySelector(".bar input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
     await until("the command bar to go", () => this.shell.eval(`!document.querySelector(".bar")`));
-    // A page opened behind is made as large as the one in front. The window's own
-    // blank one has no size until the window is laid out, which a busy computer may put off.
-    const blank = STAND_IN ? null : (await this.targets()).find(t => t.type === "page" && t.url === "about:blank");
-    if (!blank) return;
-    const page = await Target.open(blank);
-    await until("the window to be laid out", async () => (await page.eval("innerWidth")) > 0);
-    page.close();
   }
 
   // Puts an address in a tab of its own and gives back the tab's id. In the

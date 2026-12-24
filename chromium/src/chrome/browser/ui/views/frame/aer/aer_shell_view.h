@@ -49,6 +49,7 @@ class ShellView : public views::WebView, public ShellHost {
   // ShellHost:
   BrowserWindowInterface* GetAerBrowser() override;
   void SetPageBounds(const gfx::Rect& bounds) override;
+  gfx::Rect GetPageBounds() override;
   void SetPageHidden(bool hidden) override;
   void SetPageRadius(int radius) override;
   void SetCompanion(content::WebContents* contents,

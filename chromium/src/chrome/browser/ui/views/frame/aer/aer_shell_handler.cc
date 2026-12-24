@@ -1205,6 +1205,13 @@ void ShellHandler::Load(const std::string& id,
   creating_ = false;
   if (params.navigated_or_inserted_contents) {
     Keep(id, params.navigated_or_inserted_contents.get());
+    // Chromium makes it as large as the page in front, which has no size yet in
+    // a window that is only just there. Laid out for no width at all, a page is
+    // not what its site meant it to be.
+    if (params.navigated_or_inserted_contents->GetContainerBounds().IsEmpty()) {
+      params.navigated_or_inserted_contents->Resize(
+          gfx::Rect(host()->GetPageBounds().size()));
+    }
     if (apart) {
       // Navigate leaves a tab it was handed where it stands.
       content::NavigationController::LoadURLParams load(target);

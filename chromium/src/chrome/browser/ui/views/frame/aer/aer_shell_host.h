@@ -39,6 +39,7 @@ class ShellHost {
   virtual BrowserWindowInterface* GetAerBrowser() = 0;
   // Where the active page sits, in the window's client coordinates.
   virtual void SetPageBounds(const gfx::Rect& bounds) = 0;
+  virtual gfx::Rect GetPageBounds() = 0;
   // Hidden while the shell draws over the page's place.
   virtual void SetPageHidden(bool hidden) = 0;
   // How round the page's corners are.

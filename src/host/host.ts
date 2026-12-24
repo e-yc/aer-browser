@@ -81,6 +81,8 @@ const words = [
   // on, some eight hundred of them. Aer is what Chrome is without them.
   "--disable-field-trial-config",
   ...(blocking ? [`--aer-blocker=${blocking}`] : []),
+  // What is known of a crash is kept in the profile. On a Mac it would go to the folder of the person's own Chromium.
+  ...(MAC ? [`--breakpad-dump-location=${path.join(profile, "Crashpad")}`] : []),
   "--no-first-run",
   "--no-default-browser-check",
   ...process.argv.slice(2).filter(a => a.startsWith("--pass=")).map(a => a.slice(7)),

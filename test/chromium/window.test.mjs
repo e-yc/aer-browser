@@ -128,7 +128,8 @@ test("Ctrl+Tab goes by the sidebar's order", async t => {
   await aer.shell.eval(`aerBridge.emit("shortcut", "toggle-pin")`);
   const order = await until("the pinned tab to go to the top", async () => {
     const names = (await aer.tabs()).map(t => t.text).filter(t => /one|two|three/.test(t));
-    return names[0].includes("two") && names;
+    // The last of them may not have said its name yet.
+    return names.length === 3 && names[0].includes("two") && names;
   });
   assert.deepEqual(order.map(t => t.split("\n")[0]), ["Aer test two", "Aer test one", "Aer test three"]);
   const current = async () => (await aer.tabs()).find(t => t.current)?.text ?? "";

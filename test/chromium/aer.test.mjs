@@ -35,6 +35,17 @@ test("the start page Chromium opens with is cleared away, and the window stays",
   assert.deepEqual(await aer.tabs(), []);
 });
 
+test("a page opened behind in an empty window is as large from the start as it will be in front", async () => {
+  await aer.shell.eval(`aerBridge.emit("tab:opened", ${JSON.stringify({ url: site.origin + "/two", parentId: "", background: true })})`);
+  const page = await aer.page("/two");
+  await until("the page to load", () => page.eval(`document.readyState === "complete"`));
+  const place = await aer.shell.eval(`(r => ({ width: Math.round(r.width), height: Math.round(r.height) }))(document.querySelector(".page").getBoundingClientRect())`);
+  assert.deepEqual(await page.eval("({ width: innerWidth, height: innerHeight })"), place);
+  await aer.shell.eval(`aerBridge.emit("tab:remove", ${JSON.stringify((await aer.tabNamed("Aer test two")).id)})`);
+  await until("the tab to go", async () => !(await aer.tabs()).length);
+  up();
+});
+
 test("an address typed in the command bar opens a tab", async () => {
   await aer.visit(site.origin + "/one");
   const page = await aer.page("/one");
@@ -193,6 +204,25 @@ test("the shell survives a page asking it to show a remote image", async () => {
   assert.ok(!/bad Mojo message/.test(aer.logText()), "the shell's process was not killed");
 });
 
+test("the shell survives the graphics chip being reset before a picture of it was shown", async t => {
+  // What crashed it on a Mac, now and then: such a picture goes with the chip it was drawn by.
+  const drawn = aer.shell.eval(`(async () => {
+    const canvas = document.body.appendChild(document.createElement("canvas")), away = new OffscreenCanvas(9, 9), chip = away.getContext("webgl2");
+    if (!chip) return "no chip";
+    canvas.style.cssText = "position: fixed; top: 0; left: 0";
+    await new Promise(requestAnimationFrame);
+    canvas.getContext("bitmaprenderer").transferFromImageBitmap(away.transferToImageBitmap());
+    chip.getExtension("WEBGL_lose_context").loseContext();
+    await new Promise(later => setTimeout(later, 300));
+    canvas.remove();
+    return "still there";
+  })()`);
+  const said = await Promise.race([drawn.catch(error => error.message), sleep(5000).then(() => "it went")]);
+  if (said === "no chip") return t.skip("this browser has no graphics chip to draw with");
+  assert.equal(said, "still there");
+  up();
+});
+
 test("the shell comes back by itself if its process dies", async () => {
   const before = aer.shell;
   const names = async () => (await aer.tabs()).map(({ id, text, current }) => ({ id, text, current }));
@@ -204,6 +234,7 @@ test("the shell comes back by itself if its process dies", async () => {
   await until("it to be in front", async () => (await names()).find(t => t.current)?.text.includes("Aer test two"));
   const had = await names(), pages = async () => (await aer.targets()).filter(t => t.url.startsWith("http")).length;
   const open = await pages();
+  aer.meant++;
   before.send("Page.crash").catch(() => {});
   await sleep(1500);
   aer.open.clear();

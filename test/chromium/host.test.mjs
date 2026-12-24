@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { ALWAYS, Hosted, sleep, startSite, until } from "./harness.mjs";
+import { ALWAYS, Hosted, crashesIn, sleep, startSite, until } from "./harness.mjs";
 import { startClaude } from "./claude.mjs";
 
 // Runs the host with a walk switched on and gives back what it printed, by label.
@@ -29,13 +29,14 @@ function walk(env, seconds = 150, prepare = () => {}) {
     host.on("error", fail);
     host.on("close", () => {
       clearTimeout(timer);
+      const crashes = crashesIn(profile).length;
       setTimeout(() => rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }), 500);
       const said = {};
       for (const line of out.split("\n")) {
         const found = line.match(/^AER_HOST_(?:TERM|TEST) ([a-z]+) (.*)$/);
         if (found) said[found[1]] = found[2].trim();
       }
-      said.fatal = out.split("\n").find(line => line.includes(":FATAL:")) ?? null;
+      said.fatal = out.split("\n").find(line => line.includes(":FATAL:")) ?? (crashes ? "a process of the browser died" : null);
       done(said);
     });
   });

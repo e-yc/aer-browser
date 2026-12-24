@@ -45,7 +45,8 @@ before(async () => {
   drawable = await inShell(`!!new OffscreenCanvas(1, 1).getContext("webgl2", { failIfMajorPerformanceCaveat: true })?.getExtension("EXT_color_buffer_float")`);
   // Every picture a ledge is given is counted, and looked at while a test asks for it.
   await inShell(`(() => {
-    window.__ledge = { frames: 0, seen: null, textures: 0, places: [] };
+    window.__ledge = { frames: 0, seen: null, textures: 0, places: [], wrong: [] };
+    addEventListener("error", e => __ledge.wrong.push(e.message));
     const shadow = (data, i) => data[i + 3] > 8 && data[i + 3] < 200 && data[i] + data[i + 1] + data[i + 2] < 120;
     const read = (picture, width = picture.width, height = picture.height) => {
       const pen = new OffscreenCanvas(width, height).getContext("2d");
@@ -586,6 +587,7 @@ test("a card is as it was where no models are wanted, or none can be drawn", asy
   await inShell("(__ledge.slow = __ledge.losing = true, 0)");
   await sleep(300);
   assert.equal(await inShell("__ledge.losing"), false, "it had come to rest already");
+  assert.deepEqual(await inShell("__ledge.wrong"), []);
   await away();
   await aer.hover(SONG + " .live-title");
   await opens(SONG);
