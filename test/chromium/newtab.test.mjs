@@ -243,14 +243,15 @@ test("a picture dropped on the page lies behind it from then on, out of focus or
   await shortcut("new-tab");
   await aer.newTab();
   await until("the picture again", async () => (await shown())[0]);
-  // The cog in the corner says what can be changed: the picture as it is, and then the picture of the day again.
+  // The cog in the corner says what can be changed: the picture as it is, and then what the day has again. No
+  // photograph is fetched for a test unless it says where from, so that is the painted place.
   await aer.press(".newtab-cog");
   await choose("Show it sharp");
   await until("it sharp", async () => !/blur\(/.test((await shown())[2]));
   const page = await bare();
   await aer.shell.click(page.x, page.y, "right");
-  await choose("Back to the picture of the day");
-  await until("the picture of the day", () => inShell(`!!document.querySelector(".newtab-backdrop") && !document.querySelector(".newtab-picture")`));
+  await choose("Back to the photograph of the day");
+  await until("the painted place", () => inShell(`document.querySelector(".newtab-backdrop").width > 300 && !document.querySelector(".newtab-picture")`));
   await aer.leaveNewTab();
 });
 

@@ -3,13 +3,14 @@
 // each tab plays, and the site's own frontend (src/sites) says the rest. This
 // keeps what they said and draws it, always in the same way: a card at the
 // foot of the sidebar for what is under way, a panel under a tab's row for
-// what its page has to say, and a word at the row's end.
+// what its page has to say, and a word at the row's end. A card under the hand
+// opens, and has then what its row has no room for: the whole of what plays
+// and the rest of its buttons, a picture of the call, what a page says.
 import type * as preact from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Pull } from "../sites/github";
 import { accountOf, bare, clock, gist } from "../sites/kit";
-import type { Act, Choice, Live as Thing, Meeting, Model, Report } from "../sites/types";
-import { ledgesReady, Stage, tallOf, type Subject } from "./ledge";
+import type { Act, Choice, Live as Thing, Meeting, Model, Report, Sky } from "../sites/types";
 
 // What a tab's page may let the shell do. `seconds` goes with the seeking ones:
 // the place to go to for seek-to and scrub-to, and how far for the other two.
@@ -150,8 +151,6 @@ export function useSites(tabs: Tab[], peek: string | undefined, apart: (tab: Tab
         if (report) kept.reports.set(id, report);
         else kept.reports.delete(id);
         if (report?.trail) kept.trails.set(id, report);
-        // Before the pointer gets there.
-        if (report?.model) ledgesReady();
         if ((before?.state === "busy" && report?.state !== "busy") || (report?.state === "wants" && before?.state !== "wants")) ended(id);
         // Asked something new, it no longer wants a look for what it said before.
         if (report?.state === "busy" && before?.state !== "busy") latest.current.callOff(id);
@@ -163,7 +162,6 @@ export function useSites(tabs: Tab[], peek: string | undefined, apart: (tab: Tab
           const now = Date.now();
           kept.media.set(id, { ...media, at: now, paused: media.playing ? undefined : (before?.paused ?? now) });
           kept.before.delete(id);
-          if (media.artwork) ledgesReady();
         } else {
           kept.media.delete(id);
           if (before?.controllable && before.playing) kept.before.set(id, before);
@@ -282,6 +280,13 @@ const G: Record<string, string> = {
   sound: '<path d="M4 9.500h3.500L12 5.500v13L7.500 14.500H4zM15.500 9a4.200 4.200 0 0 1 0 6"/>',
   cross: '<path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/>',
   key: '<path d="M10.700 13.300a4.200 4.200 0 1 1-6-0.100 4.200 4.200 0 0 1 6 0.100zM10.600 13.300L19.500 4.500M16 8l3 3"/>',
+  // The sky at an hour: clear by day and by night, with some cloud, covered, raining, snowing.
+  clear: '<circle cx="12" cy="12" r="4.200"/><path d="M12 2.500v2.200M12 19.300v2.200M2.500 12h2.200M19.300 12h2.200M5.300 5.300l1.500 1.500M17.200 17.200l1.500 1.500M18.700 5.300l-1.500 1.500M6.800 17.200l-1.500 1.500"/>',
+  moon: '<path d="M20 14.300A8.300 8.300 0 0 1 9.700 4a8.300 8.300 0 1 0 10.300 10.300z"/>',
+  some: '<path d="M9.500 19.500h8a3.600 3.600 0 0 0 .500-7.160 5.200 5.200 0 0 0-9.900-1.240A4.200 4.200 0 0 0 9.500 19.500zM5.900 9.800a3.600 3.600 0 0 1 6-3.100M7.600 2.500v1.600M2.300 7.800h1.600M3.800 4l1.200 1.200"/>',
+  clouds: '<path d="M7.500 18.500h10a4 4 0 0 0 .600-7.960 5.800 5.800 0 0 0-11.050-1.340A4.700 4.700 0 0 0 7.500 18.500z"/>',
+  rain: '<path d="M7.500 14.500h10a3.800 3.800 0 0 0 .500-7.570 5.500 5.500 0 0 0-10.500-1.230A4.400 4.400 0 0 0 7.500 14.500zM9 17.500l-1 3M13 17.500l-1 3M17 17.500l-1 3"/>',
+  snow: '<path d="M7.500 14.500h10a3.800 3.800 0 0 0 .500-7.570 5.500 5.500 0 0 0-10.500-1.230A4.400 4.400 0 0 0 7.500 14.500zM8.500 18h.010M12.500 18h.010M16.500 18h.010M10.500 21h.010M14.500 21h.010"/>',
 };
 const SLASH = '<path d="M4 3.500l16.500 17"/>';
 const Glyph = ({ name, off = false }: { name: string; off?: boolean }) => <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === "pause" ? 2.1 : 1.6} stroke-linecap="round" stroke-linejoin="round" dangerouslySetInnerHTML={{ __html: G[name] + (off ? SLASH : "") }} />;
@@ -324,58 +329,30 @@ function Art({ picture, tab, code }: { picture?: string; tab?: Tab; code?: boole
   return <span class="live-art">{code ? <Glyph name="key" /> : tab?.favicon ? <img src={tab.favicon} alt="" width="17" height="17" draggable={false} /> : <span class="live-initial">{(tab ? hostOf(tab.url) : "").slice(0, 1).toUpperCase()}</span>}</span>;
 }
 
-type LedgeProps = {
-  /** What it is about, so that a thing on its way sets out from where it was last seen. */
-  of: string;
-  subject: Subject;
-  open: boolean;
-  /** What lies over it. */
-  children?: preact.ComponentChildren;
-};
-/** What a card is about, on a ledge that comes out as the card opens (see ledge.ts). Where none can be made, a picture is there by itself. */
-function Ledge({ of, subject, open, children }: LedgeProps) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const stage = useRef<Stage | null>(null);
-  // Settled as the card opens. One that rose while it was being looked at would push the rest about.
-  const stands = useRef({ open: false, up: false }).current;
-  if (open && !stands.open) stands.up = ledgesReady();
-  stands.open = open;
-  useLayoutEffect(() => {
-    if (!open || !stands.up) return;
-    const el = canvas.current!;
-    if (!stage.current || stage.current.closed) stage.current = new Stage(el, of, subject);
-    else stage.current.turn(true);
-    const now = stage.current, card = el.closest<HTMLElement>("[data-rest]");
-    const look = (e: MouseEvent) => {
-      const r = el.parentElement!.getBoundingClientRect();
-      now.facing(((e.clientX - r.left) / r.width) * 2 - 1, (r.top + r.height / 2 - e.clientY) / 120);
-    };
-    card?.addEventListener("mousemove", look);
-    return () => {
-      card?.removeEventListener("mousemove", look);
-      now.turn(false);
-    };
-  }, [open]);
-  useEffect(() => stage.current?.tell(subject), Object.values(subject).flat());
-  if (!stands.up)
-    return "picture" in subject ? (
-      <div class="live-picture">
-        <img src={subject.picture} alt="" draggable={false} />
-        {children}
-      </div>
-    ) : null;
+const SKIES: Record<Sky, string> = { clear: "clear", some: "some cloud", clouds: "cloudy", rain: "rain", snow: "snow" };
+/** The mark for the sky at an hour, the sun being up from one hour to another: by night a clear sky has the moon in it, and no sun is seen through a few clouds. */
+export const skyAt = (hour: number, sky: Sky, [rise, set]: [number, number]): string => ((hour < rise || hour >= set) && (sky === "clear" || sky === "some") ? (sky === "clear" ? "moon" : "clouds") : sky);
+
+/** What a page says, each fact a name and what it is. Beside an hour of the day stands the sky as it will be then, and something on its way has a line that shows how far along it is. */
+function Facts({ lines, model }: { lines: [string, string][]; model?: Model }) {
+  const hours = model?.on === "weather" ? model.hours : [];
   return (
-    <div class="ledge" style={{ height: tallOf(subject) + "px" }}>
-      <canvas ref={canvas} aria-hidden="true" />
-      {children}
-    </div>
+    <>
+      {model && model.on !== "weather" && <div class="panel-way" role="progressbar" aria-label="How far along" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(model.at * 100)} style={{ "--at": model.at }} />}
+      {lines.map(([name, value], n) => {
+        const sky = model?.on === "weather" && hours[n] && skyAt(...hours[n], model.sun);
+        return (
+          <div key={n} class="panel-line" data-sky={sky || undefined}>
+            <span title={sky ? name + ", " + SKIES[hours[n][1]] : name}>
+              {sky && <Glyph name={sky} />}
+              {name}
+            </span>
+            <span title={value}>{value}</span>
+          </div>
+        );
+      })}
+    </>
   );
-}
-/** What stands there for a site's model, with the sky as it is at one of the lines. */
-function standing(model: Model, line = 0): Subject {
-  if (model.on !== "weather") return model;
-  const [at, sky] = model.hours[line] ?? model.hours[0]; // which is now
-  return { on: "weather", at, sky, sun: model.sun };
 }
 
 type CardProps = {
@@ -392,6 +369,8 @@ type CardProps = {
   line?: preact.ComponentChildren;
   /** What stands behind the second line, and is never cut short. */
   time?: string;
+  /** What the row says in place of its two lines while the card is open and they stand above it. */
+  brief?: string;
   /** With its own page in front a card has nothing to add. */
   gone?: boolean;
   due?: boolean;
@@ -400,7 +379,7 @@ type CardProps = {
   onGo: () => void;
   onMenu: () => void;
 };
-function Card({ of, open, art, title, sub, time, hint = "Go to " + title, at, line = <span class="live-line" />, gone, due, fold, children, onGo, onMenu }: CardProps) {
+function Card({ of, open, art, title, sub, time, brief, hint = "Go to " + title, at, line = <span class="live-line" />, gone, due, fold, children, onGo, onMenu }: CardProps) {
   const showing = open && !gone && !!fold;
   return (
     <div data-rest={of} class={"live-card" + (showing ? " open" : "") + (gone ? " gone" : "") + (due ? " due" : "")} inert={gone} style={{ "--at": at ?? 0 }} onContextMenu={onMenu}>
@@ -412,15 +391,19 @@ function Card({ of, open, art, title, sub, time, hint = "Go to " + title, at, li
       <div class="live-row">
         <button class="live-go" title={title} aria-label={hint} onClick={onGo}>
           {art}
-          <span class="live-text">
-            <span class="live-title">{title}</span>
-            {(sub || time) && (
-              <span class="live-sub">
-                {sub && <span>{sub}</span>}
-                {time && <span class="live-time">{time}</span>}
-              </span>
-            )}
-          </span>
+          {showing && brief !== undefined ? (
+            <span class="live-text live-brief">{brief}</span>
+          ) : (
+            <span class="live-text">
+              <span class="live-title">{title}</span>
+              {(sub || time) && (
+                <span class="live-sub">
+                  {sub && <span>{sub}</span>}
+                  {time && <span class="live-time">{time}</span>}
+                </span>
+              )}
+            </span>
+          )}
         </button>
         {children}
       </div>
@@ -445,22 +428,35 @@ function MediaCard({ tab, media, acts, press, title, ...common }: Common & { tab
   const before = can("previous-track") ? <Button quiet glyph="previous" label="Previous" onClick={() => act("previous-track")} /> : can("seek-backward") ? <Button quiet glyph="back" label="Back 10 seconds" onClick={() => act("seek-backward", 10)} /> : null;
   const after = can("next-track") ? <Button quiet glyph="next" label="Next" onClick={() => act("next-track")} /> : can("seek-forward") ? <Button quiet glyph="ahead" label="Ahead 10 seconds" onClick={() => act("seek-forward", 10)} /> : null;
   const float = can("exit-picture-in-picture") ? { glyph: "in", label: "Put the video back", action: "exit-picture-in-picture" as const } : can("enter-picture-in-picture") ? { glyph: "out", label: "Pop the video out", action: "enter-picture-in-picture" as const } : null;
-  const corner = float && (
-    <button class="live-corner" title={float.label} aria-label={float.label} onClick={() => act(float.action)}>
-      <Glyph name={float.glyph} />
-    </button>
-  );
-  const open = common.open && !common.gone;
-  // What plays is worked from the row, whether the card is folded or open; opened, it has the picture as well.
-  const fold = media.artwork ? (
-    <Ledge key={String(!!media.video)} of={tab.url} subject={media.video ? { on: "film", picture: media.artwork } : { on: "song", picture: media.artwork, playing: !!media.playing && !muted }} open={open}>
-      {corner}
-    </Ledge>
-  ) : float ? (
-    <div class="live-notes">
-      <Word onClick={() => act(float.action)}>{float.label}</Word>
+  const name = media.title || title;
+  const where = media.site || hostOf(tab.url);
+  const by = [media.artist, media.album].filter(Boolean).join(" — ");
+  // Opened, the card says in full what plays and where, with its picture at a size to know it by, and
+  // has the buttons the row has no room for. They come in over the row's own, so the row stays under
+  // the hand. All of it but the buttons is the way to the page, as the row is.
+  // Ten seconds either way, where the row's own two places went to the song before and the one after.
+  const back = can("previous-track") && can("seek-backward"), ahead = can("next-track") && can("seek-forward");
+  const fold = (
+    <div class="live-more" onClick={common.onGo}>
+      {media.artwork && <img class={"live-cover" + (media.video ? " wide" : "")} src={media.artwork} alt="" draggable={false} />}
+      <div class="live-about">
+        <span class="live-name">{name}</span>
+        {by && <span class="live-by">{by}</span>}
+        <div class="live-where">
+          <span class="live-by">
+            {tab.favicon && <img src={tab.favicon} alt="" width="12" height="12" draggable={false} />}
+            {where}
+          </span>
+          <div class="live-extra" onClick={e => e.stopPropagation()}>
+            {back && <Button quiet glyph="back" label="Back 10 seconds" onClick={() => act("seek-backward", 10)} />}
+            {ahead && <Button quiet glyph="ahead" label="Ahead 10 seconds" onClick={() => act("seek-forward", 10)} />}
+            {float && <Button quiet glyph={float.glyph} label={float.label} onClick={() => act(float.action)} />}
+            {!muted && <Button quiet glyph="sound" label="Mute" onClick={() => void aer.command(tab.id, "toggle-mute")} />}
+          </div>
+        </div>
+      </div>
     </div>
-  ) : null;
+  );
   const line = (
     <input
       class="live-line"
@@ -480,20 +476,22 @@ function MediaCard({ tab, media, acts, press, title, ...common }: Common & { tab
       }}
     />
   );
-  const time = length > 0 && (open || held !== null) ? span(place) + " / " + span(length) : undefined;
+  const clock = length > 0 ? span(place) + " / " + span(length) : undefined;
   return (
     <Card
       {...common}
       art={<Art picture={media.artwork} tab={tab} />}
-      title={media.title || title}
+      title={name}
       sub={
         muted ? "Muted"
         : media.live ? ["Live", media.artist].filter(Boolean).join(" · ")
         : held !== null ? undefined
-        : media.video && length && !open ? left((length - place) / (media.rate || 1))
-        : media.artist || media.album || media.site || hostOf(tab.url)
+        : media.video && length ? left((length - place) / (media.rate || 1))
+        : media.artist || media.album || where
       }
-      time={time}
+      time={held !== null ? clock : undefined}
+      // With the name over it, the row says how far along it is.
+      brief={muted ? "Muted" : media.live ? "Live" : (clock ?? (media.playing ? "Playing" : "Paused"))}
       at={length ? place / length : undefined}
       line={line}
       fold={fold}
@@ -580,9 +578,15 @@ function MeetingCard({ meeting, join, ...common }: Common & { meeting: Meeting; 
   );
 }
 
-function ThingCard({ tab, thing, model, acts, press, title, ...common }: Common & { tab?: Tab; thing: Thing; model?: Model; acts: Act[]; press: (act: Act) => void; title: string }) {
+/** What is said, without the mark it ends on or the size of its letters: to tell whether two things say the same. */
+const saidAs = (text: string) => text.replace(/[\s,.:;]+$/, "").toLowerCase();
+
+function ThingCard({ tab, thing, report, acts, press, title, ...common }: Common & { tab?: Tab; thing: Thing; report?: Report; acts: Act[]; press: (act: Act) => void; title: string }) {
   const now = useNow(thing.until ? 1000 : 0);
   const rest = thing.until ? Math.max(0, (thing.until - now) / 1000) : 0;
+  // What the page says of it, less what the row says already. The hours of the weather stay as they are: each has its sky by its place among them.
+  const sky = report?.model?.on === "weather" ? report.model : undefined;
+  const facts = (report?.lines ?? []).filter(([, value]) => sky || ![thing.title, thing.sub].some(shown => shown && saidAs(shown) === saidAs(value))).slice(0, 5);
   return (
     <Card
       {...common}
@@ -591,7 +595,14 @@ function ThingCard({ tab, thing, model, acts, press, title, ...common }: Common 
       sub={[thing.sub, thing.until ? (rest > 3600 ? left(rest) : span(rest)) : ""].filter(Boolean).join(" ")}
       at={thing.at}
       due={!!thing.until && rest < 60}
-      fold={model && tab && ledgesReady() && <Ledge key={model.on} of={tab.url} subject={standing(model)} open={common.open && !common.gone} />}
+      // Opened, it has that. How far along it is, the line at its foot shows already.
+      fold={
+        facts.length > 0 && (
+          <div class="live-facts">
+            <Facts lines={facts} model={sky} />
+          </div>
+        )
+      }
     >
       {acts.slice(0, 2).map(a => (
         <Word key={a.id} onClick={() => press(a)}>
@@ -792,7 +803,7 @@ export function Live({ tabs, front, strip, rested, sites, quietSites, go, open, 
     const code = codeOf(thing!);
     const waiting = !!code && front.some(id => sites.kept.reports.get(id)?.wantsCode);
     const acts = code ? [{ id: "code", name: waiting ? "Fill in" : "Copy" }] : (thing!.acts ?? []);
-    return <ThingCard key={key} {...common} tab={tab} thing={thing!} model={report?.model} acts={acts} press={a => (code ? void useCode(entry, code) : tab && press(tab.id, a))} title={title} />;
+    return <ThingCard key={key} {...common} tab={tab} thing={thing!} report={code ? undefined : report} acts={acts} press={a => (code ? void useCode(entry, code) : tab && press(tab.id, a))} title={title} />;
   };
   if (!entries.length && !leaving.current.size) return null;
   return (
@@ -810,9 +821,8 @@ export const drafts = new Map<string, string>();
 export const isWriting = () => !!(document.activeElement as HTMLInputElement | null)?.matches?.(".panel-field") && !!(document.activeElement as HTMLInputElement).value.trim();
 
 type PanelProps = {
-  /** The tab it belongs to, and the page that is in it. */
+  /** The tab it belongs to. */
   of: string;
-  page: string;
   report?: Report;
   /** The search it came through. */
   trail?: Report;
@@ -827,13 +837,9 @@ type PanelProps = {
   onHold: (held: boolean) => void;
 };
 export const hasPanel = (report?: Report, trail?: Report) => !!(trail || (report && (report.lines?.length || report.said || report.items?.length || report.acts?.some(a => !a.card) || report.reply || report.meetings?.length || (report.state === "busy" && report.since))));
-export function Panel({ of, page, report, trail, open, meetings, onVisit, onAct, onReply, onJoin, onHold }: PanelProps) {
+export function Panel({ of, report, trail, open, meetings, onVisit, onAct, onReply, onJoin, onHold }: PanelProps) {
   const working = report?.state === "busy" && !!report.since;
   const now = useNow(open && working ? 1000 : 0);
-  // Going to a line that is an hour of the day shows the sky as it will be then. One that
-  // slides under a hand at rest has not been gone to.
-  const [line, setLine] = useState(-1);
-  const model = report?.model, hours = model?.on === "weather" ? model.hours.length : 0;
   // A search is stepped through from the pages it leads to; its list takes the place of the page's own.
   const list = trail ?? report;
   // About as many letters as a row of an ordinary sidebar has room for. With more, what goes with a title goes under it.
@@ -842,19 +848,13 @@ export function Panel({ of, page, report, trail, open, meetings, onVisit, onAct,
   const reply = report?.reply ?? (drafts.get(of)?.trim() ? "Reply" : "");
   return (
     <div class="panel" inert={!open}>
-      {model && <Ledge key={model.on} of={page} subject={standing(model, line)} open={open} />}
       {working && (
         <div class="panel-line">
           <span>Working</span>
           <span>{span((now - report!.since!) / 1000)}</span>
         </div>
       )}
-      {report?.lines?.map(([name, value], n) => (
-        <div key={n} class={"panel-line" + (n === line && n < hours ? " on" : "")} onMouseMove={e => (e.movementX || e.movementY) && setLine(n)} onMouseLeave={() => setLine(-1)}>
-          <span title={name}>{name}</span>
-          <span title={value}>{value}</span>
-        </div>
-      ))}
+      {!!report?.lines?.length && <Facts lines={report.lines} model={report.model} />}
       {report?.said && <p class="panel-said">{report.said}</p>}
       {(meetings ?? []).slice(0, 5).map(meeting => (
         <button key={meeting.id} class="panel-item" title={meeting.notes || meeting.title} onClick={() => onJoin(meeting)}>

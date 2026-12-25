@@ -3116,8 +3116,10 @@ browser-action-list::part(action):hover {
  * sidebar, above the spaces, whichever space is showing. At rest each is one
  * row: a picture, two lines, and the buttons worth going back to the page for.
  * What plays is worked from there as well as from its own page, along to any
- * place in it by the line at its foot. Resting on a card unfolds the rest
- * above the row, so everything in the row stays where the pointer is.
+ * place in it by the line at its foot. Resting on a card opens it: over the
+ * row comes what the row has no room for, so everything in the row stays
+ * where the pointer is. What plays is named in full there beside its picture,
+ * with the rest of its buttons; a call is seen; a page's facts are read.
  */
 .live {
   flex: none;
@@ -3288,10 +3290,6 @@ img.live-art {
   background: var(--ink);
 }
 
-.live-card.open span.live-line {
-  opacity: 0;
-}
-
 /* Of what plays it is also the way along it. It is wider to the hand than to the eye, and thickens under it. */
 .live-row:has(+ input.live-line) {
   height: 44px;
@@ -3315,7 +3313,9 @@ input.live-line:disabled {
   pointer-events: none;
 }
 
-input.live-line:is(:hover, :active, :focus-visible) {
+/* And in a card that is open, where it is worked from. */
+input.live-line:is(:hover, :active, :focus-visible),
+.live-card.open input.live-line {
   --thick: 4px;
 }
 
@@ -3335,7 +3335,8 @@ input.live-line::-webkit-slider-thumb {
   transform: scale(0);
 }
 
-input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
+input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
+.live-card.open input.live-line:not(:disabled)::-webkit-slider-thumb {
   transform: none;
 }
 
@@ -3350,21 +3351,9 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
   opacity: 1;
 }
 
-.live-picture {
-  position: relative;
-  height: 92px;
-  display: grid;
-  place-items: center;
-}
-
-.live-picture img {
-  height: 68px;
-  max-width: calc(100% - 22px);
-  object-fit: cover;
-  border-radius: 5px;
-}
-
+/* A call out of sight is seen there, as it is at this moment. */
 .live-picture.call {
+  position: relative;
   height: 134px;
   overflow: hidden;
   background: color-mix(in srgb, var(--ink) 8%, transparent);
@@ -3375,45 +3364,106 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
   inset: 0;
   width: 100%;
   height: 100%;
-  max-width: none;
-  border-radius: 0;
-}
-
-.live-corner {
-  position: absolute;
-  right: 7px;
-  top: 7px;
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--ink);
-}
-
-.live-corner:hover {
-  border-color: var(--stroke);
+  object-fit: cover;
 }
 
 /*
- * What a card is about, on a small ledge of paper that comes out over its
- * lines (ledge.ts). Every drawing is as tall as the tallest, and empty below.
+ * What plays, opened: its picture at a size to know it by, its name in full
+ * and whose it is, and beside the site it plays on the buttons that are not
+ * in the row. They stand over the row's own three, at the same side.
  */
-.ledge {
-  position: relative;
+.live-more {
+  display: flex;
+  gap: 10px;
+  padding: 8px 5px 0 8px;
+}
+
+.live-cover {
+  flex: none;
+  width: 54px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 7px;
+  box-shadow: var(--rising);
+}
+
+/* A film's picture is wider than it is tall. */
+.live-cover.wide {
+  width: 86px;
+}
+
+.live-about {
+  flex: 1;
+  min-width: 0;
+  min-height: 54px;
+  display: flex;
+  flex-direction: column;
+}
+
+.live-name {
+  display: -webkit-box;
   overflow: hidden;
+  font-weight: 500;
+  line-height: 1.25;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-.ledge canvas {
-  display: block;
+.live-by {
+  flex: none;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-/* The picture has gone up there, and is not shown twice. The words go to where the line begins. */
-.live-card.open:has(> .live-fold > :is(.ledge, .live-picture:not(.call))) img.live-art {
+/* The last line is at the foot of the picture, whatever stands over it. Where the buttons leave the
+   site's name no room, they go under it. */
+.live-where {
+  min-height: 24px;
+  margin: auto 0 -3px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.live-where > .live-by {
+  flex: 1 1 56px;
+  min-width: 0;
+  line-height: 24px;
+}
+
+.live-where img {
+  margin: 0 5px -2px 0;
+  border-radius: 3px;
+}
+
+.live-extra {
+  flex: none;
+  display: flex;
+  margin-left: auto;
+}
+
+/* The picture has gone up there, and is not shown twice: the row says how far along it is. */
+.live-card.open:has(> .live-fold > .live-more > .live-cover) img.live-art {
   width: 0;
   margin-right: -9px;
   opacity: 0;
+}
+
+.live-brief {
+  font-size: 12px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* What a page says of something under way. */
+.live-facts {
+  padding: 8px 12px 2px;
+  font-size: 12px;
+  color: var(--ink-soft);
 }
 
 .live-notes {
@@ -3458,15 +3508,6 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
   opacity: 1;
 }
 
-/* The drawing is as wide as the card and its ledge as wide as the words, and its shadow ends just over the first line. */
-.panel > .ledge {
-  margin: -2px -11px -2px calc(-1 * var(--inset));
-}
-
-.panel-line.on > :first-child {
-  color: var(--ink);
-}
-
 .panel > :last-child {
   margin-bottom: 10px;
 }
@@ -3478,6 +3519,22 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
   gap: 8px;
   min-height: 21px;
   font-variant-numeric: tabular-nums;
+}
+
+/* Beside an hour of the day, the sky as it will be then. */
+.panel-line svg {
+  width: 14px;
+  height: 14px;
+  margin: 0 6px -2.5px 0;
+  color: var(--ink);
+}
+
+/* How far along something on its way is: a line, as at the foot of a card. */
+.panel-way {
+  height: 2px;
+  margin: 5px 0 7px;
+  border-radius: 1px;
+  background: linear-gradient(to right, var(--ink) calc(var(--at, 0) * 100%), var(--stroke) 0);
 }
 
 /* As in a choice below: each has its share for certain, and what the other leaves. */
@@ -3878,29 +3935,44 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
   height: 100%;
 }
 
-/* A picture of the person's own lies there out of focus as well, and a little dimmed, so the writing stands
-   clear of it. Its edges would show through the blur, so it reaches past the page on every side. */
+/* A photograph lies over the place, or a picture of the person's own: out of focus as well, and a little
+   dimmed, so the writing stands clear of it. Its edges would show through the blur, so it reaches past the
+   page on every side. */
+.newtab-pictures {
+  position: absolute;
+  inset: 0;
+}
+
 .newtab-picture {
+  /* As far out of focus on a small page as on a large one: by a share of its width. */
+  --soft: clamp(6px, 0.8cqw, 16px);
+  --dim: 0.86;
   inset: -36px;
   width: calc(100% + 72px);
   height: calc(100% + 72px);
   object-fit: cover;
-  filter: blur(16px) brightness(0.86);
+  filter: blur(var(--soft)) brightness(calc(var(--dim) * var(--night, 1)));
 }
 
 .newtab.pale .newtab-picture {
-  filter: blur(16px) brightness(0.68);
+  --dim: 0.68;
 }
 
 .newtab.sharp .newtab-picture {
+  --dim: 0.8;
   inset: 0;
   width: 100%;
   height: 100%;
-  filter: brightness(0.8);
+  filter: brightness(calc(var(--dim) * var(--night, 1)));
 }
 
 .newtab.sharp.pale .newtab-picture {
-  filter: brightness(0.62);
+  --dim: 0.62;
+}
+
+/* In a dark window it is a little darker, as the place painted there is. */
+.newtab.night {
+  --night: 0.86;
 }
 
 .newtab-words {
@@ -4156,6 +4228,32 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
   outline-offset: 1px;
 }
 
+/* Whose photograph it is, in the corner across from the cog: said quietly, and the way to where it stands. */
+.newtab-credit {
+  position: absolute;
+  left: 20px;
+  bottom: 22px;
+  max-width: calc(100% - 100px);
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 22px;
+  color: rgba(255, 255, 255, 0.66);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.35);
+}
+
+.newtab-credit:hover,
+.newtab-credit:focus-visible {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.newtab-credit:focus-visible {
+  outline: none;
+}
+
 /* Five to a row where ten have no room: never nine and one. */
 @container (max-width: 740px) {
   .newtab-sites {
@@ -4220,7 +4318,13 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
 
   /* It comes as a page does: at once, and whole. */
   .newtab-words,
-  .newtab-cog {
+  .newtab-cog,
+  .newtab-credit {
     animation: arrive 200ms ease both;
+  }
+
+  /* A picture that had to be read first, or that takes the place of another, comes in over what was there. */
+  .newtab-picture.coming {
+    animation: arrive 600ms ease both;
   }
 }

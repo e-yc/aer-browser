@@ -5,8 +5,7 @@ import { ICONS } from "./icons";
 import { AGENT_MARKS } from "./agent-marks";
 import { AgentPanel, goOnWith, talkNow, type Talk } from "./agent";
 import { brief, drafts, hasPanel, hostOf, Icon, isNews, isWriting, Live, Panel, pullReport, samePage, standOf, useSites } from "./cards";
-import { allowLedges, lightLedges } from "./ledge";
-import { keepPicture, keptPicture, NewTab, sitesOf, type Top } from "./newtab";
+import { keepPhoto, keepPicture, keptPhoto, keptPicture, NewTab, sitesOf, type Shown, type Top } from "./newtab";
 import type { Pull } from "../sites/github";
 import type { Act, Choice, Report } from "../sites/types";
 
@@ -57,7 +56,7 @@ type Archived = { url: string; title: string; at: number };
 // The layout: tabs in a sidebar or across the top, the sidebar on either
 // side, and the address in a bar of its own or at the head of the sidebar.
 type Settings = {
-  search: "google" | "duckduckgo" | "bing" | "kagi"; archiveHours: number; pip: boolean; corner: boolean; glance: boolean; block: boolean; little: boolean; sidebarWidth: number; tabs: "side" | "top"; side: "left" | "right"; address: "top" | "sidebar"; ledges: boolean;
+  search: "google" | "duckduckgo" | "bing" | "kagi"; archiveHours: number; pip: boolean; corner: boolean; glance: boolean; block: boolean; little: boolean; sidebarWidth: number; tabs: "side" | "top"; side: "left" | "right"; address: "top" | "sidebar";
   cards: boolean; // what sites say of themselves, in the sidebar
   quietSites: string[]; // except these
   pulls: boolean;
@@ -65,11 +64,11 @@ type Settings = {
   pullsSpace?: string; // the one space they show in, if not in all
   calendars: string[]; // private addresses of calendars, in the iCal format
   greet?: string; // the name a new tab greets by; without one, the name the computer knows the person by
-  picture: boolean; // a picture of the person's own behind a new tab, in place of the one that goes with the space
-  sharp: boolean; // that picture as it is, not out of focus
+  behind: "photo" | "place" | "own"; // what lies behind a new tab: the photograph of the day, a painted place that goes with the space, or a picture of the person's own
+  sharp: boolean; // a picture there as it is, not out of focus
   hiddenSites: string[]; // sites that are not shown among those gone to most
 };
-const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, ledges: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [], picture: false, sharp: false, hiddenSites: [] };
+const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [], behind: "photo", sharp: false, hiddenSites: [] };
 type Drag = { id: string; label: string; x: number; y: number; width: number; drop: Drop | null };
 // What was under the pointer when the page was right-clicked.
 type PageMenu = { id: string; x: number; y: number; link: string; image: string; selection: string; editable: boolean; canCopy: boolean; canPaste: boolean; scroll: "aer" | "site" | "detected"; host: string; boosted: boolean };
@@ -168,6 +167,8 @@ declare const aer: {
   topSites(): Promise<Top[] | null>;
   /** The name the computer knows its person by. */
   userName(): Promise<string | null>;
+  /** The photograph that lies behind a new tab: the day's, or another one if asked. It comes without its picture if that is the one the shell has; false means there is none to be had, and nothing that the host program is not there yet. */
+  photo(have?: string, another?: boolean): Promise<{ id: string; by: string; page: string; image?: string } | false | null>;
   clearHistory(): void;
   arcAvailable(): Promise<boolean>;
   readArc(): Promise<{ spaces: string[]; folders: { name: string; space: number; parent: number }[]; tabs: { kind: Kind; space: number; folder: number; url: string; title: string }[] } | null>;
@@ -1094,12 +1095,10 @@ function App() {
     const colour = getComputedStyle(ground).backgroundColor;
     ground.remove();
     aer.setPaper({ ground: colour, dark, corner: settings.corner });
-    lightLedges(colour, dark);
   }, [sky, dark, theme, settings.corner, ready]);
   useEffect(() => {
     if (ready) aer.setSites({ cards: settings.cards, quietSites: settings.quietSites, pulls: settings.pulls, calendars: settings.calendars });
   }, [settings.cards, settings.quietSites, settings.pulls, settings.calendars, ready]);
-  useEffect(() => allowLedges(settings.ledges), [settings.ledges]);
   // Settings are a card over the middle of the window, and across the top a
   // menu or a picker has no sidebar to stay within, so the page is a still
   // picture for as long as one is open.
@@ -1737,26 +1736,80 @@ function App() {
     return () => clearTimeout(timer);
   }, []);
 
-  // A picture of the person's own may lie behind it, in place of the one that goes with the space.
-  const [backdrop, setBackdrop] = useState<{ url: string; dark: boolean } | null>(null);
+  // Behind it lies the photograph of the day. The one of last time is there at once, and the host
+  // program is asked whether the day has another: as Aer starts, and as the page comes up.
+  const [photo, setPhoto] = useState<Shown | null>(null);
+  const photoRef = useRef(photo);
+  photoRef.current = photo;
+  // Until the one of last time has been looked for, nothing is put there in its place.
+  const [looked, setLooked] = useState(false);
+  const asking = useRef<Promise<boolean> | null>(null);
+  /** Asks for the photograph of the day, or for another one. Whether one was to be had. */
+  function askPhoto(another = false): Promise<boolean> {
+    const ask = async () => {
+      // The host program may be a moment in coming: until it is there, nothing is answered.
+      for (let asked = 0; asked < 30; asked++) {
+        const got = await aer.photo(photoRef.current?.id, another).catch(() => false as const);
+        if (got === null) {
+          await new Promise(soon => setTimeout(soon, 400));
+          continue;
+        }
+        if (!got) return false;
+        if (!got.image) return true;
+        const shown = await keepPhoto({ ...got, image: got.image });
+        if (shown) setPhoto(shown);
+        return !!shown;
+      }
+      return false;
+    };
+    // One at a time: whoever asks while an answer is on its way gets the same one, unless they want another.
+    const before = asking.current;
+    const mine: Promise<boolean> = (before && !another ? before : (before ?? Promise.resolve(false)).then(ask)).finally(() => asking.current === mine && (asking.current = null));
+    return (asking.current = mine);
+  }
+  useEffect(() => {
+    // Not before it is known what the person would have there: nothing is fetched for one who would have something else.
+    if (!ready || settings.behind !== "photo") return;
+    let wanted = true;
+    void keptPhoto().then(kept => {
+      if (!wanted) return;
+      if (kept) setPhoto(now => now ?? kept);
+      setLooked(true);
+      void askPhoto();
+    });
+    return () => void (wanted = false);
+  }, [ready, settings.behind]);
+  useEffect(() => {
+    if (blank && looked && settingsRef.current.behind === "photo") void askPhoto();
+  }, [blank]);
+
+  // Or a picture of the person's own, or a painted place that goes with the space.
+  const [backdrop, setBackdrop] = useState<{ key: string; url: string; dark: boolean } | null>(null);
+  const [lookedOwn, setLookedOwn] = useState(false);
   const pictureRef = useRef<HTMLInputElement>(null);
+  const own = (kept: { url: string; dark: boolean } | null) => kept && { ...kept, key: "own:" + kept.url.length + ":" + kept.url.slice(-24) };
   useEffect(() => {
     let wanted = true;
-    if (settings.picture) void keptPicture().then(kept => wanted && setBackdrop(now => now ?? kept));
-    else setBackdrop(null);
+    if (ready && settings.behind === "own")
+      void keptPicture().then(kept => {
+        if (!wanted) return;
+        setBackdrop(now => now ?? own(kept));
+        setLookedOwn(true);
+      });
     return () => void (wanted = false);
-  }, [settings.picture]);
+  }, [ready, settings.behind]);
   async function takePicture(file: Blob) {
     try {
-      setBackdrop(await keepPicture(file));
-      set({ picture: true });
+      setBackdrop(own(await keepPicture(file)));
+      setLookedOwn(true);
+      set({ behind: "own" });
     } catch {
       say("That picture could not be read");
     }
   }
   /** The one that was kept comes back; with none, the person is asked for one. */
   async function wantPicture(another = false) {
-    if (!another && (await keptPicture())) return set({ picture: true });
+    if (!another && (await keptPicture())) return set({ behind: "own" });
     const field = pictureRef.current;
     if (!field) return;
     // A browser from before this page has no window to choose a file in, and says no at once. A person is never that quick.
@@ -1766,19 +1819,23 @@ function App() {
   }
   /** What can be changed about the page: by a right click on it, where the click was, or by its cog, where that is. */
   async function blankMenu(at?: { x: number; y: number }) {
-    const { hiddenSites: hidden, picture: own, sharp } = settingsRef.current;
+    const { hiddenSites: hidden, behind, sharp } = settingsRef.current;
+    const pictured = behind === "own" || (behind === "photo" && !!photoRef.current);
     const items = [
-      { id: "picture", label: own ? "Choose another picture" : "Use a picture of your own" },
-      ...(own ? [{ id: "focus", label: sharp ? "Show it out of focus" : "Show it sharp" }, { id: "place", label: "Back to the picture of the day" }] : []),
+      ...(behind === "photo" && photoRef.current ? [{ id: "another", label: "Another photograph" }] : []),
+      ...(pictured ? [{ id: "focus", label: sharp ? "Show it out of focus" : "Show it sharp" }] : []),
+      { id: "picture", label: behind === "own" ? "Choose another picture" : "Use a picture of your own" },
+      ...(behind === "photo" ? [] : [{ id: "photo", label: "Back to the photograph of the day" }]),
       ...(hidden.length ? [{ separator: true }, { id: "sites", label: hidden.length === 1 ? "Show " + hidden[0] + " again" : "Show all " + hidden.length + " sites left out" }] : []),
     ];
     // The cog stands in a corner, and its menu opens up and inwards from it.
     if (at) pointer.current = { x: at.x - 190, y: at.y - 10 - 30 * items.length };
     const choice = await heldMenu(items, true);
-    if (choice === "picture") void wantPicture(own);
+    if (choice === "another") void askPhoto(true).then(came => came || say("No other photograph could be fetched just now"));
+    if (choice === "picture") void wantPicture(behind === "own");
     if (choice === "focus") set({ sharp: !sharp });
     // The person's own is kept, to be had again without choosing it anew.
-    if (choice === "place") set({ picture: false });
+    if (choice === "photo") set({ behind: "photo" });
     if (choice === "sites") set({ hiddenSites: [] });
   }
   // It has the keyboard as soon as it is there, as the first letters are typed right after the shortcut.
@@ -2029,7 +2086,8 @@ function App() {
       setSpaces(restoredSpaces);
       if (session?.theme) setTheme(session.theme);
       if (session?.folders) setFolders(session.folders);
-      if (session?.settings) setSettings({ ...DEFAULTS, ...session.settings });
+      // Before there were photographs, a picture of the person's own was either there or not.
+      if (session?.settings) setSettings({ ...DEFAULTS, ...session.settings, ...(!session.settings.behind && (session.settings as { picture?: boolean }).picture ? { behind: "own" as const } : {}) });
       if (session?.archived) setArchived(session.archived);
       if (session?.pullsSeen) setPullsSeen(session.pullsSeen);
       if (session?.floating?.length) {
@@ -2177,7 +2235,6 @@ function App() {
     <Panel
       key={tab.id}
       of={tab.id}
-      page={tab.url}
       report={report}
       trail={sites.trailOf(tab)}
       open={open}
@@ -2288,7 +2345,7 @@ function App() {
             {isNews(pull, pullsSeen[pull.id]) ? <span class="tab-state wants" title="Wants your attention" /> : report.state === "busy" ? <span class="tab-state busy" title="Checks are running" /> : null}
           </button>
         </div>
-        {(open || shownHistories.current.has(id)) && <Panel of={id} page={pull.url} report={report} open={open} onVisit={() => {}} onAct={() => handOver(pull.url)} onReply={async () => false} onJoin={() => {}} onHold={() => {}} />}
+        {(open || shownHistories.current.has(id)) && <Panel of={id} report={report} open={open} onVisit={() => {}} onAct={() => handOver(pull.url)} onReply={async () => false} onJoin={() => {}} onHold={() => {}} />}
       </div>
     );
   };
@@ -2552,7 +2609,9 @@ function App() {
                   onSiteMenu={site => void siteMenu(site)}
                   onMenu={at => void blankMenu(at)}
                   onBack={leaveNewTab}
-                  picture={settings.picture && backdrop ? { ...backdrop, sharp: settings.sharp } : null}
+                  picture={settings.behind === "own" && backdrop ? { ...backdrop, sharp: settings.sharp } : settings.behind === "photo" && photo ? { key: "photo:" + photo.id, url: photo.url, dark: photo.dark, sharp: settings.sharp } : null}
+                  waiting={settings.behind === "photo" ? !looked : settings.behind === "own" && !lookedOwn}
+                  credit={settings.behind === "photo" && photo ? { by: photo.by, onShow: () => openOnce(photo.page) } : null}
                   onPicture={file => void takePicture(file)}
                 >
                   {seekEl}
@@ -2829,13 +2888,12 @@ function App() {
                 ["Tabs", "tabs", [["side", "In a sidebar"], ["top", "Across the top"]]],
                 ["Sidebar on the", "side", [["left", "Left"], ["right", "Right"]]],
                 ["Address", "address", [["top", "In a bar on top"], ["sidebar", "In the sidebar"]]],
-                ["Behind a new tab", "picture", [[false, "A place, out of focus"], [true, "A picture of yours"]]],
+                ["Behind a new tab", "behind", [["photo", "A photograph"], ["place", "A painted place"], ["own", "A picture of yours"]]],
                 ...(aer.ownActions
                   ? [
                       ["What sites have to say, in the sidebar", "cards", [[true, "On"], [false, "Off"]]],
                       ...(settings.cards
                         ? [
-                            ["Paper models in the cards", "ledges", [[true, "On"], [false, "Off"]]],
                             ["Your pull requests, by themselves", "pulls", [[true, "On"], [false, "Off"]]],
                           ]
                         : []),
@@ -2849,7 +2907,7 @@ function App() {
                   {options.map(([value, name]) => {
                     const on = key === "theme" ? theme === value : (settings as Record<string, unknown>)[key] === value;
                     return (
-                      <button key={String(value)} class={"theme" + (on ? " current" : "")} aria-pressed={on} onClick={() => (key === "theme" ? setTheme(value as Theme) : key === "picture" && value ? void wantPicture() : set({ [key]: value } as Partial<Settings>))}>
+                      <button key={String(value)} class={"theme" + (on ? " current" : "")} aria-pressed={on} onClick={() => (key === "theme" ? setTheme(value as Theme) : key === "behind" && value === "own" ? void wantPicture() : set({ [key]: value } as Partial<Settings>))}>
                         {name}
                       </button>
                     );

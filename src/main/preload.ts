@@ -88,6 +88,8 @@ contextBridge.exposeInMainWorld("aer", {
   // For the page a new tab opens on: the sites gone to most, and the name the computer knows its person by.
   topSites: () => ipcRenderer.invoke("history:top"),
   userName: () => ipcRenderer.invoke("user:name"),
+  // The photograph that lies behind it: the day's, or another. "have" is the one the shell shows already.
+  photo: (have?: string, another?: boolean) => ipcRenderer.invoke("photo:get", { have, another }),
   clearHistory: () => ipcRenderer.send("history:clear"),
   arcAvailable: () => ipcRenderer.invoke("arc:available"),
   readArc: () => ipcRenderer.invoke("arc:read"),

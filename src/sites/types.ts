@@ -36,11 +36,11 @@ export type Meeting = {
 /** What the sky is like: no clouds, some, covered, or something falling from it. */
 export type Sky = "clear" | "some" | "clouds" | "rain" | "snow";
 
-/** A small paper model of what the lines say, on a ledge over them. */
+/** What the lines are about, where that can be drawn: the shell shows it beside them. */
 export type Model =
   /** A plane on its route, or a box on its way to a door: how far along it is, from 0 to 1. */
   | { on: "flight" | "parcel"; at: number }
-  /** The sun over the ledge. For each line that is a time of day, in the same order, the hour it is and the sky then; and when the sun rises and sets. */
+  /** The weather. For each line that is a time of day, in the same order, the hour it is and the sky then; and when the sun rises and sets. */
   | { on: "weather"; hours: [number, Sky][]; sun: [number, number] };
 
 export type Report = {

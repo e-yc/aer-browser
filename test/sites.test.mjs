@@ -9,7 +9,7 @@ const load = async (path, again = "") => {
   const { outputFiles } = await build({ entryPoints: [path], bundle: true, write: false, format: "esm", platform: "node", jsx: "automatic", jsxImportSource: "preact", logLevel: "error" });
   return import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text + "\n//" + again).toString("base64"));
 };
-const [mail, kit, github, calendars, shops, journeys, figures, news, index, ics, host, cards, ledge] = await Promise.all(["src/sites/mail.ts", "src/sites/kit.ts", "src/sites/github.ts", "src/sites/calendar.ts", "src/sites/shops.ts", "src/sites/journeys.ts", "src/sites/figures.ts", "src/sites/news.ts", "src/sites/index.ts", "src/host/calendar.ts", "src/host/sites.ts", "src/shell/cards.tsx", "src/shell/ledge.ts"].map(path => load(path)));
+const [mail, kit, github, calendars, shops, journeys, figures, news, index, ics, host, cards] = await Promise.all(["src/sites/mail.ts", "src/sites/kit.ts", "src/sites/github.ts", "src/sites/calendar.ts", "src/sites/shops.ts", "src/sites/journeys.ts", "src/sites/figures.ts", "src/sites/news.ts", "src/sites/index.ts", "src/host/calendar.ts", "src/host/sites.ts", "src/shell/cards.tsx"].map(path => load(path)));
 
 const MINUTE = 60_000;
 
@@ -100,10 +100,10 @@ test("a parcel is as far along as its carrier's words put it", () => {
   for (const [text, at] of [["Delivered", 1], ["Delivered, front door", 1], ["Out for delivery", 0.85], ["Arriving today by 9 PM", 0.85], ["Label created, not yet in system", 0.08], ["Preparing your order", 0.08], ["In transit to next facility", 0.45], ["Departed Köln", 0.45], ["Zugestellt", undefined]]) assert.equal(journeys.stageOf(text), at, text);
 });
 
-test("the sky is known by the name of its picture, an hour by how it is written, and the sun by the hour", () => {
+test("the sky is known by the name of its picture, an hour by how it is written, and the moon by the hour", () => {
   for (const [name, sky] of [["Sunny", "clear"], ["Clear Night", "clear"], ["Mostly Clear Day", "some"], ["Partly Cloudy Night", "some"], ["Mostly Cloudy", "clouds"], ["Cloudy", "clouds"], ["Fog", "clouds"], ["Light Rain", "rain"], ["Scattered Thunderstorms", "rain"], ["Rain and Snow", "snow"], ["Snow Showers", "snow"], ["Icy", "snow"], ["Not Available", undefined], ["", undefined]]) assert.equal(figures.skyOf(name), sky, name);
   for (const [text, hour] of [["4 pm", 16], ["12 am", 0], ["12 pm", 12], ["7:21 am", 7.35], ["4:54 pm", 16.9], ["16:00", 16], ["9", 9]]) assert.equal(figures.hourOf(text), hour, text);
-  for (const [hour, day, part] of [[7, true, 0], [12, true, 0.5], [17, false, 0], [24, false, 0.5], [3.5, false, 0.75]]) assert.deepEqual(ledge.course(hour, [7, 17]), { day, part }, String(hour));
+  for (const [hour, sky, mark] of [[7, "clear", "clear"], [12, "some", "some"], [16.9, "clear", "clear"], [17, "clear", "moon"], [3.5, "some", "clouds"], [6.9, "clear", "moon"], [23, "rain", "rain"], [2, "clouds", "clouds"], [12, "snow", "snow"]]) assert.equal(cards.skyAt(hour, sky, [7, 17]), mark, hour + " " + sky);
 });
 
 test("two addresses are one page when they name the same thing", () => {

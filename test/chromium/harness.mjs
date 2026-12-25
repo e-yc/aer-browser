@@ -537,7 +537,8 @@ export class Hosted extends Aer {
     // Its updates are kept beside the profile, and never where the person's own Aer has them.
     // What has been published for people has no part in a test: nobody answers there.
     // Nor has the name of whoever runs the test: the page a new tab opens on greets this one.
-    const about = { AER_HOST_QUIET: "1", AER_DATA: this.profile, AER_UPDATE_URL: "http://127.0.0.1:9/", AER_NAME: "Ada", ...env };
+    // Nor is anyone asked for a photograph to lie behind that page, unless a test says where from.
+    const about = { AER_HOST_QUIET: "1", AER_DATA: this.profile, AER_UPDATE_URL: "http://127.0.0.1:9/", AER_NAME: "Ada", AER_PHOTOS: "off", ...env };
     this.begin = urls => spawn(program, [...own, "--user-data-dir", this.profile, ...passed.map(a => "--pass=" + a), ...urls], { env: { ...process.env, ...about }, stdio: ["ignore", "pipe", "pipe"] });
     this.child = this.begin(urls);
     this.child.stdout.pipe(out);

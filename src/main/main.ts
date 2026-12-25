@@ -15,6 +15,7 @@ import { confirmStarted, watchForUpdate } from "./hot-update";
 import { recall, remember } from "./memory";
 import { TerminalActivity } from "./terminal-activity";
 import { arcSidebarFile, connectClaude, launcherName, readArc, userName, writeLauncher, ZAP_JS, PIP_OUT, PIP_BACK } from "./work";
+import { photographs } from "./photo";
 import { execFile, execFileSync } from "node:child_process";
 
 const MAC = process.platform === "darwin";
@@ -1526,6 +1527,8 @@ function registerBridge() {
   ipcMain.handle("history:search", (_e, query: string) => searchVisits(query));
   ipcMain.handle("history:top", () => topSites());
   ipcMain.handle("user:name", () => userName());
+  const photos = photographs(path.join(app.getPath("userData"), "photos"));
+  ipcMain.handle("photo:get", (_e, asked?: { have?: string; another?: boolean }) => photos.of({ have: asked?.have, another: !!asked?.another }));
   try {
     for (const visit of JSON.parse(fs.readFileSync(visitFile(), "utf8")) as Visit[]) visits.set(visit.url, visit);
   } catch {

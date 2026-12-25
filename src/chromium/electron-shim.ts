@@ -9,7 +9,7 @@ declare const chrome: { send: (name: string, args: unknown[]) => void };
 type Listener = (event: unknown, payload: any) => void;
 const waiting = new Map<number, { channel: string; done: (value: any) => void }>();
 const LISTS = new Set(["agents:list", "logins:list", "logins:remove", "extensions:list", "extensions:remove", "windows:list", "history:search", "history:recent"]);
-const HOSTED = /^(agent:|term:|task:|arc:|boost:|update:|site:|hole:|agents:list$|folder:pick$|mcp:connect$|favicon:fetch$|user:name$)/;
+const HOSTED = /^(agent:|term:|task:|arc:|boost:|update:|site:|hole:|agents:list$|folder:pick$|mcp:connect$|favicon:fetch$|user:name$|photo:get$)/;
 // Where the last right-click on a page was, for hiding the element there.
 let menuAt = { id: "", x: 0, y: 0 };
 const listeners = new Map<string, Set<Listener>>();

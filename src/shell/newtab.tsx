@@ -3,9 +3,11 @@
 // field to say where to go, and the sites gone to most as a row of tiles
 // below. The shell draws it in the page's place, so nothing is loaded for it.
 //
-// Behind it lies a picture out of focus: of a place that goes with the space's
-// colour (backdrop.ts), or one of the person's own. On either the page is
-// written in white, in the thin letters of the computer's own typeface.
+// Behind it lies a picture out of focus: the photograph of the day, which the
+// host program fetches (photo.ts); or a painted place that goes with the
+// space's colour (backdrop.ts), which is also what there is until a photograph
+// has come; or a picture of the person's own. On each the page is written in
+// white, in the thin letters of the computer's own typeface.
 import type * as preact from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { hostOf } from "./cards";
@@ -127,18 +129,39 @@ type Props = {
   onMenu: (at?: { x: number; y: number }) => void;
   /** Leaves the page for where the person was before. */
   onBack: () => void;
-  /** A picture of the person's own to lie behind it all: whether it is a pale one, and whether it is shown as it is or out of focus. */
-  picture: { url: string; dark: boolean; sharp: boolean } | null;
+  /** A picture to lie behind it all, the day's photograph or one of the person's own: what to know it by, whether it is a dark one, and whether it is shown as it is or out of focus. */
+  picture: { key: string; url: string; dark: boolean; sharp: boolean } | null;
+  /** A picture is still being looked for: until it is known whether there is one, no place is painted that it would only take the place of. */
+  waiting: boolean;
+  /** Whose photograph it is, and the way to where it stands. */
+  credit: { by: string; onShow: () => void } | null;
   /** A picture was dropped on the page. */
   onPicture: (file: File) => void;
   /** Where to go next: the field, with what it offers. */
   children: preact.ComponentChildren;
 };
 
-export function NewTab({ sky, dark, black, name, onName, sites, onOpen, onSiteMenu, onMenu, onBack, picture, onPicture, children }: Props) {
+// A picture is made ready to be shown once, and stays so from one new tab to the next. It is as large
+// as a screen: read anew each time, there would be nothing there for that moment.
+type Made = { image: HTMLImageElement; ready: Promise<boolean>; is: boolean };
+const made = new Map<string, Made>();
+function madeOf(key: string, url: string): Made {
+  const held = made.get(key);
+  if (held) return held;
+  const image = new Image();
+  Object.assign(image, { alt: "", draggable: false, className: "newtab-picture", src: url });
+  const one: Made = { image, is: false, ready: image.decode().then(() => (one.is = true), () => false) };
+  made.set(key, one);
+  // This one and the one before it, and no more.
+  for (const old of [...made.keys()].slice(0, -2)) made.delete(old);
+  return one;
+}
+
+export function NewTab({ sky, dark, black, name, onName, sites, onOpen, onSiteMenu, onMenu, onBack, picture, waiting, credit, onPicture, children }: Props) {
   const now = useNow();
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const layers = useRef<HTMLDivElement>(null);
   // Marks that would not load, and whether the place could be painted at all.
   const [broken, setBroken] = useState<string[]>([]);
   const [flat, setFlat] = useState(false);
@@ -150,7 +173,7 @@ export function NewTab({ sky, dark, black, name, onName, sites, onOpen, onSiteMe
   const paint = useRef(() => {});
   paint.current = () => {
     const page = root.current, sheet = canvas.current;
-    if (!page || !sheet || picture) return;
+    if (!page || !sheet || picture || waiting) return;
     const box = page.getBoundingClientRect();
     if (!box.width || !box.height) return;
     // Out of focus, it needs no more than a point for each point of the page.
@@ -158,7 +181,32 @@ export function NewTab({ sky, dark, black, name, onName, sites, onOpen, onSiteMe
     if (sheet.width !== wide || sheet.height !== tall) Object.assign(sheet, { width: wide, height: tall });
     setFlat(!paintBackdrop(sheet, place));
   };
-  useLayoutEffect(() => paint.current(), [sky, dark, black, place.day, !picture]);
+  useLayoutEffect(() => paint.current(), [sky, dark, black, place.day, !picture, waiting]);
+
+  // The picture lies over the place. One that is ready as the page comes up is there at once. One that
+  // comes later, or has to be read first, comes in over what was there: the place, or the picture before it.
+  const late = useRef(false);
+  useLayoutEffect(() => {
+    const box = layers.current, came = late.current;
+    late.current = true;
+    if (!box) return;
+    if (!picture) return void box.replaceChildren();
+    const { image, ready, is } = madeOf(picture.key, picture.url);
+    if (box.lastElementChild === image) return;
+    let wanted = true;
+    const put = (slowly: boolean) => {
+      if (!wanted) return;
+      const under = [...box.children].filter(old => old !== image);
+      image.classList.toggle("coming", slowly);
+      box.append(image);
+      // What lay there goes once this one is all there.
+      if (slowly) setTimeout(() => under.forEach(old => old.remove()), 700);
+      else under.forEach(old => old.remove());
+    };
+    if (is) put(came);
+    else void ready.then(read => read && put(true));
+    return () => void (wanted = false);
+  }, [picture?.key]);
   useEffect(() => {
     const watcher = new ResizeObserver(() => paint.current());
     watcher.observe(root.current!);
@@ -172,13 +220,13 @@ export function NewTab({ sky, dark, black, name, onName, sites, onOpen, onSiteMe
       canvas.current?.removeEventListener("webglcontextrestored", again);
       canvas.current?.removeEventListener("webglcontextlost", lost);
     };
-  }, [!picture]);
+  }, []);
 
   const tones = coloursOf(place);
   return (
     <div
       ref={root}
-      class={"newtab" + (picture ? " pictured" + (picture.dark ? "" : " pale") + (picture.sharp ? " sharp" : "") : "") + (over ? " over" : "")}
+      class={"newtab" + (dark ? " night" : "") + (picture ? " pictured" + (picture.dark ? "" : " pale") + (picture.sharp ? " sharp" : "") : "") + (over ? " over" : "")}
       style={!picture && flat ? { background: `linear-gradient(160deg, ${written(tones.body)}, ${written(tones.deep)} 55%, ${written(tones.other)})` } : undefined}
       onKeyDown={e => e.key === "Escape" && !e.defaultPrevented && onBack()}
       // A press on the page itself takes the keyboard from nothing: what is typed next still goes into the field.
@@ -198,7 +246,8 @@ export function NewTab({ sky, dark, black, name, onName, sites, onOpen, onSiteMe
         onPicture(file);
       }}
     >
-      {picture ? <img class="newtab-picture" src={picture.url} alt="" draggable={false} /> : <canvas ref={canvas} class="newtab-backdrop" aria-hidden="true" />}
+      <canvas ref={canvas} class="newtab-backdrop" aria-hidden="true" />
+      <div ref={layers} class="newtab-pictures" aria-hidden="true" />
       <div class="newtab-words">
         <header class="newtab-head">
           <div class="newtab-time" role="timer">
@@ -226,6 +275,11 @@ export function NewTab({ sky, dark, black, name, onName, sites, onOpen, onSiteMe
           {sites.length === 0 && <p class="newtab-none">The sites you go to most will gather here.</p>}
         </nav>
       </div>
+      {credit && (
+        <button class="newtab-credit" title="See this photograph on Unsplash" onClick={credit.onShow}>
+          Photograph by {credit.by}
+        </button>
+      )}
       <button
         class="newtab-cog"
         title="Change this page"
@@ -244,7 +298,7 @@ export function NewTab({ sky, dark, black, name, onName, sites, onOpen, onSiteMe
   );
 }
 
-// ---- a picture of the person's own
+// ---- the picture behind it: the photograph of the day, or one of the person's own
 
 // The shell keeps it for itself, in the browser's own store for pages: it is too large for the file the tabs are kept in.
 const store = () =>
@@ -273,7 +327,7 @@ const asData = (picture: Blob) =>
   });
 
 /** Whether a picture is dark where the words stand: in the middle of it. */
-function darkOf(picture: ImageBitmap) {
+function darkOf(picture: CanvasImageSource) {
   const sheet = document.createElement("canvas");
   Object.assign(sheet, { width: 24, height: 16 });
   const pen = sheet.getContext("2d", { willReadFrequently: true })!;
@@ -302,3 +356,21 @@ export async function keptPicture(): Promise<{ url: string; dark: boolean } | nu
   const found = await inStore<{ picture: Blob; dark: boolean } | undefined>(false, kept => kept.get("picture")).catch(() => undefined);
   return found ? { url: await asData(found.picture), dark: found.dark } : null;
 }
+
+/** A photograph of the day as it is shown: with whose it is, where it stands, and whether it is a dark one. */
+export type Shown = { id: string; by: string; page: string; url: string; dark: boolean };
+
+/** Keeps the photograph that came, to have it there at once the next time, with or without a way out to the network. */
+export async function keepPhoto(photo: { id: string; by: string; page: string; image: string }): Promise<Shown | null> {
+  const { image, ready } = madeOf("photo:" + photo.id, photo.image);
+  if (!(await ready)) return null;
+  const shown: Shown = { id: photo.id, by: photo.by, page: photo.page, url: photo.image, dark: darkOf(image) };
+  await inStore(true, kept => kept.put(shown, "photo")).catch(() => {});
+  return shown;
+}
+
+/** The photograph of last time, if there was one. */
+export const keptPhoto = () => inStore<Shown | undefined>(false, kept => kept.get("photo")).then(
+  found => found ?? null,
+  () => null,
+);

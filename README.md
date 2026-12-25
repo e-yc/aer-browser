@@ -47,10 +47,10 @@ With the sidebar put away, the tabs are a list that comes out over the page from
 A new tab opens on a page of Aer's own, and a window with no tab in front shows the same page: the time and the day, a greeting, a field to say where to go, and the ten sites gone to most as a row of tiles. Nothing joins the list of tabs until the person goes somewhere, and Escape leads back to the tab they came from. The field offers what the command bar offers once something is written in it, or at the arrow keys.
 
 - **The sites** are counted by the browser's own history. A visit counts when its address was written or picked, not when a link led there or words were searched for. A right click on a tile leaves its site out.
-- **The picture** behind the page is painted on the computer: a place out of focus, of a kind that goes with the space's colour, and another spot of it each day. A picture dropped on the page, or chosen from the cog in its corner, lies there in its place, out of focus as well or as it is.
+- **The picture** behind the page is the photograph of the day, out of focus, with the name of who took it in the corner. The cog across from it has another photograph, the same one sharp, or a picture of your own in its place, which can also be dropped on the page. Settings has a painted place instead: of a kind that goes with the space's colour, another spot of it each day, and nothing fetched.
 - **The name** in the greeting is the first name the computer has for the person. It can be changed where it stands, or taken away.
 
-Nothing is fetched for this page.
+The photographs are the one thing fetched for this page. For now they come from [Lorem Picsum](https://picsum.photos), which hands out photographs published on Unsplash: Aer asks it for one photograph a day by the photograph's number and size, with no cookie and nothing about you or your browsing, and keeps the last few on your computer, so the day's is there at once and the last one stays where there is no network. Until one has come, and where none can be had, the painted place lies there. `AER_PHOTOS=off` in the environment turns the fetching off altogether.
 
 ## Update without reinstalling
 
@@ -93,7 +93,7 @@ On the Chromium build Aer reads the sites you have open and puts what matters in
 - **Reading**: search results to step through, a long page's contents, a recipe's steps, news told as it happens.
 - **Under way**: flights, scores, quotes, weather, schoolwork, waiting rooms, whether a service is down.
 
-Some of it stands there in paper, on a small ledge that comes out of the sidebar as the card opens: a song's sleeve, with the record out of it while it plays; a film, which lights the paper around it; a plane as far along its route as the flight is; a box as far along the road as the parcel; the sun where it will be at the hour you point to. Settings turns the models off.
+Resting the pointer on a card opens it. What plays is named in full beside its picture, with the site it plays on and the buttons the row has no room for: ten seconds back and on, the video out into a window of its own, the sound off. A call shows as it is at that moment, and a flight or a parcel says what its page says. The row itself stays where it was, under the pointer.
 
 For any other site, right-click its tab and choose **Make a card for this site…**: the agent writes one, and it stays only if you press Keep.
 
@@ -131,7 +131,7 @@ Then `npm run package:fork` makes the app, in `release/fork`.
 
 ## Tests
 
-- `npm run test:sites`, `npm run test:carry`, `npm run test:updates` and `npm run test:terminal-activity` need no browser.
+- `npm run test:sites`, `npm run test:photo`, `npm run test:carry`, `npm run test:updates` and `npm run test:terminal-activity` need no browser. None of them, nor any below, asks anyone for a photograph: those come from a stand-in.
 - `npm run test:chromium` drives a build of the fork; `AER_CHROME` says where that is. With `AER_PACKAGE` set as well, to `Aer.exe` or `Aer.app/Contents/MacOS/Aer`, most of them start the packaged app instead.
 - `npm run test:stand-in` is for a Mac without a build. The real host and shell run against ordinary Chrome, which has to be installed, and what needs the fork itself is skipped.
 

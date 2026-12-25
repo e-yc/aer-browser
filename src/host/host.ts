@@ -29,6 +29,7 @@ import { buildLayer } from "./builds";
 import { ownCopy } from "./shell-copy";
 import { dataDir, sayGone, sayRunning, startAgain } from "./update";
 import { asFromTerminal, forOthers, launcherName, writeLauncher, arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, userName, ZAP_JS } from "../main/work";
+import { photographs } from "../main/photo";
 
 const WINDOWS = process.platform === "win32";
 const MAC = process.platform === "darwin";
@@ -45,6 +46,8 @@ const profile = path.resolve(option("user-data-dir", path.join(dataDir(), "Chrom
 const blocker = path.resolve(option("blocker", process.env.AER_BLOCKER ?? path.join(__dirname, "..", "vendor", "blocker")));
 const data = path.join(profile, "aer-host");
 fs.mkdirSync(data, { recursive: true });
+// The photographs that lie behind a new tab, a few of them kept.
+const photos = photographs(path.join(data, "photos"));
 // One started on a profile somewhere else, to try something, has no part in what
 // is laid out for the person's own Aer, and is not taken for it.
 const away = path.relative(dataDir(), profile);
@@ -786,6 +789,7 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   if (channel === "task:remove") return removeTask(String(payload.repo), String(payload.dir));
   if (channel === "favicon:fetch") return fetchFavicon(String(payload));
   if (channel === "user:name") return userName();
+  if (channel === "photo:get") return photos.of({ have: payload?.have ? String(payload.have) : undefined, another: !!payload?.another });
   if (channel === "mcp:connect") return connectClaude(launcher);
   if (channel === "arc:available") return !!arcSidebarFile();
   if (channel === "arc:read") {
