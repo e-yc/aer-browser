@@ -737,10 +737,10 @@ index 6baa759f6c..f15db3de5e 100644
    // Synchronous session restore runs a nested UI loop. If shutdown started
    // there, don't apply startup actions to the last active browser.
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index aaf9e19cd7..1f23cb598a 100644
+index aaf9e19cd7..407d359d16 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -758,7 +758,24 @@ source_set("browser_view_header") {
+@@ -758,7 +758,26 @@ source_set("browser_view_header") {
  }
  
  source_set("browser_view") {
@@ -753,6 +753,8 @@ index aaf9e19cd7..1f23cb598a 100644
 +    "aer/aer_logins.h",
 +    "aer/aer_media.cc",
 +    "aer/aer_media.h",
++    "aer/aer_note.cc",
++    "aer/aer_note.h",
 +    "aer/aer_shell_handler.cc",
 +    "aer/aer_shell_handler.h",
 +    "aer/aer_shell_host.h",
@@ -766,7 +768,18 @@ index aaf9e19cd7..1f23cb598a 100644
    public_deps = [ ":browser_view_header" ]
    deps = [
      ":app_menu_button",
-@@ -3132,8 +3149,15 @@ source_set("browser_view_app_layout_impl") {
+@@ -1012,6 +1031,10 @@ source_set("browser_view") {
+     ]
+   }
+   if (is_mac) {
++    sources += [
++      "aer/aer_window_mac.h",
++      "aer/aer_window_mac.mm",
++    ]
+     deps += [
+       ":immersive_mode_overlay_views_mac",
+       "//chrome/browser:global_keyboard_shortcuts_mac",
+@@ -3132,8 +3155,15 @@ source_set("browser_view_app_layout_impl") {
  }
  
  source_set("browser_view_popup_layout_impl") {

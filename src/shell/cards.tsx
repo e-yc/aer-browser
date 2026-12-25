@@ -285,8 +285,8 @@ const G: Record<string, string> = {
 };
 const SLASH = '<path d="M4 3.500l16.500 17"/>';
 const Glyph = ({ name, off = false }: { name: string; off?: boolean }) => <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === "pause" ? 2.1 : 1.6} stroke-linecap="round" stroke-linejoin="round" dangerouslySetInnerHTML={{ __html: G[name] + (off ? SLASH : "") }} />;
-const Button = ({ glyph, label, off, onClick }: { glyph: string; label: string; off?: boolean; onClick: () => void }) => (
-  <button class={"live-act" + (off ? " off" : "")} title={label} aria-label={label} onClick={onClick}>
+const Button = ({ glyph, label, off, quiet, onClick }: { glyph: string; label: string; off?: boolean; quiet?: boolean; onClick: () => void }) => (
+  <button class={"live-act" + (off ? " off" : "") + (quiet ? " quiet" : "")} title={label} aria-label={label} onClick={onClick}>
     <Glyph name={glyph} off={off} />
   </button>
 );
@@ -387,8 +387,11 @@ type CardProps = {
   sub?: string;
   /** What a press on it does, if that is not going to its tab. */
   hint?: string;
-  /** How far along, from 0 to 1. */
+  /** How far along, from 0 to 1, and what shows it if that is not just a line. */
   at?: number;
+  line?: preact.ComponentChildren;
+  /** What stands behind the second line, and is never cut short. */
+  time?: string;
   /** With its own page in front a card has nothing to add. */
   gone?: boolean;
   due?: boolean;
@@ -397,7 +400,7 @@ type CardProps = {
   onGo: () => void;
   onMenu: () => void;
 };
-function Card({ of, open, art, title, sub, hint = "Go to " + title, at, gone, due, fold, children, onGo, onMenu }: CardProps) {
+function Card({ of, open, art, title, sub, time, hint = "Go to " + title, at, line = <span class="live-line" />, gone, due, fold, children, onGo, onMenu }: CardProps) {
   const showing = open && !gone && !!fold;
   return (
     <div data-rest={of} class={"live-card" + (showing ? " open" : "") + (gone ? " gone" : "") + (due ? " due" : "")} inert={gone} style={{ "--at": at ?? 0 }} onContextMenu={onMenu}>
@@ -411,12 +414,17 @@ function Card({ of, open, art, title, sub, hint = "Go to " + title, at, gone, du
           {art}
           <span class="live-text">
             <span class="live-title">{title}</span>
-            {sub && <span class="live-sub">{sub}</span>}
+            {(sub || time) && (
+              <span class="live-sub">
+                {sub && <span>{sub}</span>}
+                {time && <span class="live-time">{time}</span>}
+              </span>
+            )}
           </span>
         </button>
         {children}
       </div>
-      {at !== undefined && <span class="live-line" />}
+      {at !== undefined && line}
     </div>
   );
 }
@@ -434,63 +442,60 @@ function MediaCard({ tab, media, acts, press, title, ...common }: Common & { tab
   const length = media.live ? 0 : (media.duration ?? 0);
   const place = held ?? placeOf(media, now);
   const muted = !!tab.muted;
-  const before = can("previous-track") ? <Button glyph="previous" label="Previous" onClick={() => act("previous-track")} /> : can("seek-backward") ? <Button glyph="back" label="Back 10 seconds" onClick={() => act("seek-backward", 10)} /> : null;
-  const after = can("next-track") ? <Button glyph="next" label="Next" onClick={() => act("next-track")} /> : can("seek-forward") ? <Button glyph="ahead" label="Ahead 10 seconds" onClick={() => act("seek-forward", 10)} /> : null;
+  const before = can("previous-track") ? <Button quiet glyph="previous" label="Previous" onClick={() => act("previous-track")} /> : can("seek-backward") ? <Button quiet glyph="back" label="Back 10 seconds" onClick={() => act("seek-backward", 10)} /> : null;
+  const after = can("next-track") ? <Button quiet glyph="next" label="Next" onClick={() => act("next-track")} /> : can("seek-forward") ? <Button quiet glyph="ahead" label="Ahead 10 seconds" onClick={() => act("seek-forward", 10)} /> : null;
   const float = can("exit-picture-in-picture") ? { glyph: "in", label: "Put the video back", action: "exit-picture-in-picture" as const } : can("enter-picture-in-picture") ? { glyph: "out", label: "Pop the video out", action: "enter-picture-in-picture" as const } : null;
   const corner = float && (
     <button class="live-corner" title={float.label} aria-label={float.label} onClick={() => act(float.action)}>
       <Glyph name={float.glyph} />
     </button>
   );
-  const fold = (media.artwork || length > 0 || before || after || float) && (
-    <>
-      {media.artwork ? (
-        <Ledge
-          key={String(!!media.video)}
-          of={tab.url}
-          subject={media.video ? { on: "film", picture: media.artwork } : { on: "song", picture: media.artwork, playing: !!media.playing && !muted }}
-          open={common.open && !common.gone}
-        >
-          {corner}
-        </Ledge>
-      ) : null}
-      <div class="live-scrub">
-        {before}
-        {length > 0 ? (
-          <>
-            <span>{span(place)}</span>
-            <input
-              type="range"
-              aria-label="Position"
-              min={0}
-              max={length}
-              step={1}
-              value={place}
-              disabled={!can("seek-to")}
-              onInput={e => setHeld(Number((e.target as HTMLInputElement).value))}
-              onChange={e => {
-                act("seek-to", Number((e.target as HTMLInputElement).value));
-                // Until the page has said where it is now.
-                setTimeout(() => setHeld(null), 400);
-              }}
-            />
-            <span>{span(length)}</span>
-          </>
-        ) : (
-          <span class="live-now">{media.live ? "Live" : ""}</span>
-        )}
-        {after}
-        {!media.artwork && float && <Button glyph={float.glyph} label={float.label} onClick={() => act(float.action)} />}
-      </div>
-    </>
+  const open = common.open && !common.gone;
+  // What plays is worked from the row, whether the card is folded or open; opened, it has the picture as well.
+  const fold = media.artwork ? (
+    <Ledge key={String(!!media.video)} of={tab.url} subject={media.video ? { on: "film", picture: media.artwork } : { on: "song", picture: media.artwork, playing: !!media.playing && !muted }} open={open}>
+      {corner}
+    </Ledge>
+  ) : float ? (
+    <div class="live-notes">
+      <Word onClick={() => act(float.action)}>{float.label}</Word>
+    </div>
+  ) : null;
+  const line = (
+    <input
+      class="live-line"
+      type="range"
+      aria-label="Position"
+      aria-valuetext={span(place) + " of " + span(length)}
+      min={0}
+      max={length}
+      step={1}
+      value={place}
+      disabled={!can("seek-to")}
+      onInput={e => setHeld(Number((e.target as HTMLInputElement).value))}
+      onChange={e => {
+        act("seek-to", Number((e.target as HTMLInputElement).value));
+        // Until the page has said where it is now.
+        setTimeout(() => setHeld(null), 400);
+      }}
+    />
   );
+  const time = length > 0 && (open || held !== null) ? span(place) + " / " + span(length) : undefined;
   return (
     <Card
       {...common}
       art={<Art picture={media.artwork} tab={tab} />}
       title={media.title || title}
-      sub={muted ? "Muted" : media.live ? ["Live", media.artist].filter(Boolean).join(" · ") : media.video && length ? left((length - place) / (media.rate || 1)) : media.artist || media.album || media.site || hostOf(tab.url)}
+      sub={
+        muted ? "Muted"
+        : media.live ? ["Live", media.artist].filter(Boolean).join(" · ")
+        : held !== null ? undefined
+        : media.video && length && !open ? left((length - place) / (media.rate || 1))
+        : media.artist || media.album || media.site || hostOf(tab.url)
+      }
+      time={time}
       at={length ? place / length : undefined}
+      line={line}
       fold={fold}
     >
       {acts.map(a => (
@@ -498,7 +503,9 @@ function MediaCard({ tab, media, acts, press, title, ...common }: Common & { tab
           {a.name}
         </Word>
       ))}
+      {!acts.length && before}
       {muted ? <Button glyph="sound" label="Unmute" off onClick={() => void aer.command(tab.id, "toggle-mute")} /> : media.playing ? can("pause") && <Button glyph="pause" label="Pause" onClick={() => act("pause")} /> : can("play") && <Button glyph="play" label="Play" onClick={() => act("play")} />}
+      {!acts.length && after}
     </Card>
   );
 }

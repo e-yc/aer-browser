@@ -6,6 +6,7 @@ import { AGENT_MARKS } from "./agent-marks";
 import { AgentPanel, goOnWith, talkNow, type Talk } from "./agent";
 import { brief, drafts, hasPanel, hostOf, Icon, isNews, isWriting, Live, Panel, pullReport, samePage, standOf, useSites } from "./cards";
 import { allowLedges, lightLedges } from "./ledge";
+import { keepPicture, keptPicture, NewTab, sitesOf, type Top } from "./newtab";
 import type { Pull } from "../sites/github";
 import type { Act, Choice, Report } from "../sites/types";
 
@@ -40,8 +41,11 @@ type Tab = {
 type Space = { id: string; name: string; tint: number; icon?: string; custom?: { h: number; c: number }; profile?: boolean; folder?: string };
 type Entry = { url: string; title: string };
 type Hover = { id: string; entries: Entry[]; index: number } | null;
-// The command bar either opens a new tab ("new") or steers the current one ("edit").
-type Bar = { mode: "new" | "edit" | "history" | "windows"; text: string; pick: number } | null;
+// The command bar steers the tab in front ("edit"), or looks through where the person has been, or through the windows of other programs.
+type Bar = { mode: "edit" | "history" | "windows"; text: string; pick: number } | null;
+// What is written in the field of the page a new tab opens on, which of what it offers is picked, and whether that is shown with nothing written.
+type Seek = { text: string; pick: number; open: boolean };
+const NOTHING: Seek = { text: "", pick: 0, open: false };
 type Action = { id: string; title: string; badge: string; enabled: boolean; icon: string };
 type MenuItem = { id?: string; label?: string; separator?: boolean };
 // Where a dragged tab would land: in which group, and before which tab (null for the end).
@@ -60,8 +64,12 @@ type Settings = {
   pullsOpen: boolean;
   pullsSpace?: string; // the one space they show in, if not in all
   calendars: string[]; // private addresses of calendars, in the iCal format
+  greet?: string; // the name a new tab greets by; without one, the name the computer knows the person by
+  picture: boolean; // a picture of the person's own behind a new tab, in place of the one that goes with the space
+  sharp: boolean; // that picture as it is, not out of focus
+  hiddenSites: string[]; // sites that are not shown among those gone to most
 };
-const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, ledges: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [] };
+const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, ledges: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [], picture: false, sharp: false, hiddenSites: [] };
 type Drag = { id: string; label: string; x: number; y: number; width: number; drop: Drop | null };
 // What was under the pointer when the page was right-clicked.
 type PageMenu = { id: string; x: number; y: number; link: string; image: string; selection: string; editable: boolean; canCopy: boolean; canPaste: boolean; scroll: "aer" | "site" | "detected"; host: string; boosted: boolean };
@@ -78,6 +86,7 @@ type Left = {
   agentOpen: boolean;
   settingsOpen: boolean;
   bar: Bar;
+  newTab?: { text: string; from: string | null }; // with a new tab's page in front: what was written there, and the tab Escape goes back to
   glance: Glance | null;
   downloads: Download[];
   closed: Tab[];
@@ -90,7 +99,8 @@ declare const __AER_BUILD__: string;
 declare const __AER_MADE__: number;
 
 declare const aer: {
-  loadTab(id: string, url: string | null): Promise<void>;
+  /** `link` says the page was come to by a link, not asked for by name: such a visit does not count towards the sites gone to most. */
+  loadTab(id: string, url: string | null, link?: boolean): Promise<void>;
   activateTab(id: string | null): Promise<void>;
   closeTab(id: string, keepHistory?: boolean): Promise<void>;
   navigate(id: string, input: string): Promise<void>;
@@ -98,21 +108,28 @@ declare const aer: {
   history(id: string): Promise<{ entries: Entry[]; index: number }>;
   goToIndex(id: string, index: number): Promise<void>;
   freezePage(): Promise<string | null>;
+  /** The same for the page beside it in a split view. */
+  freezeBeside(): Promise<string | null>;
   thawPage(): Promise<void>;
   hidePage(): Promise<void>;
   popupMenu(items: MenuItem[]): Promise<string | null>;
   copyText(text: string): void;
   setPageBounds(bounds: { x: number; y: number; width: number; height: number }): void;
   platform: string;
-  windowControl(action: "minimise" | "maximise" | "close" | "flash"): void;
+  windowControl(action: "minimise" | "maximise" | "fullscreen" | "close" | "flash"): void;
   loadSession(): Promise<Session | null>;
   saveSession(data: unknown): void;
   onTabUpdate(handler: (update: Partial<Tab> & { id: string }) => void): () => void;
   onTabOpened(handler: (opened: { url: string; parentId: string; background: boolean }) => void): () => void;
   onShortcut(handler: (name: string) => void): () => void;
   onShotHover(handler: (id: string) => void): () => void;
-  onTint(handler: (tint: Tint | null) => void): () => void;
   setSidebarMode(mode: "shown" | "compact" | "peek"): void;
+  /** How round the page's corners are, and whether a Mac's three buttons are to be seen. It answers how round the window itself is, or nothing where it cannot do this. */
+  frameWindow(frame: { radius: number; buttons: boolean }): Promise<Frame | null>;
+  /** Floats a drawn note over the page, there in the window, or puts it away. */
+  floatNote(note: ({ picture: string } & Box) | null): void;
+  /** Where the pointer is, also over what moves the window, of which the shell hears nothing by itself. */
+  pointer(): Promise<{ x: number; y: number } | null>;
   setSettings(settings: { search: string; pip: boolean; glance: boolean; block: boolean; little: boolean; side: "left" | "right" }): void;
   setGlance(glance: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null): void;
   onGlance(handler: (link: { url: string; parentId: string }) => void): () => void;
@@ -147,6 +164,10 @@ declare const aer: {
   onTabRemove(handler: (id: string) => void): () => void;
   onTabAgent(handler: (id: string) => void): () => void;
   recentHistory(): Promise<(Entry & { last: number })[]>;
+  /** The sites gone to most, the first the most. Nothing from an engine that keeps no count. */
+  topSites(): Promise<Top[] | null>;
+  /** The name the computer knows its person by. */
+  userName(): Promise<string | null>;
   clearHistory(): void;
   arcAvailable(): Promise<boolean>;
   readArc(): Promise<{ spaces: string[]; folders: { name: string; space: number; parent: number }[]; tabs: { kind: Kind; space: number; folder: number; url: string; title: string }[] } | null>;
@@ -197,48 +218,8 @@ const whatWasLeft = () =>
     ask();
   });
 
-// A strip of the page along each of its four edges, as small RGBA pictures.
-type Strip = { w: number; h: number; data: Uint8Array };
-type Tint = { w: number; h: number; top: Strip; right: Strip; bottom: Strip; left: Strip };
-
-const TINT_FADE_MS = 320;
-const GLASS_SCALE = 0.25; // the rim is drawn at quarter size and scaled up, which is what softens it
-
-// Draw each edge of the page mirrored outward into the rim, as thick glass
-// would show it: what is at the very edge stays at the edge, and what lies
-// further in appears further out.
-function paintGlass(canvas: HTMLCanvasElement, tint: Tint) {
-  const W = canvas.offsetWidth;
-  const H = canvas.offsetHeight;
-  const width = Math.ceil(W * GLASS_SCALE);
-  const height = Math.ceil(H * GLASS_SCALE);
-  if (canvas.width !== width) canvas.width = width;
-  if (canvas.height !== height) canvas.height = height;
-  const ctx = canvas.getContext("2d")!;
-  // The frame is thin on three sides and as tall as the top bar on the fourth.
-  const edge = Math.max(1, (W - tint.w) / 2);
-  const rim = edge + 2;
-  const cap = Math.max(edge, H - tint.h - edge) + 2;
-  const picture = (strip: Strip) => {
-    const c = new OffscreenCanvas(strip.w, strip.h);
-    c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(strip.data), strip.w, strip.h), 0, 0);
-    return c;
-  };
-  const draw = (strip: Strip, move: [number, number], flip: [number, number], box: [number, number, number, number]) => {
-    ctx.setTransform(GLASS_SCALE, 0, 0, GLASS_SCALE, 0, 0);
-    ctx.translate(...move);
-    ctx.scale(...flip);
-    ctx.drawImage(picture(strip), ...box);
-  };
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  ctx.imageSmoothingQuality = "high";
-  draw(tint.left, [rim, 0], [-1, 1], [0, 0, rim, H]);
-  draw(tint.right, [W - rim, 0], [-1, 1], [-rim, 0, rim, H]);
-  draw(tint.top, [0, cap], [1, -1], [0, 0, W, cap]);
-  draw(tint.bottom, [0, H - rim], [1, -1], [0, -rim, W, rim]);
-}
-
+// How wide the margin around the page is with the sidebar put away.
+const RIM = 6;
 const HOVER_DELAY_MS = 450;
 const MAX_HISTORY_ROWS = 8;
 const MAX_BAR_ROWS = 6;
@@ -270,6 +251,18 @@ const newId = () => Math.random().toString(36).slice(2, 10);
 const LONG_RUN_MS = 6000;
 const isWork = (tab: Tab) => tab.url.startsWith("aer://terminal") || tab.url.startsWith("aer://window");
 const labelOf = (tab: Tab) => tab.name || tab.title || hostOf(tab.url) || "New tab";
+/** Where on its site a page is, to be read: without a search or a mark, and with letters as letters. */
+function pathOf(url: string) {
+  if (!/^https?:/.test(url)) return "";
+  const path = new URL(url).pathname.replace(/\/$/, "");
+  try {
+    const plain = decodeURI(path);
+    // What cannot be seen, or turns the line around, stays as it is written.
+    return /[\p{C}\p{Z}]/u.test(plain) ? path : plain;
+  } catch {
+    return path;
+  }
+}
 // A pinned tab that has wandered off the address it was pinned at.
 const strayed = (tab: Tab) => tab.kind !== "tab" && !!tab.home && !!tab.url && tab.url.split("#")[0] !== tab.home.split("#")[0];
 
@@ -302,6 +295,52 @@ function LetterMark({ tab }: { tab: Tab }) {
   );
 }
 
+/** How round the window is, and whether the engine can float a note over the page. */
+type Frame = { corner: number; floats?: boolean };
+type Box = { x: number; y: number; width: number; height: number };
+
+/** A few words on a slip of the window's own paper, for the engine to float over the page: at the top of it, in the middle. */
+async function slipOf(text: string, over: DOMRect): Promise<{ picture: string } & Box> {
+  const font = '13px "Instrument Sans"', edge = 18, tall = 32, inset = 15;
+  await document.fonts.load(font);
+  const { color, backgroundColor } = getComputedStyle(document.querySelector(".window")!);
+  const canvas = document.createElement("canvas"), pen = canvas.getContext("2d")!, scale = devicePixelRatio;
+  pen.font = font;
+  const wide = Math.ceil(Math.min(over.width - 2 * edge, pen.measureText(text).width + 2 * inset));
+  const width = wide + 2 * edge, height = tall + 2 * edge;
+  Object.assign(canvas, { width: width * scale, height: height * scale });
+  pen.scale(scale, scale);
+  const slip = new Path2D();
+  slip.roundRect(edge, edge, wide, tall, 11);
+  // Raised as a favourite is, and lit from the same side.
+  pen.fillStyle = backgroundColor;
+  for (const [x, y, blur, dark] of [[1, 1.5, 2, 0.16], [4, 6, 14, 0.24]]) {
+    Object.assign(pen, { shadowColor: `rgb(12 15 17 / ${dark})`, shadowOffsetX: x * scale, shadowOffsetY: y * scale, shadowBlur: blur * scale });
+    pen.fill(slip);
+  }
+  pen.shadowColor = "transparent";
+  Object.assign(pen, { font, strokeStyle: color, globalAlpha: 0.14, lineWidth: 1 });
+  pen.stroke(slip);
+  pen.globalAlpha = 1;
+  pen.fill(slip);
+  Object.assign(pen, { fillStyle: color, textAlign: "center", textBaseline: "middle" });
+  pen.fillText(text, width / 2, height / 2 + 0.5, wide - 2 * inset);
+  return { picture: canvas.toDataURL(), x: Math.round(over.x + (over.width - width) / 2), y: Math.round(over.y + 14 - edge), width, height };
+}
+
+// Whether the window fills the screen. A Mac puts its three buttons away there by itself.
+function useWholeScreen() {
+  const [whole, setWhole] = useState(false);
+  useEffect(() => {
+    const media = matchMedia("(display-mode: fullscreen)");
+    const tell = () => setWhole(media.matches);
+    tell();
+    media.addEventListener("change", tell);
+    return () => media.removeEventListener("change", tell);
+  }, []);
+  return whole;
+}
+
 function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [spaces, setSpaces] = useState<Space[]>([{ id: "home", name: "Home", tint: 0 }]);
@@ -313,7 +352,12 @@ function App() {
   const lastFav = useRef("");
   const favFrom = useRef(0); // how tall the panel was before it was this one's
   const [bar, setBar] = useState<Bar>(null);
+  // With no tab in front, the page in its place is the one a new tab opens on. It has a field to say where to go.
+  const blank = ready && !activeId;
+  const [seek, setSeek] = useState<Seek>(NOTHING);
+  const seekRef = useRef<HTMLInputElement>(null);
   const [still, setStill] = useState<string | null>(null);
+  const [stillBeside, setStillBeside] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState(true);
   // With the sidebar hidden, touching the left edge slides it out over the page.
   const [peek, setPeek] = useState(false);
@@ -336,14 +380,24 @@ function App() {
   const stillTurn = useRef(0);
   async function freeze(replace: boolean) {
     const turn = ++stillTurn.current;
-    const image = await aer.freezePage();
-    if (image) {
+    // With no tab in front there is no page to take a picture of: what is there is the shell's own drawing.
+    if (!state.current.activeId) {
+      setStill(null);
+      setStillBeside(null);
+      return;
+    }
+    const images = await Promise.all([aer.freezePage(), state.current.split ? aer.freezeBeside() : null]);
+    for (const image of images) {
+      if (!image) continue;
       const probe = new Image();
       probe.src = image;
       await probe.decode().catch(() => {});
     }
     if (stillTurn.current !== turn) return;
-    if (image || replace) setStill(image);
+    if (images[0] || replace) {
+      setStill(images[0]);
+      setStillBeside(images[1]);
+    }
     // Two frames, so the picture is on screen; but never wait long on a window that is not painting.
     await Promise.race([new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))), new Promise(done => setTimeout(done, 120))]);
     if (stillTurn.current === turn) await aer.hidePage();
@@ -352,13 +406,37 @@ function App() {
   // Coming back, the picture stays up for a moment after the live page returns.
   function thaw() {
     const turn = ++stillTurn.current;
-    aer.thawPage();
-    setTimeout(() => stillTurn.current === turn && setStill(null), 120);
+    // Nor is there one to bring back. The browser has a blank page of its own then, which is not to be seen.
+    if (state.current.activeId) aer.thawPage();
+    setTimeout(() => {
+      if (stillTurn.current !== turn) return;
+      setStill(null);
+      setStillBeside(null);
+    }, 120);
   }
 
   function endPeek() {
     if (!menuHeld.current) setPeek(false);
   }
+  // The agent's panel may stand between the page and the side the sidebar comes from.
+  const agentThere = useRef(false);
+  // The head of a sidebar over the page moves the window, and a Mac's three buttons lie there. Both are
+  // the window's own affair, so the pointer is said to have left when it has only come to them. For as
+  // long as nothing more is heard of it, the engine is asked where it is.
+  const unheard = useRef(0);
+  function leaveSidebar(x: number, y: number) {
+    const over = (x: number, y: number) => {
+      const r = asideRef.current!.getBoundingClientRect();
+      return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    };
+    clearInterval(unheard.current);
+    if (!over(x, y)) return endPeek();
+    unheard.current = window.setInterval(async () => {
+      const at = await aer.pointer();
+      if (at && !over(at.x, at.y)) endPeek();
+    }, 200);
+  }
+  useEffect(() => () => clearInterval(unheard.current), [peek]);
 
   // The right-click menu is Aer's own, drawn in the sidebar where it was asked for.
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; pick: number; anywhere?: boolean; done: (id: string | null) => void } | null>(null);
@@ -435,13 +513,13 @@ function App() {
     pointer.current = { x: r.x + at.x, y: r.y + at.y };
     const choice = await heldMenu(items, true);
     thaw();
-    if (choice === "open-link") addTab(at.link, { afterId: tab.id, background: true });
+    if (choice === "open-link") addTab(at.link, { afterId: tab.id, background: true, link: true });
     if (choice === "split-link") {
-      const made = addTab(at.link, { afterId: tab.id, background: true });
+      const made = addTab(at.link, { afterId: tab.id, background: true, link: true });
       setSplit([tab.id, made]);
     }
     if (choice === "copy-link") aer.copyText(at.link);
-    if (choice === "open-image") addTab(at.image, { afterId: tab.id, background: true });
+    if (choice === "open-image") addTab(at.image, { afterId: tab.id, background: true, link: true });
     if (choice === "copy-image-link") aer.copyText(at.image);
     if (choice === "search") addTab("", { input: at.selection });
     if (choice === "ask") askAgent("About this, from the page: “" + at.selection.slice(0, 4000) + "” ", false);
@@ -587,15 +665,16 @@ function App() {
   }, []);
   // Find belongs to the tab it was opened on.
   useEffect(() => setFind(null), [activeId]);
-  // What the command bar can offer from the pages visited before.
+  // What the command bar, or a new tab's field, can offer from the pages visited before.
+  const sought = (bar ? bar.text : blank ? seek.text : "").trim();
   useEffect(() => {
     let current = true;
-    if (bar?.text.trim()) aer.searchHistory(bar.text).then(found => current && setSuggest(found));
+    if (sought) aer.searchHistory(sought).then(found => current && setSuggest(found));
     else setSuggest([]);
     return () => {
       current = false;
     };
-  }, [bar?.text]);
+  }, [sought]);
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragging = useRef(false);
 
@@ -693,8 +772,6 @@ function App() {
     window.addEventListener("pointercancel", end);
   }
   const pageRef = useRef<HTMLDivElement>(null);
-  const tintA = useRef<HTMLDivElement>(null);
-  const tintB = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLInputElement>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
   const closed = useRef<Tab[]>([]);
@@ -767,7 +844,7 @@ function App() {
     // A terminal that is coming back opens in the folder it had.
     if ("url" in tab && /^aer:\/\/(terminal|diff)/.test(tab.url)) aer.setTerminal(id, { cwd: tab.cwd, base: tab.base });
   };
-  const loadTab = (id: string, url: string | null) => (tellProfile(id), aer.loadTab(id, url));
+  const loadTab = (id: string, url: string | null, link = false) => (tellProfile(id), aer.loadTab(id, url, link));
   const navigate = (id: string, input: string) => (tellProfile(id), aer.navigate(id, input));
   const goToIndex = (id: string, index: number) => (tellProfile(id), aer.goToIndex(id, index));
 
@@ -850,6 +927,13 @@ function App() {
     if (peekFrozen.current) setPeek(false);
   }
 
+  // Which tab is in front is known at once, also to what asks before the window is drawn again: two
+  // things may happen in one moment, a page opening a tab and the person asking for a new one.
+  function bring(id: string | null) {
+    state.current.activeId = id;
+    setActiveId(id);
+  }
+
   function activate(id: string | null) {
     const tab = id ? state.current.tabs.find(t => t.id === id) : null;
     if (tab) clearTheWay();
@@ -860,11 +944,11 @@ function App() {
     }
     if (tab) patch(tab.id, { seen: Date.now(), wants: false });
     if (tab) lastActive.current[state.current.spaceId] = tab.id;
-    setActiveId(tab ? tab.id : null);
+    bring(tab ? tab.id : null);
     aer.activateTab(tab ? tab.id : null);
   }
 
-  function addTab(url: string, opts: { afterId?: string; background?: boolean; input?: string; term?: { cwd?: string; run?: string; base?: string }; name?: string; task?: Tab["task"]; agent?: string } = {}) {
+  function addTab(url: string, opts: { afterId?: string; background?: boolean; input?: string; term?: { cwd?: string; run?: string; base?: string }; name?: string; task?: Tab["task"]; agent?: string; link?: boolean } = {}) {
     const tab: Tab = { id: newId(), kind: "tab", spaceId: state.current.spaceId, url, title: opts.input ?? "", loaded: true, seen: Date.now(), cwd: opts.term?.cwd, base: opts.term?.base, name: opts.name, task: opts.task, agent: opts.agent };
     if (opts.term) aer.setTerminal(tab.id, opts.term);
     setTabs(list => {
@@ -872,11 +956,11 @@ function App() {
       return [...list.slice(0, at), tab, ...list.slice(at)];
     });
     if (opts.input) navigate(tab.id, opts.input);
-    else loadTab(tab.id, url);
+    else loadTab(tab.id, url, opts.link);
     if (!opts.background) {
       clearTheWay();
       lastActive.current[tab.spaceId] = tab.id;
-      setActiveId(tab.id);
+      bring(tab.id);
       aer.activateTab(tab.id);
     }
     return tab.id;
@@ -975,10 +1059,25 @@ function App() {
     setAgentHand({ text, send, n: Date.now() });
   };
   const set = (change: Partial<Settings>) => setSettings(now => ({ ...now, ...change }));
-  // Put away, the sidebar is the same in every layout: the bar on top, and a list that peeks out from the side.
+  // Put away, the sidebar is the same in every layout: a list that comes out from the side. The bar
+  // stays on top, unless the address lives in the sidebar: then it is gone as well.
   const strip = settings.tabs === "top" && sidebar;
   const sideRight = settings.side === "right" && !strip;
-  const barSide = settings.address === "sidebar" && sidebar && !strip;
+  agentThere.current = sideRight && agentOpen;
+  const peeking = peek && !sidebar;
+  const inSidebar = settings.address === "sidebar" && settings.tabs !== "top";
+  // Once the engine has said how the window is made. One that never does cannot
+  // put a Mac's three buttons away either, and those need the bar.
+  const [frame, setFrame] = useState<Frame | null>(null);
+  const bare = inSidebar && !sidebar && !!frame;
+  const barSide = inSidebar && (sidebar || bare);
+  // The page's corners turn about the same points as the window's, so the margin is as wide there as along the sides.
+  const whole = useWholeScreen();
+  const round = sidebar ? 12 : Math.max(3, (whole ? 0 : (frame?.corner ?? 0)) - RIM);
+  // The three stand at the top left. The way there from a sidebar that comes in on the right leads
+  // over the page, which sends it away, so that one has three of its own.
+  const buttons = !bare || (peeking && !sideRight) || whole;
+  useEffect(() => void aer.frameWindow({ radius: round, buttons }).then(said => said && setFrame(was => (was?.corner === said.corner ? was : said))), [round, buttons]);
   useEffect(() => {
     if (ready) aer.setSettings({ search: settings.search, pip: settings.pip, glance: settings.glance, block: settings.block, little: settings.little, side: settings.side });
   }, [settings.search, settings.pip, settings.glance, settings.block, settings.little, settings.side, ready]);
@@ -1001,8 +1100,6 @@ function App() {
     if (ready) aer.setSites({ cards: settings.cards, quietSites: settings.quietSites, pulls: settings.pulls, calendars: settings.calendars });
   }, [settings.cards, settings.quietSites, settings.pulls, settings.calendars, ready]);
   useEffect(() => allowLedges(settings.ledges), [settings.ledges]);
-  // A change of layout can move the page without resizing it, which nothing else would report.
-  useEffect(() => sendLayout(), [strip, sideRight, barSide]);
   // Settings are a card over the middle of the window, and across the top a
   // menu or a picker has no sidebar to stay within, so the page is a still
   // picture for as long as one is open.
@@ -1053,7 +1150,7 @@ function App() {
     const parent = state.current.tabs.find(t => t.id === glance.parentId);
     const home = state.current.spaces.find(s => s.id === parent?.spaceId);
     aer.setProfile(glance.id, parent && parent.kind !== "fav" && home?.profile ? "persist:space-" + home.id : "");
-    aer.loadTab(glance.id, glance.url).then(placeGlance);
+    aer.loadTab(glance.id, glance.url, true).then(placeGlance);
     window.addEventListener("resize", placeGlance);
     return () => window.removeEventListener("resize", placeGlance);
   }, [glance]);
@@ -1184,7 +1281,7 @@ function App() {
     clearTheWay();
     patch(id, { loaded: true, seen: Date.now(), wants: false });
     lastActive.current[state.current.spaceId] = id;
-    setActiveId(id);
+    bring(id);
     aer.activateTab(id);
   }
   function goTo(id: string) {
@@ -1523,16 +1620,166 @@ function App() {
   // Command bar
 
   const [openWindows, setOpenWindows] = useState<{ hwnd: string; title: string }[]>([]);
-  async function openBar(mode: "new" | "edit" | "history" | "windows") {
+  async function openBar(mode: "edit" | "history" | "windows") {
+    const current = state.current.tabs.find(t => t.id === state.current.activeId);
+    // With no tab in front there is none to steer: where to go is asked on the page that is there.
+    if (mode === "edit" && !current) return newTab();
     if (mode === "windows") aer.listWindows().then(setOpenWindows);
     if (glanceRef.current) closeGlance(false);
     if (mode === "history") aer.recentHistory().then(setRecent);
     if (state.current.bar) return;
-    const current = state.current.tabs.find(t => t.id === state.current.activeId);
-    const next: Bar = { mode: mode === "history" || mode === "windows" ? mode : mode === "edit" && current ? "edit" : "new", text: mode === "edit" && current ? current.url : "", pick: 0 };
+    const next: Bar = { mode, text: mode === "edit" && current ? current.url : "", pick: 0 };
     state.current.bar = next;
     setBar(next);
     await freeze(!peekFrozen.current);
+  }
+
+  // A new tab. No tab is in front then, and the page in its place has the
+  // time, a word for the person, the sites they go to most, and a field to say
+  // where to go. Nothing joins the list of tabs until that is said, so a new
+  // tab that was not wanted after all leaves nothing behind.
+  const cameFrom = useRef<string | null>(null); // the tab that was in front before, which Escape goes back to
+  function newTab(text = "") {
+    clearTheWay();
+    if (state.current.activeId) {
+      cameFrom.current = state.current.activeId;
+      activate(null);
+    }
+    setSeek({ ...NOTHING, text });
+    // The page that had the keyboard is out of sight, and the first letters are typed right after the shortcut.
+    aer.keyboard(true);
+    seekRef.current?.focus();
+    requestAnimationFrame(() => {
+      seekRef.current?.focus();
+      seekRef.current?.setSelectionRange(text.length, text.length);
+    });
+  }
+  function leaveNewTab() {
+    const before = state.current.tabs.find(t => t.id === cameFrom.current);
+    if (before && !state.current.activeId) goTo(before.id);
+  }
+  // What is asked of the agent from there is asked beside the page the person came from, which the agent is shown.
+  function askFromNewTab(text: string) {
+    leaveNewTab();
+    askAgent(text, true);
+  }
+  useEffect(() => {
+    // What was begun there is not kept for the next time.
+    if (!blank) return setSeek(NOTHING);
+    // It comes up by itself as well, when the last tab closes. Whoever is writing elsewhere in the window goes on writing there.
+    if (document.activeElement?.matches("input, textarea")) return;
+    aer.keyboard(true);
+    seekRef.current?.focus();
+  }, [blank]);
+  // What opens over that page takes the keyboard, and gives it back to the field when it goes.
+  useEffect(() => {
+    if (!blank || menu || bar || settingsOpen || picking || boost) return;
+    if (!document.activeElement || document.activeElement === document.body) seekRef.current?.focus();
+  }, [blank, !!menu, !!bar, settingsOpen, picking, !!boost]);
+  function seekKey(event: KeyboardEvent) {
+    const offered = seek.open || seek.text.trim() ? barRows(seek.text, "new") : [];
+    if (event.key === "Escape" && (seek.text || seek.open)) {
+      // What was begun goes first, and the page itself at the next.
+      event.preventDefault();
+      setSeek(NOTHING);
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      // With nothing written, the arrows bring out what the field can do without a word.
+      if (!offered.length) return setSeek({ ...seek, open: true, pick: 0 });
+      setSeek({ ...seek, pick: (seek.pick + (event.key === "ArrowDown" ? 1 : -1) + offered.length) % offered.length });
+    }
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const text = seek.text.trim();
+    if ((event.ctrlKey || event.metaKey) && text) {
+      setSeek(NOTHING);
+      return askFromNewTab(text);
+    }
+    const row = offered[seek.pick];
+    if (!row) return;
+    setSeek(NOTHING);
+    row.run();
+  }
+
+  // The sites gone to most, for that page. They are asked for each time it comes up.
+  const [tops, setTops] = useState<Top[]>([]);
+  useEffect(() => {
+    if (!blank) return;
+    let wanted = true;
+    // A browser from before it kept count is asked where it has been of late.
+    void aer.topSites().then(async sites => wanted && setTops(sites ?? sitesOf(await aer.recentHistory())));
+    return () => void (wanted = false);
+  }, [blank]);
+  async function siteMenu(site: Top) {
+    const host = hostOf(site.url);
+    const choice = await heldMenu([{ id: "open", label: "Open in a new tab" }, { id: "behind", label: "Open behind this page" }, { id: "copy", label: "Copy link address" }, { separator: true }, { id: "hide", label: "Leave " + host + " out" }], true);
+    if (choice === "open") addTab(site.url);
+    if (choice === "behind") addTab(site.url, { background: true });
+    if (choice === "copy") aer.copyText(site.url);
+    if (choice === "hide") {
+      set({ hiddenSites: [...new Set([...settingsRef.current.hiddenSites, host])] });
+      say(host + " is left out. The cog in the page's corner brings it back");
+    }
+  }
+
+  // Whom the page greets: by the name they gave, or else by the one the computer knows them by.
+  const [known, setKnown] = useState("");
+  useEffect(() => {
+    // The host program is the one that knows, and it may be a moment in coming: until it is there, nothing is answered.
+    let asked = 0, timer = 0;
+    const ask = () =>
+      void aer.userName().then(name => {
+        if (name === null && ++asked < 30) timer = window.setTimeout(ask, 400);
+        else setKnown(name ?? "");
+      });
+    ask();
+    return () => clearTimeout(timer);
+  }, []);
+
+  // A picture of the person's own may lie behind it, in place of the one that goes with the space.
+  const [backdrop, setBackdrop] = useState<{ url: string; dark: boolean } | null>(null);
+  const pictureRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let wanted = true;
+    if (settings.picture) void keptPicture().then(kept => wanted && setBackdrop(now => now ?? kept));
+    else setBackdrop(null);
+    return () => void (wanted = false);
+  }, [settings.picture]);
+  async function takePicture(file: Blob) {
+    try {
+      setBackdrop(await keepPicture(file));
+      set({ picture: true });
+    } catch {
+      say("That picture could not be read");
+    }
+  }
+  /** The one that was kept comes back; with none, the person is asked for one. */
+  async function wantPicture(another = false) {
+    if (!another && (await keptPicture())) return set({ picture: true });
+    const field = pictureRef.current;
+    if (!field) return;
+    // A browser from before this page has no window to choose a file in, and says no at once. A person is never that quick.
+    const asked = performance.now();
+    field.addEventListener("cancel", () => performance.now() - asked < 400 && say("Drop a picture on the page to have it there"), { once: true });
+    field.click();
+  }
+  /** What can be changed about the page: by a right click on it, where the click was, or by its cog, where that is. */
+  async function blankMenu(at?: { x: number; y: number }) {
+    const { hiddenSites: hidden, picture: own, sharp } = settingsRef.current;
+    const items = [
+      { id: "picture", label: own ? "Choose another picture" : "Use a picture of your own" },
+      ...(own ? [{ id: "focus", label: sharp ? "Show it out of focus" : "Show it sharp" }, { id: "place", label: "Back to the picture of the day" }] : []),
+      ...(hidden.length ? [{ separator: true }, { id: "sites", label: hidden.length === 1 ? "Show " + hidden[0] + " again" : "Show all " + hidden.length + " sites left out" }] : []),
+    ];
+    // The cog stands in a corner, and its menu opens up and inwards from it.
+    if (at) pointer.current = { x: at.x - 190, y: at.y - 10 - 30 * items.length };
+    const choice = await heldMenu(items, true);
+    if (choice === "picture") void wantPicture(own);
+    if (choice === "focus") set({ sharp: !sharp });
+    // The person's own is kept, to be had again without choosing it anew.
+    if (choice === "place") set({ picture: false });
+    if (choice === "sites") set({ hiddenSites: [] });
   }
   // It has the keyboard as soon as it is there, as the first letters are typed right after the shortcut.
   useLayoutEffect(() => {
@@ -1572,6 +1819,7 @@ function App() {
           run: () => {
             aer.clearHistory();
             setRecent([]);
+            setTops([]);
             // These tell where the person has been as well.
             setFloating([]);
             aer.setFloating([]);
@@ -1595,7 +1843,7 @@ function App() {
       });
     }
     // Several words read as a request as much as a search.
-    if (mode !== "edit" && query.includes(" ")) rows.push({ label: "Ask the agent", hint: MOD + "Enter", run: () => askAgent(text.trim(), true) });
+    if (mode !== "edit" && query.includes(" ")) rows.push({ label: "Ask the agent", hint: MOD + "Enter", run: () => askFromNewTab(text.trim()) });
     if (mode === "new" && (!query || "new note".includes(query))) {
       rows.push({ label: "New note", hint: "Write something down", run: () => void addTab("aer://note/#" + newId()) });
     }
@@ -1612,7 +1860,7 @@ function App() {
         rows.push(
           name
             ? { label: "Start task: " + name, hint: "Its own branch, with " + (agents[0]?.name ?? "a terminal"), run: () => void startTask(here, name) }
-            : { label: "New task", hint: "Type task, then what it is", run: () => setTimeout(() => openBar("new").then(() => setBar({ mode: "new", text: "task ", pick: 0 })), 60) },
+            : { label: "New task", hint: "Type task, then what it is", run: () => setTimeout(() => newTab("task "), 60) },
         );
       }
       // One row for each coding agent installed on this machine.
@@ -1765,7 +2013,7 @@ function App() {
     bringForward(id);
   }
 
-  // Start-up: go on from the shell whose place this one takes, or restore the last session, or open the command bar on an empty window.
+  // Start-up: go on from the shell whose place this one takes, or restore the last session. With no tab to bring to the front, the window opens on a new tab's page.
   useEffect(() => {
     const start = async () => {
       const left = aer.ownActions ? await whatWasLeft() : null;
@@ -1800,8 +2048,14 @@ function App() {
       setSpaceId(sid);
       setTabs(restored);
       const wanted = restored.find(t => t.id === session?.activeId && (t.kind === "fav" || t.spaceId === sid));
-      if (wanted) activate(wanted.id);
-      else if (!restored.length) openBar("new");
+      // What was being written for a new tab goes on being written. A shell from before there was such a page had it in its command bar.
+      const begun = left?.newTab ?? ((left?.bar?.mode as string) === "new" ? { text: left!.bar!.text, from: wanted?.id ?? null } : undefined);
+      if (wanted && !begun) activate(wanted.id);
+      else if (begun) {
+        cameFrom.current = restored.some(t => t.id === begun.from) ? begun.from : null;
+        activate(null);
+        setSeek({ ...NOTHING, text: begun.text });
+      }
       if (left) {
         setSidebar(left.sidebar);
         goOnWith(left.talk ?? null);
@@ -1813,7 +2067,7 @@ function App() {
         setDownloads(list => [...list, ...left.downloads.filter(d => !list.some(l => l.id === d.id))]);
         closed.current = left.closed;
         if (left.glance) void showGlance(left.glance);
-        if (left.bar) {
+        if (left.bar && (left.bar.mode as string) !== "new") {
           void openBar(left.bar.mode).then(() => barRef.current?.focus());
           setBar(left.bar);
         }
@@ -1823,12 +2077,12 @@ function App() {
     void start();
     const off = [
       aer.onTabUpdate(update => setTabs(list => list.map(t => (t.id === update.id ? { ...t, ...update, title: update.title || t.title, favicon: update.favicon || t.favicon, url: update.url || t.url } : t)))),
-      aer.onTabOpened(opened => addTab(opened.url, { afterId: opened.parentId, background: opened.background })),
+      aer.onTabOpened(opened => addTab(opened.url, { afterId: opened.parentId, background: opened.background, link: true })),
       aer.onShotHover(id => showHistory(id)),
       aer.onShortcut(name => {
         const id = state.current.activeId;
         const current = state.current.tabs.find(t => t.id === id);
-        if (name === "new-tab") openBar("new");
+        if (name === "new-tab") newTab();
         if (name === "history") openBar("history");
         if (name === "agent") setAgentOpen(open => !open);
         if (name === "settings") openSettings();
@@ -1843,7 +2097,8 @@ function App() {
           });
         }
         if (name === "focus-address") openBar("edit");
-        if (name === "close-tab" && id) closeTab(id);
+        // A new tab that was not wanted is closed by going back to where the person was.
+        if (name === "close-tab") id ? closeTab(id) : leaveNewTab();
         if (name === "next-tab") step(1);
         if (name === "previous-tab") step(-1);
         if (name === "toggle-sidebar") setSidebar(shown => !shown);
@@ -1863,48 +2118,8 @@ function App() {
     return () => off.forEach(stop => stop());
   }, []);
 
-  // The glass takes its colour from the page. Two stacked layers: each new
-  // sample is painted once into the hidden one, then the two swap by opacity,
-  // so a change costs one paint and the fade runs on the compositor.
-  useEffect(() => {
-    const layers = [tintA.current!, tintB.current!];
-    let front = 0;
-    let pending: Tint | null | undefined;
-    let timer = 0;
-    let last = 0;
-    const apply = () => {
-      timer = 0;
-      last = performance.now();
-      const tint = pending;
-      pending = undefined;
-      if (tint === undefined) return;
-      const frame = layers[0].closest(".window")!;
-      if (tint === null) {
-        layers.forEach(layer => layer.classList.remove("on"));
-        frame.classList.remove("on-dark");
-        return;
-      }
-      // The top bar's controls sit on the glass, so they turn light when the
-      // page behind them is dark.
-      const px = tint.top.data;
-      let light = 0;
-      for (let i = 0; i < px.length; i += 4) light += 0.3 * px[i] + 0.59 * px[i + 1] + 0.11 * px[i + 2];
-      frame.classList.toggle("on-dark", light / (px.length / 4) < 120);
-      const next = layers[1 - front];
-      paintGlass(next.firstElementChild as HTMLCanvasElement, tint);
-      next.classList.add("on");
-      layers[front].classList.remove("on");
-      front = 1 - front;
-    };
-    return aer.onTint(tint => {
-      pending = tint;
-      if (!timer) timer = window.setTimeout(apply, Math.max(0, TINT_FADE_MS - (performance.now() - last)));
-    });
-  }, []);
-
   // Keep the engine told of the sidebar's state, and of where the page now sits.
   useEffect(() => {
-    const peeking = peek && !sidebar;
     if (sidebar && peek) setPeek(false);
     if (!peeking && peekFrozen.current) {
       peekFrozen.current = false;
@@ -1915,7 +2130,7 @@ function App() {
     aer.setPageBounds({ x: r.x, y: r.y, width: r.width, height: r.height });
   }, [sidebar, peek]);
   useEffect(() => {
-    const off = [aer.onPageEntered(() => setPeek(false)), aer.onEdgeTouched(() => startPeek()), aer.onPageMenu(at => pageMenu(at))];
+    const off = [aer.onPageEntered(() => setPeek(false)), aer.onEdgeTouched(() => !agentThere.current && startPeek()), aer.onPageMenu(at => pageMenu(at))];
     return () => off.forEach(stop => stop());
   }, []);
 
@@ -1934,7 +2149,7 @@ function App() {
 
   const session: Session = { tabs, activeId, spaces, spaceId, theme, split, folders, archived, settings, pullsSeen, floating };
   const leaving = useRef<Left | null>(null);
-  leaving.current = ready ? { session, sidebar, agentOpen, settingsOpen, bar, glance, downloads, closed: closed.current } : null;
+  leaving.current = ready ? { session, sidebar, agentOpen, settingsOpen, bar, newTab: blank ? { text: seek.text, from: cameFrom.current } : undefined, glance, downloads, closed: closed.current } : null;
   useEffect(
     () =>
       aer.onLeave(take => {
@@ -2100,6 +2315,41 @@ function App() {
   const spaceFolders = folders.filter(f => f.spaceId === spaceId);
   const loose = pins.filter(t => !t.folder || !spaceFolders.some(f => f.id === t.folder));
   const rows = bar ? barRows(bar.text, bar.mode) : [];
+  // What a new tab's field offers: once something is written, or when the arrows ask for it.
+  const offers = blank && (seek.open || seek.text.trim()) ? barRows(seek.text, "new") : [];
+  const seekEl = (
+    <div class={"newtab-field" + (offers.length ? " offering" : "")} role="search">
+      <input
+        ref={seekRef}
+        value={seek.text}
+        spellcheck={false}
+        aria-label="Search, address or tab"
+        placeholder="Search or enter address"
+        onInput={e => setSeek({ text: (e.target as HTMLInputElement).value, pick: 0, open: false })}
+        onKeyDown={seekKey}
+      />
+      {offers.length > 0 && (
+        <div class="newtab-rows">
+          <div class="bar-rows">
+            {offers.map((item, index) => (
+              <button
+                key={index}
+                class={"bar-row" + (index === seek.pick ? " picked" : "")}
+                onMouseEnter={() => seek.pick !== index && setSeek({ ...seek, pick: index })}
+                onClick={() => {
+                  setSeek(NOTHING);
+                  item.run();
+                }}
+              >
+                <span class="bar-label">{item.label}</span>
+                <span class="bar-hint">{item.hint}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   // One slim bar across the top of the window: page controls on the left, the
   // address in the middle, window buttons on the right.
@@ -2119,8 +2369,8 @@ function App() {
       </button>
     </div>
   );
-  // Whatever the bar has to say: a question, find in page, a note, or else the address.
-  const addressEl = glance && !asks.length ? (
+  // What Aer has to say, in the address's place: a question, find in page, or a note.
+  const wordEl = glance && !asks.length ? (
       <div class="ask" role="group" aria-label="Peek">
         <span class="ask-text">Peek · {hostOf(glance.url)}</span>
         <button onClick={() => closeGlance(true)}>Open as tab</button>
@@ -2171,16 +2421,23 @@ function App() {
           <Icon d="M3 3l6 6M9 3l-6 6" />
         </button>
       </div>
-    ) : note ? (
-      <div class="address note">{note}</div>
-    ) : (
-      <button class={"address" + (active?.loading ? " loading" : "")} title={active?.url || undefined} onClick={() => openBar(active ? "edit" : "new")}>
-        {/* Keyed by what it says, so a new address fades in instead of snapping. */}
-        <span key={active?.url ? hostOf(active.url) || active.url : ""} class="address-text">
-          {active?.url ? hostOf(active.url) || active.url : "Search or enter address"}
+    ) : null;
+  const noteEl = note && <div class="address note">{note}</div>;
+  // A new tab's page has no address. It has a name, and the field to write one in is on the page itself.
+  const host = active?.url ? hostOf(active.url) || active.url : blank ? "New tab" : "";
+  const addressEl = (
+    <button class={"address" + (active?.loading ? " loading" : "") + (host ? "" : " empty")} title={active?.url || undefined} onClick={() => openBar("edit")}>
+      {/* Keyed by what it says, so a new address fades in instead of snapping. */}
+      <span key={host} class="address-text">
+        {/* Where a name is too long it loses its beginning: whose site it is stands at its end. */}
+        <span class="address-site">
+          <bdi dir="ltr">{host || "Search or enter address"}</bdi>
         </span>
-      </button>
-    );
+        {/* The sidebar has room for the rest of the address as well, said more quietly. */}
+        {barSide && active && <span class="address-rest">{pathOf(active.url)}</span>}
+      </span>
+    </button>
+  );
   const captionEl = (
     <div class="caption">
       {aer.ownActions ? (
@@ -2223,59 +2480,94 @@ function App() {
       )}
     </div>
   );
+  // Without a bar, one comes in for as long as there is something to answer, and the page makes room
+  // for it. It cannot while it is a still picture under the sidebar, so until that has gone the bar
+  // stays as it was, and what is new is said in the sidebar.
+  const spoke = useRef(false);
+  if (!peeking) spoke.current = bare && !!(wordEl || (!frame.floats && noteEl));
+  const speaks = bare && spoke.current;
+  // A note is gone in a moment, and the page does not move for it.
+  const aloft = bare && frame.floats && !peeking && !wordEl ? note : null;
+  useEffect(() => {
+    if (!aloft) return aer.floatNote(null);
+    let wanted = true;
+    void slipOf(aloft, document.querySelector(".stage")!.getBoundingClientRect()).then(slip => wanted && aer.floatNote(slip));
+    return () => void (wanted = false);
+  }, [aloft]);
+  // A change of layout can move the page without resizing it, which nothing else would report.
+  useEffect(() => sendLayout(), [strip, sideRight, barSide, bare, speaks]);
   // One slim bar across the top of the window. With the address in the
   // sidebar only the window's own buttons are left in it, and a Mac, which
   // keeps those elsewhere, has no bar at all.
   const top = !barSide ? (
     <header class="top">
       {navEl}
-      {addressEl}
+      {(wordEl ?? noteEl) || addressEl}
       {captionEl}
     </header>
+  ) : bare ? (
+    speaks && <header class="top">{wordEl ?? noteEl}</header>
   ) : ON_MAC ? null : (
     <header class="top">{captionEl}</header>
   );
 
   return (
     <div
-      class={"window" + (sidebar ? "" : peek ? " compact peek" : " compact") + (agentOpen ? " with-agent" : "") + (ON_MAC ? " mac" : "") + (strip ? " tabs-top" : "") + (sideRight ? " side-right" : "") + (barSide ? " bar-side" : "")}
+      class={"window" + (sidebar ? "" : peek ? " compact peek" : " compact") + (blank ? " blank" : "") + (agentOpen ? " with-agent" : "") + (ON_MAC ? " mac" : "") + (strip ? " tabs-top" : "") + (sideRight ? " side-right" : "") + (barSide ? " bar-side" : "") + (bare ? " bare" : "") + (speaks ? " speaks" : "")}
       onContextMenuCapture={(e: MouseEvent) => {
         e.preventDefault();
         pointer.current = { x: e.clientX, y: e.clientY };
       }}
-      style={{ "--sky": skyOf(space), "--sidebar": settings.sidebarWidth + "px" }}>
-      {/* The stage comes first in the document and is placed second by CSS. Drag
-          regions are applied in document order, and the glass throws its tint
-          across the sidebar; were it later, that layer would cover the
-          sidebar's buttons and swallow their clicks. */}
-      <main class="stage">
-        <div class="glass">
-          <div class="tint" ref={tintA} aria-hidden="true">
-            <canvas />
-          </div>
-          <div class="tint" ref={tintB} aria-hidden="true">
-            <canvas />
-          </div>
-          {(showing ?? [activeId]).map((id, index) => {
-            const main = id === activeId;
-            return [
-              index === 1 && <div key="divider" class="divider" role="separator" aria-label="Resize split view" onPointerDown={dragDivider} />,
-              <div
-                key={showing ? "pane-" + index : "pane"}
-                class={"page" + (showing ? (main ? " focus" : " other") : "")}
-                ref={main ? pageRef : otherRef}
-                style={{ ...(main && still ? { backgroundImage: `url(${still})` } : {}), ...(showing ? { flex: (index === 0 ? ratio : 1 - ratio) + " 1 0" } : {}) }}
-              >
-                {main && !still && !bar && !active?.url && <span class="page-mark">Aer</span>}
-                {main && glance && (
-                  <div class="glance-veil" onMouseDown={() => closeGlance(false)}>
-                    <div class="glance-slot" ref={glanceSlot} onMouseDown={e => e.stopPropagation()} />
-                  </div>
-                )}
-              </div>,
-            ];
-          })}
-        </div>
+      style={{ "--sky": skyOf(space), "--sidebar": settings.sidebarWidth + "px", "--rim": RIM + "px", "--radius-page": round + "px" }}>
+      {/* The stage comes first in the document and is placed second by CSS. What
+          moves the window is worked out in the document's order, and the sidebar
+          may lie over the page: were the page later, it would have the last word
+          on the sidebar's head. The pointer over it means it has left a sidebar
+          that lies there, however it did. */}
+      <main class="stage" onMouseMove={peeking ? () => !dragging.current && endPeek() : undefined}>
+        {(showing ?? [activeId]).map((id, index) => {
+          const main = id === activeId;
+          const picture = main ? still : stillBeside;
+          return [
+            index === 1 && <div key="divider" class="divider" role="separator" aria-label="Resize split view" onPointerDown={dragDivider} />,
+            <div
+              key={showing ? "pane-" + index : "pane"}
+              class={"page" + (showing ? (main ? " focus" : " other") : "")}
+              ref={main ? pageRef : otherRef}
+              style={{ ...(picture ? { backgroundImage: `url(${picture})` } : {}), ...(showing ? { flex: (index === 0 ? ratio : 1 - ratio) + " 1 0" } : {}) }}
+            >
+              {main && blank ? (
+                <NewTab
+                  sky={skyOf(space)}
+                  dark={dark}
+                  black={theme === "black"}
+                  name={settings.greet ?? known}
+                  onName={name => set({ greet: name })}
+                  sites={tops
+                    .filter(site => !settings.hiddenSites.includes(hostOf(site.url)))
+                    .slice(0, 10)
+                    // A site with no mark in the browser's keeping may have one on a tab that is open on it.
+                    .map(site => (site.icon ? site : { ...site, icon: tabs.find(t => t.favicon && hostOf(t.url) === hostOf(site.url))?.favicon }))}
+                  onOpen={(site, behind) => (behind ? addTab(site.url, { background: true }) : openOnce(site.url))}
+                  onSiteMenu={site => void siteMenu(site)}
+                  onMenu={at => void blankMenu(at)}
+                  onBack={leaveNewTab}
+                  picture={settings.picture && backdrop ? { ...backdrop, sharp: settings.sharp } : null}
+                  onPicture={file => void takePicture(file)}
+                >
+                  {seekEl}
+                </NewTab>
+              ) : (
+                main && !still && !bar && !active?.url && <span class="page-mark">Aer</span>
+              )}
+              {main && glance && (
+                <div class="glance-veil" onMouseDown={() => closeGlance(false)}>
+                  <div class="glance-slot" ref={glanceSlot} onMouseDown={e => e.stopPropagation()} />
+                </div>
+              )}
+            </div>,
+          ];
+        })}
       </main>
 
       {top}
@@ -2284,20 +2576,36 @@ function App() {
       <aside
         class="sidebar"
         ref={asideRef}
-        onMouseMove={restOn}
-        onMouseLeave={() => {
+        onMouseMove={e => {
+          clearInterval(unheard.current);
+          restOn(e);
+        }}
+        onMouseLeave={e => {
           leaveRows();
-          if (peek && !dragging.current) endPeek();
+          if (peek && !dragging.current) leaveSidebar(e.clientX, e.clientY);
         }}
         onWheel={strip ? scrollStrip : swipeSpaces}
       >
         {barSide && (
           <div class="side-bar">
             <div class="side-bar-row">
+              {bare && sideRight && ON_MAC && !whole && (
+                <div class="lights">
+                  <button class="close" title="Close" aria-label="Close window" onClick={() => aer.windowControl("close")}>
+                    <Icon d="M3.5 3.5l5 5M8.5 3.5l-5 5" />
+                  </button>
+                  <button class="minimise" title="Minimise" aria-label="Minimise window" onClick={() => aer.windowControl("minimise")}>
+                    <Icon d="M3 6h6" />
+                  </button>
+                  <button class="fill" title="Full screen" aria-label="Full screen" onClick={() => aer.windowControl("fullscreen")}>
+                    <Icon d="M6 3v6M3 6h6" />
+                  </button>
+                </div>
+              )}
               {navEl}
-              {ON_MAC && captionEl}
+              {(ON_MAC || bare) && captionEl}
             </div>
-            {addressEl}
+            {(!speaks && (wordEl ?? noteEl)) || addressEl}
           </div>
         )}
         {renaming ? (
@@ -2424,7 +2732,8 @@ function App() {
             )}
             {group(today.filter(t => !isWork(t) && !t.byAgent && !isPull(t)), "tab", true)}
           </div>
-          <button class="new-tab" onClick={() => openBar("new")}>
+          {/* While a new tab's page is in front, this is its row. */}
+          <button class={"new-tab" + (blank ? " current" : "")} aria-current={blank ? "page" : undefined} onClick={() => newTab()}>
             <Icon d="M6 2.5v7M2.5 6h7" />
             New tab
           </button>
@@ -2469,6 +2778,17 @@ function App() {
         </div>
       </aside>
 
+      <input
+        ref={pictureRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={e => {
+          const field = e.target as HTMLInputElement;
+          if (field.files?.[0]) void takePicture(field.files[0]);
+          field.value = "";
+        }}
+      />
       {drag && (
         <div class="drag-ghost" style={{ left: drag.x + "px", top: drag.y + "px", width: drag.width + "px" }}>
           {drag.label}
@@ -2509,6 +2829,7 @@ function App() {
                 ["Tabs", "tabs", [["side", "In a sidebar"], ["top", "Across the top"]]],
                 ["Sidebar on the", "side", [["left", "Left"], ["right", "Right"]]],
                 ["Address", "address", [["top", "In a bar on top"], ["sidebar", "In the sidebar"]]],
+                ["Behind a new tab", "picture", [[false, "A place, out of focus"], [true, "A picture of yours"]]],
                 ...(aer.ownActions
                   ? [
                       ["What sites have to say, in the sidebar", "cards", [[true, "On"], [false, "Off"]]],
@@ -2528,7 +2849,7 @@ function App() {
                   {options.map(([value, name]) => {
                     const on = key === "theme" ? theme === value : (settings as Record<string, unknown>)[key] === value;
                     return (
-                      <button key={String(value)} class={"theme" + (on ? " current" : "")} aria-pressed={on} onClick={() => (key === "theme" ? setTheme(value as Theme) : set({ [key]: value } as Partial<Settings>))}>
+                      <button key={String(value)} class={"theme" + (on ? " current" : "")} aria-pressed={on} onClick={() => (key === "theme" ? setTheme(value as Theme) : key === "picture" && value ? void wantPicture() : set({ [key]: value } as Partial<Settings>))}>
                         {name}
                       </button>
                     );

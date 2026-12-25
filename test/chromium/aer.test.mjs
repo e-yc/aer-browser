@@ -46,7 +46,7 @@ test("a page opened behind in an empty window is as large from the start as it w
   up();
 });
 
-test("an address typed in the command bar opens a tab", async () => {
+test("an address typed for a new tab opens in one", async () => {
   await aer.visit(site.origin + "/one");
   const page = await aer.page("/one");
   await until("the page to load", async () => (await page.eval("document.title")) === "Aer test one");
@@ -179,9 +179,9 @@ test("Windows is told which parts of the window move and resize it", { skip: pro
 test("Chromium's shortcuts reach the shell", async t => {
   // On Windows with the real keyboard, all the way from the system, so only with the window in front.
   if (!(await aer.pressWithCtrl("t"))) return t.skip("the key could not be pressed as a person would");
-  await until("Ctrl+T to open the command bar", () => aer.shell.eval(`document.querySelector(".bar") != null`), 4000);
+  await until("Ctrl+T to open a new tab", () => aer.shell.eval(`document.activeElement?.closest?.(".newtab-field") != null`), 4000);
   await aer.shell.key("Escape", "Escape", 27);
-  await until("Escape to close it", () => aer.shell.eval(`document.querySelector(".bar") == null`), 4000);
+  await until("Escape to leave it", () => aer.shell.eval(`document.querySelector(".newtab") == null`), 4000);
 });
 
 test("a link that opens a new tab gives the shell a tab", async () => {

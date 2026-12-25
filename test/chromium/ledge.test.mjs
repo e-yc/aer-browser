@@ -40,7 +40,7 @@ before(async () => {
   aer = new Hosted();
   aer.room = [1240, 1000];
   await aer.start([], [...web.flags, "--disable-audio-output", ...(STAND_IN ? ["--window-size=1240,1000"] : [])], { AER_GH: "aer-test-has-no-gh" });
-  await aer.closeBar();
+  await aer.newTab();
   await like();
   drawable = await inShell(`!!new OffscreenCanvas(1, 1).getContext("webgl2", { failIfMajorPerformanceCaveat: true })?.getExtension("EXT_color_buffer_float")`);
   // Every picture a ledge is given is counted, and looked at while a test asks for it.
@@ -235,13 +235,14 @@ test("the line along the ledge ends where the parcel is", async t => {
 test("the record is out of its sleeve while the song plays", async t => {
   if (!needsChip(t)) return;
   // The cover is there once: small beside the name, or on the ledge, and then the name goes to the edge.
-  const beside = () => inShell(`((art, name, scrub) => [Math.round(art.width), Math.round(name.left - scrub.left)])(...["img.live-art", ".live-title", ".live-scrub > *"].map(what => document.querySelector(${quoted(SONG)}).querySelector(what).getBoundingClientRect()))`);
+  const beside = () => inShell(`((art, name, line) => [Math.round(art.width), Math.round(name.left - line.left)])(...["img.live-art", ".live-title", ".live-line"].map(what => document.querySelector(${quoted(SONG)}).querySelector(what).getBoundingClientRect()))`);
   assert.equal((await beside())[0], 33);
   await aer.hover(SONG + " .live-title");
   await opens(SONG);
   await still();
   const [art, name] = await beside();
-  assert.ok(art < 6 && Math.abs(name) < 6, `the small one is ${art} wide, and the name ${name} from where the rest begins`);
+  assert.ok(art < 6 && Math.abs(name) < 6, `the small one is ${art} wide, and the name ${name} from where the line begins`);
+  assert.equal(await inShell(`document.querySelectorAll(${quoted(SONG + ` [aria-label="Position"]`)}).length`), 1, "opened, it has a second line to be dragged");
   const playing = await look(SONG);
   assert.ok(playing.red > 0.1, "the sleeve is not the song's: " + quoted(playing));
   assert.ok(playing.dark > 0.03, "there is no record beside it: " + quoted(playing));

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/views/frame/aer/aer_page_place.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
@@ -25,6 +26,7 @@ class BrowserView;
 
 namespace aer {
 
+class Note;
 class PointerWatch;
 
 // The view that shows the shell: it fills the window, beneath the page.
@@ -52,6 +54,11 @@ class ShellView : public views::WebView, public ShellHost {
   gfx::Rect GetPageBounds() override;
   void SetPageHidden(bool hidden) override;
   void SetPageRadius(int radius) override;
+  int GetWindowCorner() override;
+  void ShowWindowButtons(bool shown) override;
+  gfx::Point GetPointer() override;
+  void FloatNote(const gfx::ImageSkia& picture,
+                 const gfx::Rect& bounds) override;
   void SetCompanion(content::WebContents* contents,
                     const gfx::Rect& bounds) override;
   content::WebContents* GetCompanion() override;
@@ -90,12 +97,16 @@ class ShellView : public views::WebView, public ShellHost {
                          const content::ContextMenuParams& params) override;
   blink::mojom::DisplayMode GetDisplayMode(
       const content::WebContents* contents) override;
+  void RunFileChooser(content::RenderFrameHost* render_frame_host,
+                      scoped_refptr<content::FileSelectListener> listener,
+                      const blink::mojom::FileChooserParams& params) override;
 
  private:
   void Revive();
   void PointerMoved();
   void CompanionFocused();
 
+  std::unique_ptr<Note> note_;
   raw_ptr<views::WebView> companion_ = nullptr;
   raw_ptr<views::WebView> glance_ = nullptr;
 

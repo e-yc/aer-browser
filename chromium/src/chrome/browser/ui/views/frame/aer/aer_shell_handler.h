@@ -9,6 +9,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -34,6 +35,7 @@
 #include "content/public/browser/web_ui_message_handler.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_registry_observer.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/gfx/geometry/point.h"
 
 class Browser;
@@ -147,6 +149,9 @@ class ShellHandler : public content::WebUIMessageHandler,
   // Tells the shell what a tab is playing now.
   void MediaChanged(const std::string& id);
   void GotHistory(int call, history::QueryResults results);
+  // The sites gone to most, and then the mark of each.
+  void GotTop(int call, history::MostVisitedURLList pages);
+  void GotTopMarks(int call, std::vector<base::DictValue> sites);
   void OnMessage(const base::ListValue& args);
   base::Value Handle(const std::string& channel,
                      const base::Value& payload,
@@ -160,7 +165,11 @@ class ShellHandler : public content::WebUIMessageHandler,
   std::string IdOf(content::WebContents* contents);
   void Report(content::WebContents* contents);
   base::Value HistoryOf(const std::string& id);
-  void Load(const std::string& id, const std::string* url, int index);
+  // `how` says whether the page was asked for by name or come to by a link.
+  void Load(const std::string& id,
+            const std::string* url,
+            int index,
+            ui::PageTransition how = ui::PAGE_TRANSITION_TYPED);
   void Froze(int call, const content::CopyFromSurfaceResult& result);
   // The extensions the person has, and the buttons they put in the top bar.
   base::Value ExtensionList();

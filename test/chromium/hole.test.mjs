@@ -89,7 +89,7 @@ before(async () => {
   for (const host of ["films.example", "player.example"]) web.site(host, url => PAGES[url.pathname] && page("A film", PAGES[url.pathname], HEAD));
   aer = new Hosted();
   await aer.start([], web.flags, { AER_GH: "aer-test-has-no-gh" });
-  await aer.closeBar();
+  await aer.newTab();
 });
 after(() => closeAll(aer, web));
 

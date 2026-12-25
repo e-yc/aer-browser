@@ -1,4 +1,4 @@
-import { app, BrowserWindow, WebContentsView, ipcMain, Menu, clipboard, desktopCapturer, dialog, nativeImage, nativeTheme, net, protocol, screen, safeStorage, session, shell, type DownloadItem, type Session, type NativeImage } from "electron";
+import { app, BrowserWindow, WebContentsView, ipcMain, Menu, clipboard, desktopCapturer, dialog, nativeImage, nativeTheme, net, protocol, screen, safeStorage, session, shell, type DownloadItem, type Session } from "electron";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -14,7 +14,7 @@ import { ClaudeCodeTask } from "./claude-code";
 import { confirmStarted, watchForUpdate } from "./hot-update";
 import { recall, remember } from "./memory";
 import { TerminalActivity } from "./terminal-activity";
-import { arcSidebarFile, connectClaude, launcherName, readArc, writeLauncher, ZAP_JS, PIP_OUT, PIP_BACK } from "./work";
+import { arcSidebarFile, connectClaude, launcherName, readArc, userName, writeLauncher, ZAP_JS, PIP_OUT, PIP_BACK } from "./work";
 import { execFile, execFileSync } from "node:child_process";
 
 const MAC = process.platform === "darwin";
@@ -48,11 +48,6 @@ if (SHOT_MODE) app.commandLine.appendSwitch("disable-features", "CalculateNative
 
 // Aer's own pages (notes) are ordinary secure pages as far as the engine is concerned.
 protocol.registerSchemesAsPrivileged([{ scheme: "aer", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
-// The page's corners: generous when it floats on the sky beside the sidebar,
-// tight when it sits in the thin glass frame that fills the window.
-const PAGE_RADIUS = 12;
-const PAGE_RADIUS_COMPACT = 3;
-const pageRadius = () => (sidebarMode === "shown" ? PAGE_RADIUS : PAGE_RADIUS_COMPACT);
 const MAX_SAVED_ENTRIES = 30;
 
 if (SHOT_MODE) {
@@ -257,6 +252,7 @@ const favicons = new Map<string, string>();
 let activeId: string | null = null;
 let frozen = false;
 let pageBounds: Bounds = { x: 0, y: 0, width: 0, height: 0 };
+let pageRadius = 12; // how round its corners are, as the shell says
 
 const sessionFile = () => path.join(app.getPath("userData"), "session.json");
 
@@ -310,136 +306,13 @@ function historyOf(id: string): History {
   };
 }
 
-// --- Glass tint -------------------------------------------------------------
-// The frame around the page is glass, and shows the page's own edge bent into
-// it, the way a thick pane mirrors what lies just inside it. Only a thin strip
-// along each edge of the page is read back, never the whole frame, and only
-// when something has probably changed: a navigation, input, or playing media.
-// With nothing happening the checks back off, and stop while Aer is not in use.
-
-type RGB = [number, number, number];
 const EDGE_REACH = 10; // how close to the page's edge, on the sidebar's side, the pointer must come to call the sidebar out
 let sidebarSide: "left" | "right" = "left";
-const TINT_DEPTH = 20; // how far into the page each strip reaches
-const TINT_DEPTH_TOP = 40; // deeper along the top, where the strip fills the top bar
-const TINT_MIN_GAP_MS = 320;
-const TINT_IDLE_MAX_MS = 5000;
-
 const playing = new Set<string>();
-let tintTimer: NodeJS.Timeout | null = null;
-let tintDue = 0;
-let tintBusy = false;
-let tintIdle = 0;
-let tintSent: number[] | null = null;
-
-function scheduleTint(delay: number) {
-  const due = Date.now() + delay;
-  if (tintTimer && tintDue <= due) return;
-  if (tintTimer) clearTimeout(tintTimer);
-  tintDue = due;
-  tintTimer = setTimeout(() => {
-    tintTimer = null;
-    void sampleTint();
-  }, delay);
-}
 
 // A capture of a view that leaves the window part-way through never settles.
 function within<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timed out")), ms))]);
-}
-
-function wakeTint(delay = 150) {
-  tintIdle = 0;
-  scheduleTint(delay);
-}
-
-// Shrink a captured strip to a quarter of its size and hand it over as plain
-// RGBA. Small is the point: the glass shows it soft, and it is a few kilobytes.
-type Strip = { w: number; h: number; data: Uint8Array };
-function shrink(image: NativeImage, width: number, height: number): Strip {
-  const data = image.resize({ width, height, quality: "good" }).toBitmap();
-  const pixels = data.length / 4;
-  if (pixels !== width * height) {
-    // A display scale other than 100% can hand back more pixels than asked for.
-    const k = Math.sqrt(pixels / (width * height));
-    width = Math.round(width * k);
-    height = Math.floor(pixels / width);
-    if (!width || width * height !== pixels) throw new Error("unexpected capture size");
-  }
-  const out = new Uint8Array(data.length);
-  for (let i = 0; i < data.length; i += 4) {
-    out[i] = data[i + 2];
-    out[i + 1] = data[i + 1];
-    out[i + 2] = data[i];
-    out[i + 3] = 255;
-  }
-  return { w: width, h: height, data: out };
-}
-
-// A thin sample of the strips, enough to tell whether the picture has changed.
-function signature(strips: Strip[]): number[] {
-  const out: number[] = [];
-  for (const s of strips) for (let i = 0; i < s.data.length; i += 28) out.push(s.data[i]);
-  return out;
-}
-
-async function sampleTint() {
-  if (tintBusy) return scheduleTint(120);
-  const id = activeId;
-  const view = id ? views.get(id) : null;
-  if (!view) {
-    if (tintSent) send("page:tint", null);
-    tintSent = null;
-    return;
-  }
-  const { width: w, height: h } = pageBounds;
-  if (sidebarMode === "shown") return; // the glass frame only exists in compact mode
-  if (frozen || w < 120 || h < 120 || !win.isVisible() || win.isMinimized()) return;
-  tintBusy = true;
-  try {
-    const wc = view.webContents;
-    const d = TINT_DEPTH;
-    const [top, right, bottom, left] = await within(
-      Promise.all([
-        wc.capturePage({ x: 0, y: 0, width: w, height: TINT_DEPTH_TOP }),
-        wc.capturePage({ x: w - d, y: 0, width: d, height: h }),
-        wc.capturePage({ x: 0, y: h - d, width: w, height: d }),
-        wc.capturePage({ x: 0, y: 0, width: d, height: h }),
-      ]),
-      1000
-    );
-    if (id !== activeId) return;
-    const along = Math.max(8, Math.round(w / 14));
-    const down = Math.max(8, Math.round(h / 14));
-    const thick = Math.round(d / 4);
-    const tint = {
-      w,
-      h,
-      // The top strip fills the whole top bar, so it is reduced much further:
-      // a field of colour to sit controls on, not a picture of the page.
-      top: shrink(top, Math.max(6, Math.round(w / 48)), 3),
-      right: shrink(right, thick, down),
-      bottom: shrink(bottom, along, thick),
-      left: shrink(left, thick, down),
-    };
-    const flat = signature([tint.top, tint.right, tint.bottom, tint.left]);
-    const before = tintSent;
-    if (!before || before.length !== flat.length || flat.some((v, i) => Math.abs(v - before[i]) > 8)) {
-      tintSent = flat;
-      tintIdle = 0;
-      send("page:tint", tint);
-    } else {
-      tintIdle++;
-    }
-  } catch {
-    tintIdle++;
-  } finally {
-    tintBusy = false;
-  }
-  // Keep looking only while there is a reason to: media is playing, or the
-  // window is in use, and then less and less often while nothing changes.
-  if (id && playing.has(id)) scheduleTint(500);
-  else if (win.isFocused()) scheduleTint(Math.min(TINT_IDLE_MAX_MS, 700 * 2 ** tintIdle));
 }
 
 let contextPoint = { x: 0, y: 0 }; // where the page was last right-clicked
@@ -1282,10 +1155,29 @@ function searchVisits(query: string): Entry[] {
     .map(({ v }) => ({ url: v.url, title: v.title || v.url }));
 }
 
+// The sites gone to most, for the page a new tab opens on. A visit counts for
+// less as it grows old, and a search is no visit to the place that searches.
+function topSites(): Entry[] {
+  const now = Date.now();
+  const sites = new Map<string, Entry & { score: number }>();
+  for (const visit of visits.values()) {
+    if (Object.values(SEARCH).some(search => visit.url.startsWith(search))) continue;
+    const at = new URL(visit.url);
+    const host = at.host.replace(/^www\./, "");
+    const site = sites.get(host) ?? { url: at.origin + "/", title: host, score: 0 };
+    site.score += visit.count / (1 + (now - visit.last) / (14 * 86400000));
+    sites.set(host, site);
+  }
+  return [...sites.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 20)
+    .map(({ url, title }) => ({ url, title }));
+}
+
 function createView(id: string, url: string | null) {
   if (views.has(id)) return;
   const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, session: sessionFor(id), preload: path.join(__dirname, "page.js") } });
-  view.setBorderRadius(pageRadius());
+  view.setBorderRadius(pageRadius);
   views.set(id, view);
   const wc = view.webContents;
   if (wc.session === session.defaultSession) extensions?.addTab(wc, win);
@@ -1299,10 +1191,6 @@ function createView(id: string, url: string | null) {
     if (urls[0]) favicons.set(id, urls[0]);
     update();
   });
-  const wake = () => {
-    if (id === activeId) wakeTint();
-  };
-  wc.on("dom-ready", wake);
   wc.on("did-navigate", (_e, to) => {
     // A new document: hide its scrollbar from the first frame, then look at what the site does.
     hideKeys.delete(id);
@@ -1310,10 +1198,6 @@ function createView(id: string, url: string | null) {
   });
   wc.on("dom-ready", () => void checkScroll(id));
   wc.on("did-finish-load", () => void checkScroll(id));
-  wc.on("did-stop-loading", wake);
-  wc.on("did-navigate", wake);
-  wc.on("did-navigate-in-page", wake);
-  wc.on("did-change-theme-color", wake);
   wc.on("input-event", (_e, input) => {
     const type = input.type;
     // The sidebar is only peeking out; the pointer going back to the page puts it away.
@@ -1330,13 +1214,8 @@ function createView(id: string, url: string | null) {
     // Clicking the other half of a split view makes it the one in charge.
     if (type === "mouseDown" && companion?.id === id) send("split:focus", id);
     if (type === "mouseUp") lastClick.set(id, Date.now());
-    if (id !== activeId) return;
-    if (type === "mouseWheel" || type === "mouseUp" || type === "keyUp" || type === "gestureScrollEnd") wakeTint(TINT_MIN_GAP_MS);
   });
-  wc.on("media-started-playing", () => {
-    playing.add(id);
-    wake();
-  });
+  wc.on("media-started-playing", () => void playing.add(id));
   wc.on("media-paused", () => playing.delete(id));
   wc.on("audio-state-changed", update);
   wc.on("did-navigate", () => {
@@ -1446,7 +1325,7 @@ function applyActive() {
       // back from sleep with an empty frame, which shows as a flash.
       const whole = fullscreenId === id;
       const [width, height] = win.getContentSize();
-      view.setBorderRadius(whole ? 0 : pageRadius());
+      view.setBorderRadius(whole ? 0 : pageRadius);
       const place = beside ? companion!.bounds : pageBounds;
       view.setBounds(whole ? { x: 0, y: 0, width, height } : frozen ? { ...place, x: -place.width - 4000 } : place);
     } else {
@@ -1645,6 +1524,8 @@ function registerBridge() {
     if (action === "cancel") downloads.get(id)?.cancel();
   });
   ipcMain.handle("history:search", (_e, query: string) => searchVisits(query));
+  ipcMain.handle("history:top", () => topSites());
+  ipcMain.handle("user:name", () => userName());
   try {
     for (const visit of JSON.parse(fs.readFileSync(visitFile(), "utf8")) as Visit[]) visits.set(visit.url, visit);
   } catch {
@@ -1663,7 +1544,6 @@ function registerBridge() {
     const chosen = id ? views.get(id)?.webContents : null;
     if (chosen && chosen.session === session.defaultSession) extensions?.selectTab(chosen);
     if (id) views.get(id)?.webContents.focus();
-    wakeTint(60);
   });
   ipcMain.handle("windows:list", () => attached.listWindows([process.pid, ...app.getAppMetrics().map(m => m.pid)]));
   ipcMain.handle("windows:attach", (_e, hwnd: string) => {
@@ -1745,22 +1625,24 @@ function registerBridge() {
       height: Math.round(bounds.height),
     };
     applyActive();
-    wakeTint(250);
   });
   // The page is a native layer above the shell, so anything the shell draws
   // over it (the command bar) first swaps the page for a still picture of it.
+  const pictureOf = async (id?: string | null) => {
+    const view = id ? views.get(id) : null;
+    if (!view || frozen) return null;
+    return Promise.race([
+      view.webContents.capturePage().then(shot => (shot.isEmpty() ? null : "data:image/jpeg;base64," + shot.toJPEG(92).toString("base64"))),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 400)),
+    ]).catch(() => null);
+  };
   ipcMain.handle("page:freeze", async () => {
-    const view = activeId ? views.get(activeId) : null;
-    let image: string | null = null;
-    if (view && !frozen) {
-      image = await Promise.race([
-        view.webContents.capturePage().then(shot => (shot.isEmpty() ? null : "data:image/jpeg;base64," + shot.toJPEG(92).toString("base64"))),
-        new Promise<null>(resolve => setTimeout(() => resolve(null), 400)),
-      ]).catch(() => null);
-    }
+    const image = await pictureOf(activeId);
     win.webContents.focus();
     return image;
   });
+  // The same for the page beside the one in front.
+  ipcMain.handle("page:freeze-beside", () => pictureOf(companion?.id));
   // The shell calls this only once the picture is on screen, so there is never
   // a frame with neither the page nor its picture.
   ipcMain.handle("page:hide", () => {
@@ -1772,7 +1654,6 @@ function registerBridge() {
   ipcMain.handle("page:thaw", () => {
     frozen = false;
     applyActive();
-    wakeTint();
     if (activeId) views.get(activeId)?.webContents.focus();
   });
   ipcMain.handle("menu:popup", (_e, items: { id?: string; label?: string; separator?: boolean }[]) =>
@@ -1786,8 +1667,18 @@ function registerBridge() {
   );
   ipcMain.on("sidebar:mode", (_e, mode: typeof sidebarMode) => {
     sidebarMode = mode;
-    for (const view of views.values()) view.setBorderRadius(pageRadius());
-    wakeTint();
+  });
+  // How the shell frames the page: the page's corners, and whether a Mac's three buttons are to be
+  // seen. It is told how round the window itself is.
+  ipcMain.handle("window:frame", (_e, frame: { radius: number; buttons: boolean }) => {
+    pageRadius = frame.radius;
+    applyActive();
+    if (MAC) win.setWindowButtonVisibility(frame.buttons);
+    return { corner: MAC ? 10 : 8 };
+  });
+  ipcMain.handle("window:pointer", () => {
+    const at = screen.getCursorScreenPoint(), from = win.getContentBounds();
+    return { x: at.x - from.x, y: at.y - from.y };
   });
   // The shell's light or dark choice is also what pages are told the system prefers.
   ipcMain.on("theme:set", (_e, theme: string) => {
@@ -1797,6 +1688,7 @@ function registerBridge() {
   ipcMain.on("window:control", (_e, action: string) => {
     if (action === "minimise") win.minimize();
     if (action === "maximise") win.isMaximized() ? win.unmaximize() : win.maximize();
+    if (action === "fullscreen") win.setFullScreen(!win.isFullScreen());
     if (action === "close") win.close();
   });
   ipcMain.on("update:take", () => {
@@ -1860,12 +1752,6 @@ function shotSession() {
 async function takeShots() {
   const out = process.env.AER_SHOT_DIR || process.cwd();
   await new Promise(r => setTimeout(r, 6000));
-  const sent = tintSent;
-  const t0 = process.hrtime.bigint();
-  tintSent = null;
-  await sampleTint();
-  const sampleMs = Number(process.hrtime.bigint() - t0) / 1e6;
-  console.log("AER_SHOT_TINT", JSON.stringify({ sampleMs, had: !!sent, samples: (tintSent as number[] | null)?.length }));
   if (process.env.AER_SHOT_LOOK) {
     // Each trial stylesheet in a folder, drawn by the real shell over a still of the real page.
     const dir = process.env.AER_SHOT_LOOK;
@@ -2631,7 +2517,6 @@ app.whenReady().then(async () => {
   startAgentServer();
   await startExtensions();
   startBlocker().catch(error => console.log("The ad blocker did not start:", error));
-  for (const event of ["focus", "show", "restore"] as const) win.on(event as "focus", () => wakeTint());
   win.on("maximize", () => send("window:state", { maximised: true }));
   win.on("unmaximize", () => send("window:state", { maximised: false }));
   if (!SHOT_MODE) watchForUpdate(stamp => send("update:ready", { stamp, restart: true }));

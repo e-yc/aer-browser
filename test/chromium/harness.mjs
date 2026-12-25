@@ -351,12 +351,17 @@ export class Aer {
     return until(`a page at ${path}`, () => this.target(t => t.url.includes(path)));
   }
 
-  // Opens an address the way a person does: the command bar, typed, Enter.
+  // Opens an address the way a person does: a new tab, typed, Enter.
   async visit(address) {
     await this.shell.eval(`aerBridge.emit("shortcut", "new-tab")`);
-    await until("the command bar", () => this.shell.eval(`document.activeElement?.closest?.(".bar") != null`));
+    await this.newTab();
     await this.shell.type(address);
     await this.shell.key("Enter", "Enter", 13);
+  }
+
+  // With no tab in front the window shows the page a new tab opens on, and what is typed goes into its field.
+  newTab() {
+    return until("a new tab's page, with the keyboard in its field", () => this.shell.eval(`document.activeElement?.closest?.(".newtab-field") != null`));
   }
 
   tabs() {
@@ -531,7 +536,8 @@ export class Hosted extends Aer {
     const [program, ...own] = PACKAGE ? [resolve(PACKAGE)] : [process.execPath, resolve("dist/host.cjs"), "--chrome", resolve(CHROME), "--shell", SHELL];
     // Its updates are kept beside the profile, and never where the person's own Aer has them.
     // What has been published for people has no part in a test: nobody answers there.
-    const about = { AER_HOST_QUIET: "1", AER_DATA: this.profile, AER_UPDATE_URL: "http://127.0.0.1:9/", ...env };
+    // Nor has the name of whoever runs the test: the page a new tab opens on greets this one.
+    const about = { AER_HOST_QUIET: "1", AER_DATA: this.profile, AER_UPDATE_URL: "http://127.0.0.1:9/", AER_NAME: "Ada", ...env };
     this.begin = urls => spawn(program, [...own, "--user-data-dir", this.profile, ...passed.map(a => "--pass=" + a), ...urls], { env: { ...process.env, ...about }, stdio: ["ignore", "pipe", "pipe"] });
     this.child = this.begin(urls);
     this.child.stdout.pipe(out);
@@ -550,11 +556,13 @@ export class Hosted extends Aer {
     return code;
   }
 
-  // An empty window opens the command bar by itself, over everything, a moment after it is drawn.
-  async closeBar() {
-    await until("the command bar", () => this.shell.eval(`!!document.querySelector(".bar input")`));
-    await this.shell.eval(`document.querySelector(".bar input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
-    await until("the command bar to go", () => this.shell.eval(`!document.querySelector(".bar")`));
+  // Leaves a new tab's page for the tab that was in front before, as Escape does: once for what was written there, and once for the page.
+  async leaveNewTab() {
+    await this.newTab();
+    await until("the new tab's page to go", async () => {
+      await this.shell.eval(`document.querySelector(".newtab-field input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
+      return this.shell.eval(`!document.querySelector(".newtab")`);
+    });
   }
 
   // Puts an address in a tab of its own and gives back the tab's id. In the

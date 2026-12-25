@@ -1,7 +1,8 @@
 /*
  * Aer shell.
  * The page is the subject; everything else is ink on one flat, pale ground.
- * State is shown with a rounded outline, never a fill, and nothing at rest is boxed. Sentence case throughout.
+ * State is shown with a rounded outline and nothing at rest is boxed. Two things have depth: the favourite in
+ * front stands up from the paper, and the address in the sidebar is cut into it. Sentence case throughout.
  */
 
 @font-face {
@@ -18,11 +19,18 @@
   --stroke-strong: #16191b;
   --radius-row: 11px;
   --radius-card: 15px;
-  --radius-page: 12px;
   --gap: 8px;
-  --rim: 11px;
   --bar: 34px;
   --sidebar: 248px;
+  /* The drawn edge of a page. */
+  --seam: color-mix(in srgb, var(--ink) 16%, transparent);
+  /* The light comes in over the left shoulder. What stands up from the paper throws its
+     shadow down to the right; what is cut into it has one along the edges next to the light. */
+  --tile: rgba(255, 255, 255, 0.72);
+  --raised: 0 0 0 0.5px rgba(22, 25, 27, 0.07), 1px 1.5px 1.5px rgba(22, 25, 27, 0.13), 3px 4px 6px -1px rgba(22, 25, 27, 0.16), 6px 9px 14px -4px rgba(22, 25, 27, 0.18);
+  --rising: 1px 1.5px 2px rgba(22, 25, 27, 0.1), 2px 3px 6px -1px rgba(22, 25, 27, 0.1);
+  --hollow: rgba(22, 25, 27, 0.045);
+  --sunk: inset 1px 1px 0 rgba(22, 25, 27, 0.08), inset 1px 2px 4px rgba(22, 25, 27, 0.1), inset -1px -1px 0 rgba(255, 255, 255, 0.6);
   font-family: "Instrument Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
   line-height: 1.3;
@@ -76,64 +84,83 @@ button:disabled {
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: var(--bar) minmax(0, 1fr);
   padding: 0 var(--gap) var(--gap);
-  background:
-    radial-gradient(640px 380px at 12% 0%, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0) 70%),
-    radial-gradient(900px 520px at 96% 100%, #f4e4d6 0%, rgba(244, 228, 214, 0) 70%),
-    linear-gradient(180deg, var(--sky) 0%, color-mix(in srgb, var(--sky) 45%, #eceee8) 55%, #eceee8 100%);
+  background: var(--ground);
   -webkit-app-region: drag;
 }
 
 /*
- * Compact: the sidebar is put away and the glass is the window's own edge,
- * with no margin of sky around it. Touching the left edge slides the sidebar
- * out over the page, as a pane of frosted glass, for as long as the pointer
- * stays on it. The page underneath does not move or change size.
+ * Compact: the sidebar is put away, and the page has the window but for a slim
+ * margin of the same paper, as wide at the corners as along the sides (the
+ * shell works out how round the page has to be for that). Touching the margin
+ * on the sidebar's side brings the sidebar in over the page, for as long as the
+ * pointer stays on it. The page underneath does not move or change size.
  */
 .window.compact {
-  /* A thin frame, and corners that nest: the window is rounded by Windows at
-     8px, the frame is 5px thick, so the page inside turns at 3px. */
-  --rim: 5px;
-  --radius-page: 3px;
   padding: 0;
-  background: #eef2f3; /* nothing of the sky may show at the window's corners */
 }
 
-/* Beside the sidebar there is no frame at all: the page sits straight on the sky. */
-.window:not(.compact) .glass {
-  padding: 0;
-  border-radius: var(--radius-page);
-  background: none;
-  box-shadow: none;
+.window.compact .stage {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  padding: var(--bar) var(--rim) var(--rim);
 }
 
-.window:not(.compact) .glass::after,
-.window:not(.compact) .tint {
+/* The agent's panel stands beside the page here as well. */
+.window.compact.with-agent .stage {
+  grid-column: 1 / 3;
+}
+
+.window.compact .agent {
+  margin: 0 var(--gap) var(--gap) calc(var(--gap) - var(--rim));
+}
+
+/* The controls stay where they are as the sidebar comes and goes. */
+.window.compact .top {
+  padding: 0 var(--gap);
+}
+
+/* With the address in the sidebar the bar goes away with it, and the page
+   reaches up to the margin. A bar comes in only while there is something to say. */
+.window.bare {
+  grid-template-rows: var(--rim) minmax(0, 1fr);
+}
+
+.window.bare .stage {
+  padding-top: var(--rim);
+}
+
+.window.bare.speaks {
+  grid-template-rows: var(--bar) minmax(0, 1fr);
+}
+
+.window.bare.speaks .stage {
+  padding-top: var(--bar);
+}
+
+.window.bare .top > * {
+  grid-column: 2;
+}
+
+.window.compact:not(.peek) .sidebar {
   display: none;
 }
 
-.window:not(.compact) .page {
-  box-shadow: 0 12px 30px -18px rgba(27, 41, 51, 0.35);
-}
-
+/*
+ * Over the page the sidebar is more of the window's own paper. Its rows are
+ * where they are when it stays, and so is the edge of what is left of the page.
+ */
 .window.peek .sidebar {
   position: absolute;
   z-index: 3;
-  /* Flush against the bar, the left edge and the bottom of the window. It is
-     measured from the grid row under the bar, so its top offset is zero. */
+  /* Measured from the grid row it is in: the one under the bar, or the whole window.
+     Under the bar it lies over the page's drawn edge, which is just outside of the page. */
   grid-column: 1 / -1;
-  inset: 0 auto 0 0;
-  width: calc(var(--sidebar) + 14px);
-  padding: 10px 10px 8px;
-  border: solid rgba(255, 255, 255, 0.75);
-  border-width: 1px 1px 0 0;
-  border-radius: 0 0 0 8px; /* square, but for the window's own bottom-left corner */
-  background: color-mix(in srgb, var(--sky) 30%, rgba(246, 249, 250, 0.72));
-  backdrop-filter: blur(30px) saturate(1.5);
-  box-shadow:
-    0 0 0 1px var(--stroke),
-    0 22px 56px -14px rgba(27, 41, 51, 0.4);
-  /* While it floats, none of it drags the window: the pointer has to count as
-     being on the sidebar everywhere, or it would close under the hand. */
+  inset: -1px auto 0 0;
+  width: calc(var(--sidebar) + var(--gap));
+  padding: 5px 10px 10px;
+  background: var(--ground);
+  /* While it floats, only its head drags the window: over the rest the pointer
+     has to count as being on the sidebar. */
   -webkit-app-region: no-drag;
 }
 
@@ -147,42 +174,42 @@ button:disabled {
   inset: -8px -18px -8px -8px;
 }
 
-.window.compact:not(.peek) .sidebar {
-  display: none;
-}
-
-.window.compact .stage {
-  grid-column: 1 / -1;
-  grid-row: 1 / -1;
-}
-
-.window.compact .top {
-  padding: 0 4px 0 6px;
-}
-
-.window.compact .tint {
-  padding-top: calc(var(--bar) + 2px);
-}
-
-.window.compact .glass {
-  padding-top: var(--bar); /* the frame's top side is the bar */
-  border-radius: 8px; /* the same curve Windows gives the window */
+/* The edge of the page, as it is beside a sidebar that stays, and the shadow the paper throws on it. */
+.window.peek .sidebar::after {
+  content: "";
+  position: absolute;
+  inset: 1px auto var(--rim) 100%;
+  width: 34px;
+  border-radius: var(--radius-page) 0 0 var(--radius-page);
+  background: linear-gradient(to right, rgba(22, 25, 27, 0.13), rgba(22, 25, 27, 0.05) 30%, rgba(22, 25, 27, 0.015) 65%, transparent);
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.55),
-    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.95),
-    inset 0 -1.5px 0.5px rgba(27, 41, 51, 0.16);
+    0 0 0 1px var(--seam),
+    0 0 0 var(--radius-page) var(--ground);
+  /* Its own edge is drawn just outside of it, over that of the page. */
+  clip-path: inset(-1px 0 -1px -1px);
+  pointer-events: none;
 }
 
-.window.compact .glass::after {
-  display: none; /* the corner glints belong to a thicker rim */
+.window.bare.peek .sidebar {
+  top: 0;
 }
 
-.window.compact .page {
-  box-shadow: 0 0 0 1px rgba(27, 41, 51, 0.16);
+.window.bare.peek .sidebar::after {
+  top: var(--rim);
 }
 
-/* The way back: the whole left margin and rim call the sidebar out, and a
-   small grip in the middle of it shows that there is something to pull. */
+.window.bare.speaks.peek .sidebar::after {
+  top: var(--bar);
+}
+
+/* Of two pages, the one that is worked in has the strong edge, there as well. */
+.window.peek:not(.side-right):has(.page.focus:first-child) .sidebar::after,
+.window.side-right.peek:has(.page.focus:last-child) .sidebar::after {
+  --seam: var(--stroke-strong);
+}
+
+/* The way back: the whole margin on that side calls the sidebar out, and a
+   small mark in the middle of it shows that there is something to pull. */
 .edge {
   position: absolute;
   z-index: 2;
@@ -194,12 +221,12 @@ button:disabled {
 .edge::after {
   content: "";
   position: absolute;
-  left: 2px;
-  top: calc(50% - 20px);
-  width: 4px;
-  height: 40px;
-  border: 1px solid var(--stroke-strong);
-  border-radius: 2px;
+  left: calc(50% - 1px);
+  top: calc(50% - 14px);
+  width: 2px;
+  height: 28px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--ink) 30%, transparent);
 }
 
 /* Sidebar */
@@ -225,11 +252,7 @@ button:disabled {
   -webkit-app-region: no-drag;
 }
 
-/*
- * Top bar. No strip of its own: the controls sit straight on whatever is
- * behind them. Beside the sidebar that is the sky; in compact mode it is the
- * glass frame, which carries the colours of the top of the page.
- */
+/* Top bar. No strip of its own: the controls sit straight on the window's paper. */
 .top {
   grid-column: 1 / -1;
   grid-row: 1;
@@ -282,9 +305,20 @@ button:disabled {
 }
 
 .address-text {
-  display: block;
+  display: flex;
+  justify-content: center;
+}
+
+.address-site,
+.address-rest {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Cut short at its beginning, not at its end. */
+.address-site {
+  direction: rtl;
 }
 
 .address {
@@ -322,14 +356,6 @@ button:disabled {
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 
-/* On a dark page the glass under the bar is dark, so the ink turns light. */
-.window.compact.on-dark .top {
-  --ink: #fff;
-  --ink-soft: rgba(255, 255, 255, 0.75);
-  --stroke: rgba(255, 255, 255, 0.32);
-  --stroke-strong: rgba(255, 255, 255, 0.75);
-}
-
 .favs {
   display: flex;
   flex-wrap: wrap;
@@ -343,13 +369,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   font-weight: 500;
-  border: 1px solid var(--stroke);
   border-radius: var(--radius-row);
-}
-
-.fav:hover,
-.fav.current {
-  border-color: var(--stroke-strong);
 }
 
 .fav img {
@@ -446,19 +466,11 @@ input.space-name {
   background: var(--ink);
 }
 
-.fav.drop-before {
-  box-shadow: -4px 0 0 -2px var(--ink);
-}
-
-.favs.at-end .fav:last-of-type {
-  box-shadow: 4px 0 0 -2px var(--ink);
-}
-
 .lifted {
   opacity: 0.3;
 }
 
-/* The right-click menu: a small pane of the same frosted glass, its rows outlined as they are pointed at. */
+/* The right-click menu: a small frosted pane, its rows outlined as they are pointed at. */
 .menu-layer {
   position: fixed;
   inset: 0;
@@ -839,94 +851,15 @@ input.space-name {
   border-color: var(--stroke-strong);
 }
 
-/* Stage: the page in its glass */
+/* Stage: the page, or two of them */
 
 .stage {
   /* Placed by the grid; it comes before the sidebar and the bar in the document. */
   grid-column: 2;
   grid-row: 2;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-/*
- * The page sits in a rim of thick glass. The glass has no colour of its own:
- * it shows the edge of the page mirrored and softened inside it, the way a
- * heavy pane does, so its tint is always whatever the page is showing.
- */
-.glass {
-  position: relative;
-  flex: 1;
   min-height: 0;
   display: flex;
-  padding: var(--rim);
-  border-radius: calc(var(--radius-page) + var(--rim));
-  /* A sheen across the pane: brightest where light enters, top left. */
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.5) 0%,
-    rgba(255, 255, 255, 0.16) 24%,
-    rgba(255, 255, 255, 0.08) 68%,
-    rgba(255, 255, 255, 0.3) 100%
-  );
-  box-shadow:
-    /* outer edge: a bright bevel on top, a dark one beneath */
-    inset 0 0 0 1px rgba(255, 255, 255, 0.55),
-    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.95),
-    inset 0 -1.5px 0.5px rgba(27, 41, 51, 0.16),
-    /* the body of the glass curving away from each edge */
-    inset 0 0 7px 1px rgba(255, 255, 255, 0.45),
-    /* its shadow on the sky */
-    0 1px 2px rgba(27, 41, 51, 0.08),
-    0 16px 36px -18px rgba(27, 41, 51, 0.38);
-}
-
-/* Light caught on two opposite corners of the rim. */
-.glass::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  padding: 1.5px;
-  border-radius: inherit;
-  pointer-events: none;
-  background: conic-gradient(
-    from 270deg,
-    rgba(255, 255, 255, 0) 0deg,
-    #fff 37deg,
-    rgba(255, 255, 255, 0) 80deg,
-    rgba(255, 255, 255, 0) 180deg,
-    rgba(255, 255, 255, 0.85) 217deg,
-    rgba(255, 255, 255, 0) 255deg,
-    rgba(255, 255, 255, 0) 360deg
-  );
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-}
-
-/* What the glass shows: two layers that cross-fade as the page changes,
-   each cut down to the rim. */
-.tint {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  padding: calc(var(--rim) + 2px);
-  border-radius: inherit;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  pointer-events: none;
-  opacity: 0;
-  will-change: opacity;
-}
-
-.tint.on {
-  opacity: 1;
-}
-
-.tint canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
 }
 
 .page {
@@ -937,12 +870,8 @@ input.space-name {
   justify-content: center;
   border-radius: var(--radius-page);
   background: rgba(255, 255, 255, 0.55) center / cover no-repeat;
-  box-shadow:
-    /* where the page meets the glass: a fine dark seam, then a lit inner bevel */
-    0 0 0 1px rgba(27, 41, 51, 0.2),
-    0 0 0 2px rgba(255, 255, 255, 0.35),
-    0 1px 1px 2px rgba(255, 255, 255, 0.5);
-  /* The glass rim around it drags the window; the page itself must not. */
+  box-shadow: 0 0 0 1px var(--seam);
+  /* The margin around it drags the window; the page itself must not. */
   -webkit-app-region: no-drag;
 }
 
@@ -1041,10 +970,6 @@ input.space-name {
   .caption button,
   .new-tab {
     transition: border-color 120ms ease;
-  }
-
-  .tint {
-    transition: opacity 320ms linear;
   }
 
   .window.peek .sidebar {
@@ -1207,11 +1132,6 @@ input.space-name {
     transform: scale(0.97);
   }
 
-  /* The bar's ink changes with the page behind it; let it turn, not flip. */
-  .top {
-    transition: color 320ms ease;
-  }
-
   .address-text {
     transition:
       opacity 280ms ease,
@@ -1292,8 +1212,8 @@ input.space-name {
 
 /*
  * Dark. The same drawing in the same outlines, in a deep shade of the space's
- * own colour: the sky keeps its hue and loses its light. The ink turns pale
- * and the panes of glass turn to smoked glass of the same shade.
+ * own colour: the ground keeps its hue and loses its light. The ink turns
+ * pale, and the panes that lie over it are frosted in the same shade.
  */
 :root.dark {
   color-scheme: dark;
@@ -1301,6 +1221,11 @@ input.space-name {
   --ink-soft: #a4a7ab;
   --stroke: rgba(233, 234, 236, 0.16);
   --stroke-strong: rgba(233, 234, 236, 0.58);
+  --tile: rgba(255, 255, 255, 0.1);
+  --raised: inset 1px 1px 0 -0.5px rgba(255, 255, 255, 0.16), 1px 1.5px 2px rgba(0, 0, 0, 0.45), 3px 4px 7px -1px rgba(0, 0, 0, 0.45), 6px 9px 16px -4px rgba(0, 0, 0, 0.55);
+  --rising: 1px 1.5px 2px rgba(0, 0, 0, 0.35), 2px 3px 7px -1px rgba(0, 0, 0, 0.35);
+  --hollow: rgba(0, 0, 0, 0.2);
+  --sunk: inset 1px 1px 0 rgba(0, 0, 0, 0.24), inset 1px 2px 5px rgba(0, 0, 0, 0.3), inset -1px -1px 0 rgba(255, 255, 255, 0.055);
 }
 
 .dark body {
@@ -1309,35 +1234,7 @@ input.space-name {
 
 .dark .window {
   --night: oklch(from var(--sky) 0.215 calc(c * 0.8) h);
-  --night-deep: oklch(from var(--sky) 0.175 calc(c * 0.7) h);
   --pane: oklch(from var(--sky) 0.27 calc(c * 0.7) h / 0.86);
-  background: linear-gradient(180deg, var(--night) 0%, var(--night-deep) 100%);
-}
-
-.dark .window.compact {
-  background: var(--night-deep);
-}
-
-/* In compact the bar lies on glass that shows the page: dark ink over a light page, even at night. */
-.dark .window.compact:not(.on-dark) .top {
-  --ink: #16191b;
-  --ink-soft: #4a5257;
-  --stroke: rgba(22, 25, 27, 0.2);
-  --stroke-strong: #16191b;
-}
-
-.dark .window.peek .sidebar {
-  border-color: rgba(255, 255, 255, 0.13);
-  background: var(--pane);
-  box-shadow: 0 22px 56px -14px rgba(0, 0, 0, 0.7);
-}
-
-.dark .glass {
-  background: none;
-}
-
-.dark .window:not(.compact) .page {
-  box-shadow: 0 12px 30px -18px rgba(0, 0, 0, 0.8);
 }
 
 .dark .page {
@@ -1346,17 +1243,6 @@ input.space-name {
 
 .dark .page-mark {
   color: rgba(233, 234, 236, 0.4);
-}
-
-.dark .window.compact .glass {
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
-    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.28),
-    inset 0 -1.5px 0.5px rgba(0, 0, 0, 0.4);
-}
-
-.dark .window.compact .page {
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
 }
 
 .dark .menu,
@@ -1381,7 +1267,6 @@ input.space-name {
 /* Black: dark with the colour taken out, flat and nearly black. */
 .black .window {
   --night: #111112;
-  --night-deep: #111112;
   --pane: rgba(28, 28, 29, 0.88);
 }
 
@@ -1661,10 +1546,8 @@ input.space-name {
 }
 
 /* The half that is not in charge is marked only by being a touch quieter at its edge. */
-.window:not(.compact) .page.focus {
-  box-shadow:
-    0 0 0 1px var(--stroke-strong),
-    0 12px 30px -18px rgba(27, 41, 51, 0.35);
+.page.focus {
+  box-shadow: 0 0 0 1px var(--stroke-strong);
 }
 
 .tab.beside {
@@ -2459,20 +2342,23 @@ browser-action-list::part(action):hover {
 
 .agent-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
+}
+
+.agent-controls .agent-go {
+  margin-left: auto;
 }
 
 .agent-efforts {
   display: flex;
-  gap: 1px;
   min-width: 0;
 }
 
 .agent-efforts button {
   height: 24px;
-  padding: 0 8px;
+  padding: 0 5px;
   border: 1px solid transparent;
   border-radius: 12px;
   color: var(--ink-soft);
@@ -2591,19 +2477,28 @@ browser-action-list::part(action):hover {
   inset: 0 0 0 auto;
 }
 
-.window.side-right .edge::after {
-  left: auto;
-  right: 2px;
-}
-
 .window.side-right.peek .sidebar {
-  inset: 0 0 0 auto;
-  border-width: 1px 0 0 1px;
-  border-radius: 0 0 8px 0;
+  right: 0;
+  left: auto;
 }
 
 .window.side-right.peek .sidebar::before {
   inset: -8px -8px -8px -18px;
+}
+
+.window.side-right.peek .sidebar::after {
+  right: 100%;
+  left: auto;
+  border-radius: 0 var(--radius-page) var(--radius-page) 0;
+  background: linear-gradient(to left, rgba(22, 25, 27, 0.13), rgba(22, 25, 27, 0.05) 30%, rgba(22, 25, 27, 0.015) 65%, transparent);
+  clip-path: inset(-1px -1px -1px 0);
+}
+
+/* Over the agent's panel there is no page whose edge it could be. */
+.window.side-right.with-agent.peek .sidebar::after {
+  inset: 0 100% 0 auto;
+  border-radius: 0;
+  box-shadow: 1px 0 0 var(--seam);
 }
 
 .window.side-right.peek .sidebar-grip {
@@ -2627,17 +2522,16 @@ browser-action-list::part(action):hover {
 /*
  * The address in the sidebar. The bar's row shrinks to a margin, the page
  * takes its height, and the sidebar runs the full height of the window with
- * the page controls and the address at its head.
+ * the page controls and the address at its head. Put away, it takes the bar
+ * with it, and the page has the whole window but for the margin.
  */
 .window.bar-side {
-  grid-template-rows: var(--gap) minmax(0, 1fr);
-
   .sidebar {
     grid-row: 1 / -1;
   }
 
-  /* Written to outweigh the padding a sidebar on the right sets for itself. */
-  &:not(.compact) .sidebar {
+  /* Written to outweigh the padding a sidebar on the right, or over the page, sets for itself. */
+  &:is(.peek, :not(.compact)) .sidebar {
     padding-top: 0;
   }
 
@@ -2647,21 +2541,25 @@ browser-action-list::part(action):hover {
   }
 }
 
+.window.bar-side.mac:not(.bare) {
+  grid-template-rows: var(--gap) minmax(0, 1fr);
+}
+
 /* Off a Mac the window's buttons still need their row; beside a sidebar on the left it runs above the page alone. */
-.window.bar-side:not(.mac) {
+.window.bar-side:not(.mac):not(.bare) {
   grid-template-rows: var(--bar) minmax(0, 1fr);
 }
 
-.window.bar-side:not(.mac):not(.side-right) .top {
+.window.bar-side:not(.mac):not(.bare):not(.side-right) .top {
   grid-column: 2 / -1;
 }
 
-.window.bar-side.side-right:not(.mac) .sidebar {
+.window.bar-side.side-right:not(.mac):not(.bare) .sidebar {
   grid-row: 2;
 }
 
 /* A Mac's three buttons stay at the top left: with the sidebar on the right they need a strip of their own above the page. */
-.window.bar-side.side-right.mac {
+.window.bar-side.side-right.mac:not(.bare) {
   grid-template-rows: 28px minmax(0, 1fr);
 }
 
@@ -2675,7 +2573,7 @@ browser-action-list::part(action):hover {
     margin-left: 0;
   }
 
-  .window.bar-side.side-right.mac {
+  .window.bar-side.side-right.mac:not(.bare) {
     grid-template-rows: var(--gap) minmax(0, 1fr);
   }
 }
@@ -2685,19 +2583,104 @@ browser-action-list::part(action):hover {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  container: side-bar / inline-size;
 }
 
 /* The height of the bar it replaces, so the controls line up with a Mac's buttons. */
 .side-bar-row {
+  --apart: 2px;
+  --wide: 28px;
+  --wider: 34px;
   min-height: var(--bar);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  column-gap: 2px;
+  column-gap: var(--apart);
+}
+
+/* They do so whatever has to go below. */
+.side-bar-row .nav {
+  min-height: var(--bar);
+  gap: var(--apart);
+}
+
+.side-bar-row .nav button {
+  width: var(--wide);
+}
+
+.side-bar-row .caption > button {
+  width: var(--wider);
+}
+
+/* In a narrow sidebar they stand closer, before any has to go below. Off a Mac there are the window's own three as well. */
+@container side-bar (max-width: 221px) {
+  .side-bar-row {
+    --apart: 0px;
+    --wider: 28px;
+  }
+}
+
+@container side-bar (max-width: 209px) {
+  .side-bar-row {
+    --wide: 22px;
+    --wider: 22px;
+  }
+}
+
+@container side-bar (max-width: 261px) {
+  .bare:not(.mac) .side-bar-row {
+    --apart: 0px;
+    --wider: 28px;
+  }
+}
+
+@container side-bar (max-width: 223px) {
+  .bare:not(.mac) .side-bar-row {
+    --wide: 22px;
+    --wider: 22px;
+  }
 }
 
 .side-bar-row .caption {
+  gap: var(--apart);
   margin-left: auto;
+}
+
+/* A Mac's three buttons, as macOS draws them, for the head of a sidebar that is not on their side. */
+.lights {
+  display: flex;
+  gap: 9px;
+  margin: 0 5px 0 3px;
+}
+
+.lights button {
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: transparent;
+}
+
+.lights .close {
+  background: #ff5c60;
+}
+
+.lights .minimise {
+  background: #fac800;
+}
+
+.lights .fill {
+  background: #35c759;
+}
+
+.lights:hover button {
+  color: rgba(0, 0, 0, 0.55);
+}
+
+/* Over the page, its head is the one part that moves the window: a bar that does is not there then. */
+.window.bare.peek .side-bar-row {
+  -webkit-app-region: drag;
 }
 
 .side-bar .address,
@@ -2709,13 +2692,38 @@ browser-action-list::part(action):hover {
   border-radius: var(--radius-row);
 }
 
+/* Cut into the paper: the one place in the sidebar that is written into, and told at a glance from the
+   rows, which have no edges of their own. The site's name leads, and the rest of the address follows. */
 .side-bar .address {
-  padding: 0 11px;
-  text-align: start;
+  height: 34px;
+  padding: 0 12px;
+  color: var(--ink-soft);
+  border: 0;
+  background: var(--hollow);
+  box-shadow: var(--sunk);
+}
+
+.side-bar .address:hover {
+  background: color-mix(in srgb, var(--ink) 3%, var(--hollow));
+}
+
+.side-bar .address-text {
+  justify-content: flex-start;
+}
+
+.side-bar .address:not(.empty) .address-site {
+  flex: none;
+  max-width: 100%;
+  font-weight: 500;
+  color: var(--ink);
 }
 
 .side-bar .address.note {
   justify-content: flex-start;
+}
+
+.side-bar .address.loading::after {
+  inset: 0;
 }
 
 /* A question has more to say than a sidebar is wide: it wraps, with its answers beneath it. */
@@ -2764,6 +2772,7 @@ browser-action-list::part(action):hover {
   .favs {
     flex: none;
     flex-wrap: nowrap;
+    margin-top: 0;
   }
 
   .fav {
@@ -2891,43 +2900,47 @@ browser-action-list::part(action):hover {
  * Paper. One flat ground in place of the sky, with only a breath of the
  * space's colour in it, and a page with a drawn edge and no shadow.
  */
-.window,
-.window.compact {
-  background: color-mix(in srgb, var(--sky) 10%, #eef0ef);
+.window {
+  --ground: color-mix(in srgb, var(--sky) 10%, #eef0ef);
 }
 
-.dark .window,
-.dark .window.compact {
-  background: var(--night);
+.dark .window {
+  --ground: var(--night);
 }
 
-.window:not(.compact) .page {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent);
-}
-
-.window:not(.compact) .page.focus {
-  box-shadow: 0 0 0 1px var(--stroke-strong);
-}
-
-/* Outlines are kept for state: the address and the favourites are bare until touched. */
+/* Outlines are kept for state: the address is bare until touched. */
 .address {
   font-size: 13px;
   border-color: transparent;
 }
 
-.address:hover,
-.fav:hover {
+.address:hover {
   border-color: var(--stroke);
 }
 
+/* A favourite is a small tile. The one in front stands up from the paper, and one that is pointed at begins to. */
 .fav {
   width: 30px;
   height: 30px;
-  border-color: transparent;
+  border: 0;
+}
+
+.fav:hover {
+  background: color-mix(in srgb, var(--tile) 55%, transparent);
+  box-shadow: var(--rising);
 }
 
 .fav.current {
-  border-color: var(--stroke-strong);
+  background: var(--tile);
+  box-shadow: var(--raised);
+}
+
+.fav.drop-before {
+  box-shadow: -4px 0 0 -2px var(--ink);
+}
+
+.favs.at-end .fav:last-of-type {
+  box-shadow: 4px 0 0 -2px var(--ink);
 }
 
 .favs {
@@ -3102,14 +3115,16 @@ browser-action-list::part(action):hover {
  * Live. What is playing or under way keeps a place at the foot of the
  * sidebar, above the spaces, whichever space is showing. At rest each is one
  * row: a picture, two lines, and the buttons worth going back to the page for.
- * Resting on it unfolds the rest above the row, so the row itself stays where
- * the pointer is.
+ * What plays is worked from there as well as from its own page, along to any
+ * place in it by the line at its foot. Resting on a card unfolds the rest
+ * above the row, so everything in the row stays where the pointer is.
  */
 .live {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  container-type: inline-size;
 }
 
 .live-card {
@@ -3137,7 +3152,7 @@ browser-action-list::part(action):hover {
   height: 46px;
   display: flex;
   align-items: center;
-  padding: 0 5px 0 6px;
+  padding: 0 5px 0 7px;
 }
 
 /* The picture and the name are one button: the way to the page. */
@@ -3191,7 +3206,7 @@ img.live-art {
 }
 
 .live-title,
-.live-sub {
+.live-sub > span {
   display: block;
   white-space: nowrap;
   overflow: hidden;
@@ -3203,6 +3218,8 @@ img.live-art {
 }
 
 .live-sub {
+  display: flex;
+  gap: 7px;
   font-size: 11.5px;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
@@ -3222,6 +3239,23 @@ img.live-art {
 
 .live-act:hover {
   border-color: var(--stroke);
+}
+
+/* Beside the one that starts and stops it, and quieter. */
+.live-act.quiet {
+  width: 24px;
+  color: var(--ink-soft);
+}
+
+.live-act.quiet:hover {
+  color: var(--ink);
+}
+
+/* Where there is no room for both, there is still the way on. */
+@container (max-width: 204px) {
+  .live-go + .live-act.quiet:not(:last-child) {
+    display: none;
+  }
 }
 
 /* Off is a state worth seeing at a glance, so it gets the firm outline. */
@@ -3254,8 +3288,55 @@ img.live-art {
   background: var(--ink);
 }
 
-.live-card.open .live-line {
+.live-card.open span.live-line {
   opacity: 0;
+}
+
+/* Of what plays it is also the way along it. It is wider to the hand than to the eye, and thickens under it. */
+.live-row:has(+ input.live-line) {
+  height: 44px;
+}
+
+input.live-line {
+  --thick: 2px;
+  position: relative;
+  bottom: auto;
+  display: block;
+  width: calc(100% - 14px);
+  height: 14px;
+  margin: -7px 7px -1px;
+  appearance: none;
+  background: none;
+  outline: none;
+  cursor: pointer;
+}
+
+input.live-line:disabled {
+  pointer-events: none;
+}
+
+input.live-line:is(:hover, :active, :focus-visible) {
+  --thick: 4px;
+}
+
+input.live-line::-webkit-slider-runnable-track {
+  height: var(--thick);
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--ink) calc(var(--at, 0) * 100%), var(--stroke) 0);
+}
+
+input.live-line::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: calc(var(--thick) / 2 - 5px);
+  border-radius: 50%;
+  background: var(--ink);
+  transform: scale(0);
+}
+
+input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
+  transform: none;
 }
 
 .live-fold {
@@ -3328,58 +3409,11 @@ img.live-art {
   display: block;
 }
 
-/* The picture has gone up there, and is not shown twice. The words begin where the scrubber does. */
+/* The picture has gone up there, and is not shown twice. The words go to where the line begins. */
 .live-card.open:has(> .live-fold > :is(.ledge, .live-picture:not(.call))) img.live-art {
-  width: 5px;
+  width: 0;
   margin-right: -9px;
   opacity: 0;
-}
-
-.live-scrub {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 11px 0;
-  font-size: 11px;
-  color: var(--ink-soft);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Previous and next unfold with the rest. In the row they would push the pause button out from under the pointer. */
-.live-scrub .live-act {
-  width: 24px;
-  height: 24px;
-  margin: 0 -5px;
-}
-
-.live-scrub input {
-  flex: 1;
-  min-width: 0;
-  height: 14px;
-  margin: 0;
-  appearance: none;
-  background: linear-gradient(to right, var(--ink) calc(var(--at, 0) * 100%), var(--stroke) 0) center / 100% 1.5px no-repeat;
-  cursor: pointer;
-}
-
-.live-scrub input::-webkit-slider-thumb {
-  appearance: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--ink);
-}
-
-.live-now {
-  flex: 1;
-}
-
-.live-scrub input:disabled {
-  cursor: default;
-}
-
-.live-scrub input:disabled::-webkit-slider-thumb {
-  visibility: hidden;
 }
 
 .live-notes {
@@ -3694,6 +3728,16 @@ img.live-art {
       border-color 140ms ease;
   }
 
+  input.live-line::-webkit-slider-runnable-track {
+    transition: height 120ms ease;
+  }
+
+  input.live-line::-webkit-slider-thumb {
+    transition:
+      transform 140ms ease,
+      margin-top 120ms ease;
+  }
+
   img.live-art {
     transition:
       width 300ms var(--settle),
@@ -3734,6 +3778,7 @@ img.live-art {
   .live {
     flex-direction: row;
     gap: 6px;
+    container-type: normal;
   }
 
   .live-card.gone {
@@ -3743,6 +3788,17 @@ img.live-art {
   .live-row {
     height: 28px;
     padding: 0 2px 0 4px;
+  }
+
+  /* There the line is only to be read. */
+  input.live-line {
+    --thick: 1.5px;
+    position: absolute;
+    bottom: 0;
+    width: 100%;
+    height: 1.5px;
+    margin: 0;
+    pointer-events: none;
   }
 
   .live-go {
@@ -3772,9 +3828,399 @@ img.live-art {
     height: 24px;
   }
 
+  .live-act.quiet {
+    width: 20px;
+  }
+
   .live-word {
     margin: 0 2px 0 0;
     padding: 1px 8px;
     border-radius: 7px;
+  }
+}
+
+/*
+ * A new tab's page: the one page the shell draws itself, in the place of the page there is not. Behind it
+ * lies a picture out of focus, and on that it is written in white, in the thin letters of the computer's
+ * own typeface: the time and the day at its head, the greeting in the middle with the field under it, and
+ * the sites gone to most as a row of tiles below. It is the same in every theme, as a page is.
+ */
+.window.blank .page {
+  background: none;
+}
+
+.newtab {
+  /* Its own ink, whatever the window's is. */
+  --ink: #fff;
+  --ink-soft: rgba(255, 255, 255, 0.76);
+  --stroke: rgba(255, 255, 255, 0.2);
+  --stroke-strong: rgba(255, 255, 255, 0.62);
+  --shade: 0 1px 2px rgba(0, 0, 0, 0.14), 0 2px 14px rgba(0, 0, 0, 0.2);
+  position: relative;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+  border-radius: inherit;
+  container-type: size;
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  background: #20303a;
+}
+
+.newtab-backdrop,
+.newtab-picture {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* A picture of the person's own lies there out of focus as well, and a little dimmed, so the writing stands
+   clear of it. Its edges would show through the blur, so it reaches past the page on every side. */
+.newtab-picture {
+  inset: -36px;
+  width: calc(100% + 72px);
+  height: calc(100% + 72px);
+  object-fit: cover;
+  filter: blur(16px) brightness(0.86);
+}
+
+.newtab.pale .newtab-picture {
+  filter: blur(16px) brightness(0.68);
+}
+
+.newtab.sharp .newtab-picture {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  filter: brightness(0.8);
+}
+
+.newtab.sharp.pale .newtab-picture {
+  filter: brightness(0.62);
+}
+
+.newtab-words {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  justify-items: center;
+  padding: 11cqh 24px 15cqh;
+  text-shadow: var(--shade);
+}
+
+.newtab-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.newtab-time {
+  font-size: clamp(50px, 10.8cqh, 96px);
+  font-weight: 200;
+  line-height: 1.04;
+  letter-spacing: -0.015em;
+}
+
+.newtab-day {
+  margin-top: 0.25em;
+  font-size: clamp(14px, 2.2cqh, 18px);
+  font-weight: 400;
+}
+
+.newtab-middle {
+  align-self: center;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.newtab-greeting {
+  margin: 0;
+  font-size: clamp(24px, 4.7cqh, 40px);
+  font-weight: 300;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  text-shadow: inherit;
+  border-radius: 8px;
+}
+
+/* The name is the person's to change where it stands: a line under it says so when it is pointed at. */
+.newtab-name {
+  field-sizing: content;
+  min-width: 1ch;
+  max-width: 16ch;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-shadow: inherit;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: 1px;
+  user-select: text;
+}
+
+.newtab-name:hover {
+  text-decoration: underline 1px rgba(255, 255, 255, 0.5);
+}
+
+.newtab-name:focus-visible {
+  outline: none;
+  text-decoration: underline 1px #fff;
+}
+
+.newtab-name::placeholder {
+  color: var(--ink-soft);
+}
+
+/* The field is a pane of glass on the picture. */
+.newtab-field {
+  position: relative;
+  width: min(440px, 100%);
+  margin-top: clamp(16px, 3.6cqh, 30px);
+  text-shadow: none;
+}
+
+.newtab-field input {
+  width: 100%;
+  height: 42px;
+  padding: 0 16px;
+  font: inherit;
+  font-size: 15px;
+  color: #fff;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.17);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 2px 16px rgba(0, 0, 0, 0.1);
+  backdrop-filter: blur(22px) saturate(1.3);
+  user-select: text;
+}
+
+.newtab-field input::placeholder {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.newtab-field input:focus-visible {
+  outline: none;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* What the field offers hangs under it, on darker glass, over the middle of the page. */
+.newtab-rows {
+  position: absolute;
+  z-index: 1;
+  inset: calc(100% + 6px) 0 auto;
+  padding: 2px 5px 5px;
+  border-radius: 16px;
+  background: rgba(24, 28, 33, 0.66);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.13),
+    0 18px 44px -14px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(30px) saturate(1.4);
+}
+
+.newtab-rows .bar-rows {
+  max-height: min(42cqh, 300px);
+}
+
+.newtab-rows .bar-row {
+  border-radius: 11px;
+}
+
+.newtab-sites {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px 22px;
+}
+
+/* While the field has something to offer, the sites make way for it: one thing at a time. */
+.newtab-words:has(.newtab-field.offering) .newtab-sites {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.newtab-site {
+  position: relative;
+  flex: none;
+  border-radius: 12px;
+}
+
+/* A tile as a telephone has them: the site's mark on white. */
+.newtab-tile {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.16),
+    0 4px 14px rgba(0, 0, 0, 0.16);
+}
+
+.newtab-tile img {
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  object-fit: contain;
+}
+
+.newtab-letter {
+  font-size: 20px;
+  font-weight: 500;
+  color: #4a5257;
+  text-shadow: none;
+}
+
+.newtab-site:hover .newtab-tile,
+.newtab-site:focus-visible .newtab-tile {
+  transform: translateY(-2px) scale(1.05);
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.18),
+    0 10px 24px rgba(0, 0, 0, 0.24);
+}
+
+.newtab-site:active .newtab-tile {
+  transform: scale(0.97);
+}
+
+.newtab-site:focus-visible {
+  outline: none;
+}
+
+.newtab-site:focus-visible .newtab-tile {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+/* Whose it is, under the one that is pointed at. */
+.newtab-site-name {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 0;
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.newtab-site:hover .newtab-site-name,
+.newtab-site:focus-visible .newtab-site-name {
+  opacity: 1;
+}
+
+.newtab-none {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+/* What can be changed about the page, in its corner. */
+.newtab-cog {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.82);
+  border-radius: 50%;
+  filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.3));
+}
+
+.newtab-cog:hover,
+.newtab-cog:focus-visible {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.newtab-cog:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+/* Five to a row where ten have no room: never nine and one. */
+@container (max-width: 740px) {
+  .newtab-sites {
+    max-width: 340px;
+  }
+}
+
+/* A low window drops the day, and then the sites, before anything is cut off. */
+@container (max-height: 470px) {
+  .newtab-words {
+    padding-top: 7cqh;
+    padding-bottom: 9cqh;
+  }
+}
+
+@container (max-height: 400px) {
+  .newtab-day {
+    display: none;
+  }
+}
+
+@container (max-height: 330px) {
+  .newtab-sites {
+    display: none;
+  }
+}
+
+/* While it is in front, the row of a new tab is the one in the list. */
+.new-tab.current {
+  color: var(--ink);
+  font-weight: 500;
+  border-color: var(--stroke-strong);
+}
+
+/* A picture held over the page: where it would go is the whole of it. */
+.newtab.over::after {
+  content: "Let go, and it lies behind every new tab";
+  position: absolute;
+  inset: 8px;
+  display: grid;
+  place-items: end center;
+  padding-bottom: 22px;
+  font-size: 13px;
+  color: #fff;
+  text-shadow: var(--shade);
+  border: 1.5px dashed rgba(255, 255, 255, 0.85);
+  border-radius: calc(var(--radius-page) - 4px);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .newtab-tile {
+    transition:
+      box-shadow 160ms ease,
+      transform 160ms ease;
+  }
+
+  .newtab-sites,
+  .newtab-site-name {
+    transition: opacity 140ms ease;
+  }
+
+  /* It comes as a page does: at once, and whole. */
+  .newtab-words,
+  .newtab-cog {
+    animation: arrive 200ms ease both;
   }
 }

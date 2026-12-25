@@ -49,7 +49,7 @@ before(async () => {
   // What is typed into a terminal here stays out of the person's own history, and their shell's settings out of the test.
   writeFileSync(join(aer.profile, ".zshrc"), "");
   await aer.start([], web.flags, { AER_GH: "aer-test-has-no-gh", AER_LAUNCHER: launcher, AER_AGENT_URL: claude.url, AER_AGENT_KEY: "test-key", ZDOTDIR: aer.profile, HISTFILE: join(aer.profile, "history") });
-  await aer.closeBar();
+  await aer.newTab();
   // Its small programs are started from beside it.
   const told = readFileSync(join(aer.profile, "aer-host", WINDOWS ? "aer-mcp.cmd" : "aer-mcp"), "utf8");
   home = dirname(resolve(told.match(/[^"\n]*aer-mcp\.cjs/)[0]));
@@ -78,7 +78,8 @@ function layOut(more, hot = true) {
   return build.stamp;
 }
 const mark = name => ({ "chromium/app.js": `\n;document.documentElement.dataset.made = ${JSON.stringify(name)};` });
-const shellIs = name => until("the shell of the build " + name, () => aer.shell.eval(`document.documentElement.dataset.made === ${JSON.stringify(name)} && !!document.querySelector(".tab.current")`).catch(() => false));
+// It is there once it has its tabs: one of them is in front, or a new tab's page is.
+const shellIs = name => until("the shell of the build " + name, () => aer.shell.eval(`document.documentElement.dataset.made === ${JSON.stringify(name)} && !!document.querySelector(".tab.current, .new-tab.current")`).catch(() => false));
 const outcome = () => until("word of what has come of it", () => said("taken.json")?.number === number && said("taken.json"));
 const tabs = () => aer.shell.eval(`[...document.querySelectorAll(".tab[data-id]")].map(t => [t.dataset.id, t.querySelector(".tab-name").textContent, t.className, t.querySelector(".tab-state")?.className ?? "", t.querySelector(".tab-tag")?.textContent ?? ""].join(" | "))`);
 /** What the button at the foot of the sidebar says, if there is one. */
@@ -149,14 +150,14 @@ test("a newer interface is there at once, and pages, terminals and what is open 
   await until("another tab in front", async () => (await aer.tabs()).find(t => t.id === asleep).current);
 });
 
-test("the command bar is open again, with what was typed, and the page is there once it is closed", { skip }, async () => {
+test("a new tab is open again, with what was typed, and the page is there once it is left", { skip }, async () => {
   const id = await aer.openTab("https://notes.example/under");
   const under = await aer.page("notes.example/under");
   await shortcut("new-tab");
-  await until("the command bar", () => aer.shell.eval(`document.activeElement?.closest?.(".bar") != null`));
+  await aer.newTab();
   await aer.shell.type("half a thought");
   await sleep(400);
-  const typed = () => until("the command bar", () => aer.shell.eval(`document.activeElement?.closest?.(".bar") && document.activeElement.value`));
+  const typed = () => until("the new tab's field", () => aer.shell.eval(`document.activeElement?.closest?.(".newtab-field") && document.activeElement.value`));
   layOut(mark("three"));
   await shellIs("three");
   assert.equal(await typed(), "half a thought");
@@ -180,7 +181,7 @@ test("the command bar is open again, with what was typed, and the page is there 
   assert.equal(await typed(), "half a thought");
   assert.deepEqual(await outcome(), { number, inPlace: true });
   await sleep(500);
-  await aer.closeBar();
+  await aer.leaveNewTab();
   await until("the page in sight", () => under.eval(`document.visibilityState === "visible"`));
   assert.equal((await aer.tabs()).find(t => t.current).id, id);
   // What is opened or pressed before the tabs are there waits for them.
@@ -191,12 +192,12 @@ test("the command bar is open again, with what was typed, and the page is there 
   const opened = await aer.page("notes.example/opened");
   await shortcut("new-tab");
   await shellIs("early");
-  await until("the command bar", () => aer.shell.eval(`document.activeElement?.closest?.(".bar") != null`));
-  await until("the page behind it", () => opened.eval(`document.visibilityState === "hidden"`));
+  await aer.newTab();
+  await until("the page out of sight", () => opened.eval(`document.visibilityState === "hidden"`));
   await until("its tab", async () => (await tabs()).some(t => t.includes("Notes opened")));
   assert.equal((await tabs()).length, had.length + 1);
   await sleep(500);
-  await aer.closeBar();
+  await aer.leaveNewTab();
   await until("the page in sight", () => opened.eval(`document.visibilityState === "visible"`));
 });
 

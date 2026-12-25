@@ -9,7 +9,7 @@ declare const chrome: { send: (name: string, args: unknown[]) => void };
 type Listener = (event: unknown, payload: any) => void;
 const waiting = new Map<number, { channel: string; done: (value: any) => void }>();
 const LISTS = new Set(["agents:list", "logins:list", "logins:remove", "extensions:list", "extensions:remove", "windows:list", "history:search", "history:recent"]);
-const HOSTED = /^(agent:|term:|task:|arc:|boost:|update:|site:|hole:|agents:list$|folder:pick$|mcp:connect$|favicon:fetch$)/;
+const HOSTED = /^(agent:|term:|task:|arc:|boost:|update:|site:|hole:|agents:list$|folder:pick$|mcp:connect$|favicon:fetch$|user:name$)/;
 // Where the last right-click on a page was, for hiding the element there.
 let menuAt = { id: "", x: 0, y: 0 };
 const listeners = new Map<string, Set<Listener>>();
@@ -51,36 +51,6 @@ function catchUp() {
   early = null;
   for (const [channel, payload] of kept) deliver(channel, payload);
 }
-
-// The glass frame takes its colour from the page's edges. The host sends a
-// small picture of the whole page; the strips along its four edges are cut
-// from it here, in the sizes the shell expects.
-type Strip = { w: number; h: number; data: Uint8Array };
-async function stripsOf(raw: { w: number; h: number; image: string }) {
-  const picture = new Image();
-  picture.src = raw.image;
-  await picture.decode();
-  const k = picture.width / raw.w; // picture pixels to one of the page's
-  const cut = (sx: number, sy: number, sw: number, sh: number, w: number, h: number): Strip => {
-    const canvas = new OffscreenCanvas(w, h);
-    const pen = canvas.getContext("2d")!;
-    pen.imageSmoothingQuality = "high";
-    pen.drawImage(picture, sx, sy, Math.max(1, sw), Math.max(1, sh), 0, 0, w, h);
-    return { w, h, data: new Uint8Array(pen.getImageData(0, 0, w, h).data.buffer) };
-  };
-  const depth = 20 * k;
-  const along = Math.max(8, Math.round(raw.w / 14));
-  const down = Math.max(8, Math.round(raw.h / 14));
-  return {
-    w: raw.w,
-    h: raw.h,
-    top: cut(0, 0, picture.width, 40 * k, Math.max(6, Math.round(raw.w / 48)), 3),
-    right: cut(picture.width - depth, 0, depth, picture.height, 5, down),
-    bottom: cut(0, picture.height - depth, picture.width, depth, along, 5),
-    left: cut(0, 0, depth, picture.height, 5, down),
-  };
-}
-let tintTurn = 0;
 
 (window as any).aerBridge = {
   reply(id: number, value: any) {
@@ -130,11 +100,6 @@ let tintTurn = 0;
       if (!id) return void (channel === "site:update" && (payload.report ? unnamed.set(target, payload) : unnamed.delete(target)));
       payload = { id, ...rest };
     }
-    if (channel === "page:picture") {
-      const turn = ++tintTurn;
-      if (!payload) return deliver("page:tint", null);
-      return void stripsOf(payload).then(tint => turn === tintTurn && deliver("page:tint", tint)).catch(() => {});
-    }
     if (channel === "page:menu") menuAt = { id: payload.id, x: payload.x, y: payload.y };
     if (channel === "tab:agent") {
       // Told by the host, by target; the shell knows the tab by its own id.
@@ -168,9 +133,6 @@ const post = (id: number, channel: string, payload: unknown) => {
   if (channel === "page:companion") nowInSight("host:beside", (payload as { id?: string } | null)?.id ?? null);
   if (channel === "settings:set") tellHost("host:settings", payload);
   if (channel === "history:clear") tellHost("host:forget", null);
-  if (channel === "sidebar:mode") tellHost("host:sidebar", payload);
-  if (channel === "page:bounds") tellHost("host:bounds", payload);
-  if (channel === "page:hide" || channel === "page:thaw") tellHost("host:hidden", channel === "page:hide");
   chrome.send("aer", [id, channel, JSON.stringify(payload === undefined ? null : payload)]);
 };
 

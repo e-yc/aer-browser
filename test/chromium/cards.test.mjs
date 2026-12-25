@@ -41,7 +41,7 @@ before(async () => {
   // Never the GitHub account of whoever runs this, nor their agent.
   // A site's own tools are on trial in Chromium, and here every site takes part.
   await aer.start([], [...web.flags, "--enable-blink-features=WebMCP"], { AER_GH: "aer-test-has-no-gh", AER_WATCH_MS: "500", AER_AGENT_URL: claude.url, AER_AGENT_KEY: "test-key" });
-  await aer.closeBar();
+  await aer.newTab();
 });
 after(() => closeAll(aer, web, plain, claude));
 

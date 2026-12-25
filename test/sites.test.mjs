@@ -313,3 +313,37 @@ test("only news of a pull request is pointed out", () => {
   assert.equal(cards.isNews(pull({ mine: false }), undefined), true);
   assert.equal(cards.isNews(pull({ mine: false }), cards.standOf(pull({ mine: false }))), false);
 });
+
+// ---- the page a new tab opens on
+
+const [newtab, backdrop] = await Promise.all(["src/shell/newtab.tsx", "src/shell/backdrop.ts"].map(path => load(path)));
+
+test("a site is called by its name alone, and the sites gone to most are counted by their pages", () => {
+  assert.equal(newtab.siteName("https://github.com/e-yc/aer-browser"), "github");
+  assert.equal(newtab.siteName("https://www.bbc.co.uk/news"), "bbc");
+  assert.equal(newtab.siteName("https://mail.google.com/mail/u/0/"), "mail.google");
+  assert.equal(newtab.siteName("http://localhost:3000/"), "localhost:3000");
+  // Where the browser keeps no count: the site seen most often of late comes first, each at its front door, and only the web's.
+  const pages = ["https://b.example.com/1", "https://a.example.com/x", "https://www.b.example.com/2", "aer://terminal/#1", "https://b.example.com/3"].map(url => ({ url }));
+  assert.deepEqual(newtab.sitesOf(pages).map(site => site.url), ["https://b.example.com/", "https://a.example.com/"]);
+});
+
+test("the picture behind a new tab goes with the colour of its space, and white shows on all of it", () => {
+  const tints = ["#c3d9e6", "#cfe0d2", "#ecd6d4", "#e9dfc6", "#d9d5ea", "#c6d2f0", "#f0d8c2", "#cde6e0", "#e8d2e2", "#d9dcdf", "oklch(0.87 0.1 250)"];
+  const [l, c, h] = backdrop.toneOf("#c3d9e6");
+  assert.ok(Math.abs(l - 0.86) < 0.02 && c > 0.02 && c < 0.05 && h > 215 && h < 245, `a pale blue was read as ${[l, c, h]}`);
+  assert.deepEqual(backdrop.toneOf("oklch(0.87 0.05 120)"), [0.87, 0.05, 120]);
+  const bodies = new Set();
+  for (const tint of tints) {
+    const day = backdrop.coloursOf({ tint: backdrop.toneOf(tint), dark: false, black: false, day: 1 });
+    const night = backdrop.coloursOf({ tint: backdrop.toneOf(tint), dark: true, black: false, day: 1 });
+    const black = backdrop.coloursOf({ tint: backdrop.toneOf(tint), dark: true, black: true, day: 1 });
+    // The body of the picture is where the writing stands: dark enough by day, darker at night, and without colour in black.
+    assert.ok(day.body[0] <= 0.56 && day.deep[0] < day.body[0] && day.body[0] < day.pale[0], tint + " by day: " + day.body);
+    assert.ok(night.body[0] < day.body[0] && black.body[0] < night.body[0], tint + " at night");
+    assert.ok(Object.values(black).every(tone => tone[1] === 0), tint + " in black keeps a colour");
+    bodies.add(day.body.join());
+  }
+  // A grey space has snow and rock, and of the others no two the same place but the two blues.
+  assert.equal(bodies.size, tints.length - 1);
+});

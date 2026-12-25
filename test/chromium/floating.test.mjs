@@ -29,7 +29,7 @@ before(async () => {
   web.site("film.example", url => page("A film", url.pathname === "/tall" ? film(180, 320) : film(320, 180)));
   aer = new Hosted();
   await aer.start([], web.flags, { AER_GH: "aer-test-has-no-gh" });
-  await aer.closeBar();
+  await aer.newTab();
 });
 after(() => closeAll(aer, web));
 

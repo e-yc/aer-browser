@@ -93,6 +93,7 @@ let blank = "";
 let front = null;
 let bounds = null;
 const visited = [];
+const asked = []; // the addresses the shell itself asked for, not those a link led to
 const quiet = promise => promise.catch(() => {});
 const run = async (session, expression, more = {}) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, ...more }, session)).result.value;
 const emit = (channel, payload) => quiet(run(shell.session, `window.aerBridge?.emit(${JSON.stringify(channel)}, ${JSON.stringify(payload)})`));
@@ -153,8 +154,9 @@ const size = tab => bounds && quiet(send("Emulation.setDeviceMetricsOverride", {
 const inward = url => url.replace(/^aer:\/\/(terminal|diff)\/?/, (_, page) => outside + page + ".html");
 const addressOf = input => (/^[a-z][a-z0-9+.-]*:/i.test(input) ? inward(input) : /^[^\s/]+\.[^\s/.]{2,}(\/|$)/.test(input) ? "https://" + input : "https://duckduckgo.com/?q=" + encodeURIComponent(input));
 
-async function load(id, url) {
+async function load(id, url, link = false) {
   if (!id || !url || tabs.has(id)) return;
+  if (!link) asked.unshift(addressOf(url));
   const tab = { id, target: "", session: "", title: "", url };
   tabs.set(id, tab);
   const { targetId } = await send("Target.createTarget", { url: "about:blank", background: true }, root);
@@ -228,8 +230,11 @@ async function handle(channel, said) {
     }
   }
   if (channel === "session:save") return void writeFileSync(sessionFile, JSON.stringify(said));
-  if (channel === "tab:load") return void (await load(said.id, said.url));
-  if (channel === "tab:navigate") return void (tab ? await send("Page.navigate", { url: addressOf(said.input) }, tab.session) : await load(said.id, said.input));
+  if (channel === "tab:load") return void (await load(said.id, said.url, said.link));
+  if (channel === "tab:navigate") {
+    if (tab) asked.unshift(addressOf(said.input));
+    return void (tab ? await send("Page.navigate", { url: addressOf(said.input) }, tab.session) : await load(said.id, said.input));
+  }
   if (channel === "tab:activate") {
     front = typeof said === "string" ? said : null;
     const targetId = tabs.get(front)?.target || blank;
@@ -265,11 +270,24 @@ async function handle(channel, said) {
     return void (await emit("find:result", { id: tab.id, matches, active: tab.found }));
   }
   if (channel === "history:search" || channel === "history:recent") return visited.filter(v => channel === "history:recent" || (v.url + v.title).toLowerCase().includes(String(said).toLowerCase())).slice(0, 8);
+  // The sites gone to most, each at its front door and with its mark. A search is no visit to the place that searches.
+  if (channel === "history:top") {
+    const sites = new Map();
+    for (const address of asked) {
+      const at = new URL(address);
+      if (!/^https?:$/.test(at.protocol) || at.host === "duckduckgo.com") continue;
+      const site = sites.get(at.host) ?? { url: at.origin + "/", title: at.host, icon: [...tabs.values()].find(t => t.icon && t.url.startsWith(at.origin + "/"))?.icon ?? "", count: 0 };
+      site.count++;
+      sites.set(at.host, site);
+    }
+    return [...sites.values()].sort((a, b) => b.count - a.count).slice(0, 20).map(({ count, ...site }) => site);
+  }
   if (channel === "page:bounds") {
     if (said?.width > 0) bounds = { width: Math.round(said.width), height: Math.round(said.height) };
     for (const each of tabs.values()) if (each.session) await size(each);
     return null;
   }
+  if (channel === "window:frame") return { corner: 8, floats: true };
   if (channel === "media:list") for (const each of tabs.values()) if (each.media) await emit("media:update", { id: each.id, media: each.media });
   if (channel === "media:act" && tab) await run(tab.session, `window.__aerMedia?.act(${JSON.stringify(said.action)}, ${JSON.stringify(said.seconds ?? null)})`, { userGesture: true });
   return null;

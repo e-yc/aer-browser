@@ -86,7 +86,7 @@ test("the agent's panel: reads the shared page, opens a tab of its own, asks bef
     assert.match(done.agentTabs[0], /Aer test two/, "the tabs were: " + said.tabs);
     assert.equal(said.scrollbar, "0", "the page's scrollbar floats over it and takes no room");
     assert.deepEqual(JSON.parse(said.pip), { out: true, back: true }, "a playing video floats while its tab is away, and comes home with it");
-    assert.deepEqual(JSON.parse(said.glass), { dark: true, on: true }, "with the sidebar tucked away the glass around the page takes the page's colour");
+    assert.deepEqual(JSON.parse(said.compact), [6, 6, 6], "with the sidebar tucked away the page has the window but for a margin");
     const boost = JSON.parse(said.boost);
     assert.equal(boost.styled, "rgb(1, 2, 3)", "a site's own extra style is put into its page");
     assert.equal(boost.zapped, "none", "the element under a right-click can be hidden");
@@ -119,7 +119,7 @@ test("the agent's panel asks for no key while Aer is still looking for what the 
   }
   try {
     await aer.start([], [], { AER_GH: "aer-test-has-no-gh", ANTHROPIC_API_KEY: "", SHELL: join(dir, "shell"), PATH: dir + ":" + process.env.PATH });
-    await aer.closeBar();
+    await aer.newTab();
     await aer.shell.eval(`aerBridge.emit("shortcut", "agent")`);
     let asked = false;
     await until("the panel to say that it runs on Claude Code", async () => {

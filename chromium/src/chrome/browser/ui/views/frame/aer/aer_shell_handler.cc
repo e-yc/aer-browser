@@ -6,12 +6,14 @@
 
 #include <algorithm>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/base64.h"
 #include "base/command_line.h"
 #include "base/containers/flat_map.h"
+#include "base/containers/span.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
@@ -57,7 +59,11 @@
 #include "ui/views/bubble/bubble_anchor.h"
 #include "ui/views/bubble/bubble_border.h"
 #include "ui/views/view.h"
+#include "base/barrier_callback.h"
+#include "chrome/browser/favicon/favicon_service_factory.h"
 #include "chrome/browser/history/history_service_factory.h"
+#include "components/favicon/core/favicon_service.h"
+#include "components/favicon_base/favicon_types.h"
 #include "components/find_in_page/find_types.h"
 #include "components/zoom/zoom_controller.h"
 #include "components/history/core/browser/history_service.h"
@@ -71,6 +77,7 @@
 #include "components/search_engines/template_url_service.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
@@ -980,6 +987,111 @@ void ShellHandler::GotHistory(int call, history::QueryResults results) {
   Reply(call, base::Value(std::move(list)));
 }
 
+// The sites gone to most, from the pages gone to most: the pages of a site
+// count together, and the site is shown by its front door. Each comes with its
+// mark out of the browser's own keeping, so nothing is fetched for the page a
+// new tab opens on.
+void ShellHandler::GotTop(int call, history::MostVisitedURLList pages) {
+  BrowserWindowInterface* const window = browser();
+  if (!window) {
+    Reply(call, base::Value(base::ListValue()));
+    return;
+  }
+  Profile* const profile = window->GetProfile();
+  TemplateURLService* const engines =
+      TemplateURLServiceFactory::GetForProfile(profile);
+  struct Site {
+    std::string host;
+    GURL page;
+    double score = 0;
+  };
+  std::vector<Site> sites;
+  for (const history::MostVisitedURL& page : pages) {
+    if (!page.url.SchemeIsHTTPOrHTTPS()) {
+      continue;
+    }
+    // A search is no visit to the place that searches. Searches made before
+    // Aer told the two apart were kept as visits.
+    bool search = false;
+    if (engines) {
+      for (const TemplateURL* engine : engines->GetTemplateURLs()) {
+        if (engine->IsSearchURL(page.url, engines->search_terms_data())) {
+          search = true;
+          break;
+        }
+      }
+    }
+    if (search) {
+      continue;
+    }
+    std::string host(page.url.host());
+    if (base::StartsWith(host, "www.")) {
+      host = host.substr(4);
+    }
+    const auto known = std::ranges::find(sites, host, &Site::host);
+    if (known == sites.end()) {
+      // The pages come the most visited first, so the first of a site is the
+      // one to ask the site's mark of.
+      sites.push_back({host, page.url, page.score});
+    } else {
+      known->score += page.score;
+    }
+  }
+  std::ranges::stable_sort(sites, std::ranges::greater(), &Site::score);
+  // More than are shown: the person may have some left out.
+  if (sites.size() > 20) {
+    sites.resize(20);
+  }
+  favicon::FaviconService* const marks = FaviconServiceFactory::GetForProfile(
+      profile, ServiceAccessType::EXPLICIT_ACCESS);
+  const auto all = base::BarrierCallback<base::DictValue>(
+      sites.size(),
+      base::BindOnce(&ShellHandler::GotTopMarks, weak_.GetWeakPtr(), call));
+  int place = 0;
+  for (const Site& site : sites) {
+    base::DictValue entry;
+    entry.Set("place", place++);
+    entry.Set("url", site.page.GetWithEmptyPath().spec());
+    entry.Set("title", site.host);
+    if (!marks) {
+      all.Run(std::move(entry));
+      continue;
+    }
+    // The largest it has, of any page of the site if not of this one.
+    marks->GetRawFaviconForPageURL(
+        site.page,
+        {favicon_base::IconType::kFavicon, favicon_base::IconType::kTouchIcon,
+         favicon_base::IconType::kTouchPrecomposedIcon,
+         favicon_base::IconType::kWebManifestIcon},
+        0, true,
+        base::BindOnce(
+            [](base::DictValue entry,
+               base::RepeatingCallback<void(base::DictValue)> done,
+               const favicon_base::FaviconRawBitmapResult& mark) {
+              if (mark.is_valid()) {
+                entry.Set("icon", "data:image/png;base64," +
+                                      base::Base64Encode(*mark.bitmap_data));
+              }
+              done.Run(std::move(entry));
+            },
+            std::move(entry), all),
+        &tracker_);
+  }
+}
+
+void ShellHandler::GotTopMarks(int call, std::vector<base::DictValue> sites) {
+  // They come back in the order their marks were found.
+  std::ranges::sort(sites, {}, [](const base::DictValue& site) {
+    return site.FindInt("place").value_or(0);
+  });
+  base::ListValue list;
+  for (base::DictValue& site : sites) {
+    site.Remove("place");
+    list.Append(std::move(site));
+  }
+  Reply(call, base::Value(std::move(list)));
+}
+
 content::WebContents* ShellHandler::Peek() {
   ShellHost* const found = host();
   return found ? found->GetGlance() : nullptr;
@@ -1161,7 +1273,8 @@ base::Value ShellHandler::HistoryOf(const std::string& id) {
 
 void ShellHandler::Load(const std::string& id,
                         const std::string* url,
-                        int index) {
+                        int index,
+                        ui::PageTransition how) {
   if (Find(id)) {
     return;
   }
@@ -1182,7 +1295,7 @@ void ShellHandler::Load(const std::string& id,
     address = "about:blank";
   }
   const GURL target = Inward(address);
-  NavigateParams params(browser(), target, ui::PAGE_TRANSITION_TYPED);
+  NavigateParams params(browser(), target, how);
   params.disposition = ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
   // A tab of a space with its own logins is made in that space's storage,
   // and stays in it wherever it goes.
@@ -1215,7 +1328,7 @@ void ShellHandler::Load(const std::string& id,
     if (apart) {
       // Navigate leaves a tab it was handed where it stands.
       content::NavigationController::LoadURLParams load(target);
-      load.transition_type = ui::PAGE_TRANSITION_TYPED;
+      load.transition_type = how;
       params.navigated_or_inserted_contents->GetController().LoadURLWithParams(
           load);
     }
@@ -1401,7 +1514,11 @@ base::Value ShellHandler::Handle(const std::string& channel,
 
   if (channel == "tab:load") {
     const std::string* url = dict ? dict->FindString("url") : nullptr;
-    Load(text("id"), url, -1);
+    // A page a link led to was not asked for by name, and does not count
+    // towards the sites gone to most.
+    const bool link = dict && dict->FindBool("link").value_or(false);
+    Load(text("id"), url, -1,
+         link ? ui::PAGE_TRANSITION_LINK : ui::PAGE_TRANSITION_TYPED);
     return base::Value();
   }
 
@@ -1466,6 +1583,9 @@ base::Value ShellHandler::Handle(const std::string& channel,
     const std::string id = text("id");
     std::string input = text("input");
     GURL target;
+    // An address that was written is a visit to its site. Words that were
+    // searched for are a visit to no site, as Chromium itself has it.
+    ui::PageTransition how = ui::PAGE_TRANSITION_TYPED;
     if (base::StartsWith(input, "aer://")) {
       target = Inward(input);
     } else {
@@ -1474,18 +1594,21 @@ base::Value ShellHandler::Handle(const std::string& channel,
           ->Classify(base::UTF8ToUTF16(input), false, false,
                      metrics::OmniboxEventProto::INVALID_SPEC, &match, nullptr);
       target = match.destination_url;
+      if (AutocompleteMatch::IsSearchType(match.type)) {
+        how = ui::PAGE_TRANSITION_GENERATED;
+      }
     }
     if (!target.is_valid()) {
       return base::Value();
     }
     if (content::WebContents* contents = Find(id)) {
       content::NavigationController::LoadURLParams load(target);
-      load.transition_type = ui::PAGE_TRANSITION_TYPED;
+      load.transition_type = how;
       contents->GetController().LoadURLWithParams(load);
       contents->Focus();
     } else {
       const std::string address = target.spec();
-      Load(id, &address, -1);
+      Load(id, &address, -1, how);
     }
     return base::Value();
   }
@@ -1639,11 +1762,16 @@ base::Value ShellHandler::Handle(const std::string& channel,
     return base::Value();
   }
 
-  if (channel == "page:freeze") {
-    content::WebContents* contents = strip->GetActiveWebContents();
+  // The second is for the page beside the one in front.
+  if (channel == "page:freeze" || channel == "page:freeze-beside") {
+    const bool front = channel == "page:freeze";
+    content::WebContents* contents =
+        front ? strip->GetActiveWebContents() : host()->GetCompanion();
     content::RenderWidgetHostView* view =
         contents ? contents->GetRenderWidgetHostView() : nullptr;
-    web_ui()->GetWebContents()->Focus();
+    if (front) {
+      web_ui()->GetWebContents()->Focus();
+    }
     if (!view) {
       return base::Value();
     }
@@ -1668,8 +1796,11 @@ base::Value ShellHandler::Handle(const std::string& channel,
   }
 
   if (channel == "page:thaw") {
-    host()->SetPageHidden(false);
-    if (content::WebContents* contents = strip->GetActiveWebContents()) {
+    // With no tab of the shell's in front, the window's own blank tab is the
+    // active one. It stays out of sight: the shell draws what is there.
+    content::WebContents* const contents = strip->GetActiveWebContents();
+    if (contents && !IdOf(contents).empty()) {
+      host()->SetPageHidden(false);
       contents->Focus();
     }
     return base::Value();
@@ -1682,6 +1813,8 @@ base::Value ShellHandler::Handle(const std::string& channel,
       frame->Minimize();
     } else if (action == "maximise") {
       frame->IsMaximized() ? frame->Restore() : frame->Maximize();
+    } else if (action == "fullscreen") {
+      chrome::ExecuteCommand(window, IDC_FULLSCREEN);
     } else if (action == "close") {
       frame->Close();
     } else if (action == "flash" && !frame->IsActive()) {
@@ -1754,6 +1887,21 @@ base::Value ShellHandler::Handle(const std::string& channel,
                           base::BindOnce(&ShellHandler::GotHistory,
                                          weak_.GetWeakPtr(), call),
                           &tracker_);
+    return base::Value();
+  }
+
+  if (channel == "history:top") {
+    history::HistoryService* service = HistoryServiceFactory::GetForProfile(
+        window->GetProfile(), ServiceAccessType::EXPLICIT_ACCESS);
+    if (!service) {
+      return base::Value(base::ListValue());
+    }
+    *later = true;
+    // Chromium keeps count by the page, so many more pages are asked for
+    // than there are sites to show.
+    service->QueryMostVisitedURLs(
+        150, base::BindOnce(&ShellHandler::GotTop, weak_.GetWeakPtr(), call),
+        &tracker_);
     return base::Value();
   }
 
@@ -1896,9 +2044,52 @@ base::Value ShellHandler::Handle(const std::string& channel,
   }
 
   if (channel == "sidebar:mode" && payload.is_string()) {
-    host()->SetPageRadius(payload.GetString() == "shown" ? 12 : 3);
     host()->SetSidebar(payload.GetString());
     return base::Value();
+  }
+
+  if (channel == "window:frame" && payload.is_dict()) {
+    // How the shell frames the page. It is told how round the window itself
+    // is, so that the margin it leaves can be as wide there as at the sides.
+    const base::DictValue& frame = payload.GetDict();
+    host()->SetPageRadius(frame.FindInt("radius").value_or(12));
+    host()->ShowWindowButtons(frame.FindBool("buttons").value_or(true));
+    base::DictValue said;
+    said.Set("corner", host()->GetWindowCorner());
+    said.Set("floats", true);
+    return base::Value(std::move(said));
+  }
+
+  if (channel == "note:float") {
+    gfx::ImageSkia picture;
+    gfx::Rect bounds;
+    std::string bytes;
+    if (dict) {
+      bounds = RectOf(*dict);
+      const std::string drawn = text("picture");
+      const size_t comma = drawn.find(',');
+      if (comma != std::string::npos && !bounds.IsEmpty() &&
+          base::Base64Decode(std::string_view(drawn).substr(comma + 1),
+                             &bytes)) {
+        const SkBitmap bitmap =
+            gfx::PNGCodec::Decode(base::as_byte_span(bytes));
+        if (!bitmap.isNull()) {
+          // As sharp as the shell has drawn it.
+          picture = gfx::ImageSkia(gfx::ImageSkiaRep(
+              bitmap, static_cast<float>(bitmap.width()) / bounds.width()));
+        }
+      }
+    }
+    host()->FloatNote(picture, bounds);
+    return base::Value();
+  }
+
+  if (channel == "window:pointer") {
+    const gfx::Point at = host()->GetPointer();
+    base::DictValue said;
+    said.Set("x", at.x());
+    said.Set("y", at.y());
+    return base::Value(std::move(said));
   }
 
   // Anything not yet carried over answers empty, so the shell keeps going.

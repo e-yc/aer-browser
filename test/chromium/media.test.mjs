@@ -161,6 +161,30 @@ test("a shell that has just come up can ask what there is", async () => {
   await heard("the call", call, m => m.can.includes("hang-up"));
 });
 
+test("a card that nobody has opened works the song: pause, the next one, and where it is", async () => {
+  // The call is in front, and the song is at the foot of the sidebar. All of it is there before a hand comes near.
+  await aer.shell.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 700, y: 300 });
+  const card = `[...document.querySelectorAll(".live-card:not(.open)")].find(c => c.innerText.includes("Second song"))`;
+  await until("the card, folded, with a line along it", () => aer.shell.eval(`!!${card}?.querySelector('[aria-label="Position"]')`));
+  const places = await aer.shell.eval(`(() => {
+    const card = ${card}, within = card.getBoundingClientRect();
+    return Object.fromEntries(["Pause", "Next", "Position"].map(name => {
+      const r = card.querySelector('[aria-label="' + name + '"]').getBoundingClientRect();
+      return [name, r.width > 0 && r.height > 0 && r.top >= within.top && r.bottom <= within.bottom + 1 && r.right <= within.right && { x: r.x + r.width / 2, y: r.y + r.height / 2 }];
+    }));
+  })()`);
+  for (const [name, at] of Object.entries(places)) assert.ok(at, `${name} is not to be seen on it`);
+  const click = name => aer.shell.click(places[name].x, places[name].y);
+  await click("Pause");
+  await heard("the pause", song, m => !m.playing);
+  await click("Position");
+  await heard("the middle of it", song, m => near(m.position, m.duration / 2, 2));
+  await click("Next");
+  await heard("the other song", song, m => m.title === "First song");
+  await aer.shell.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 700, y: 300 });
+  up();
+});
+
 test("hanging up ends the call and what is told of it", async () => {
   await act(call, "hang-up");
   await until("the call to be gone", async () => (await told(call)) === null);

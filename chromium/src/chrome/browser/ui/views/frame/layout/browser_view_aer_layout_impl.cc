@@ -124,10 +124,12 @@ void BrowserViewAerLayoutImpl::DoPostLayoutVisualAdjustments(
   const aer::Whole whole = WholePage(views().aer_place);
   views().multi_contents_view->SetBackgroundRadii(
       gfx::RoundedCornersF(whole == aer::Whole::kPage ? 0 : radius));
-  if (auto* const glance =
-          views::AsViewClass<views::WebView>(views().aer_glance.get());
-      glance && glance->holder()->native_view()) {
-    glance->holder()->SetNativeViewCornerRadii(
-        gfx::RoundedCornersF(whole == aer::Whole::kGlance ? 0 : radius));
-  }
+  const auto round = [](views::View* view, float by) {
+    if (auto* const page = views::AsViewClass<views::WebView>(view);
+        page && page->holder()->native_view()) {
+      page->holder()->SetNativeViewCornerRadii(gfx::RoundedCornersF(by));
+    }
+  };
+  round(views().aer_companion.get(), radius);
+  round(views().aer_glance.get(), whole == aer::Whole::kGlance ? 0 : radius);
 }

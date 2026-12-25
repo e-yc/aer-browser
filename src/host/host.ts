@@ -28,7 +28,7 @@ import { holeLayer } from "./hole";
 import { buildLayer } from "./builds";
 import { ownCopy } from "./shell-copy";
 import { dataDir, sayGone, sayRunning, startAgain } from "./update";
-import { asFromTerminal, forOthers, launcherName, writeLauncher, arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, ZAP_JS } from "../main/work";
+import { asFromTerminal, forOthers, launcherName, writeLauncher, arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, userName, ZAP_JS } from "../main/work";
 
 const WINDOWS = process.platform === "win32";
 const MAC = process.platform === "darwin";
@@ -271,8 +271,6 @@ async function adoptShell(page: Page) {
 // tabs, and this of what goes on here. Some of it may have changed while none was there.
 function greet() {
   for (const [target, tab] of terminalTabs) tellShell("tab:working", { id: tab, working: activity.get(target)?.working === true, ranFor: 0 });
-  picturedSize = "";
-  pictureFront();
 }
 
 // While one shell takes another's place, what is said only once is kept for the next.
@@ -748,47 +746,10 @@ function nowInFront(target: string | null) {
   }, 150);
 }
 
-// The glass frame around the page, when the sidebar is tucked away, takes its
-// colour from the page. The browser sends a small picture of the page in front
-// whenever what it shows changes, no more often than the glass can use.
-let sidebarMode = "shown";
-let pageSize = { width: 0, height: 0 };
-let pageHidden = false;
-let pictured: Page | null = null;
-let picturedSize = "";
-const PICTURE_GAP_MS = 320;
-function pictureFront() {
-  const page = front ? pages.get(front) : undefined;
-  const { width, height } = pageSize;
-  const want = sidebarMode !== "shown" && !pageHidden && page && width >= 120 && height >= 120 ? page : null;
-  const size = width + "x" + height;
-  if (pictured && (pictured !== want || size !== picturedSize)) {
-    void cdp("Page.stopScreencast", {}, pictured.session).catch(() => {});
-    pictured = null;
-  }
-  // With no page in front the glass goes back to plain.
-  if (!page && sidebarMode !== "shown") tellShell("page:picture", null);
-  if (want && !pictured) {
-    pictured = want;
-    picturedSize = size;
-    void cdp("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: Math.round(width / 4), maxHeight: Math.round(height / 4) }, want.session).catch(() => (pictured = null));
-  }
-}
-listeners.add((method, params, session) => {
-  if (method !== "Page.screencastFrame" || !session) return;
-  // The picture on a card is asked for, and answered, by the site layer.
-  if (pictured?.session !== session) return;
-  tellShell("page:picture", { w: pageSize.width, h: pageSize.height, image: "data:image/jpeg;base64," + params.data });
-  setTimeout(() => void cdp("Page.screencastFrameAck", { sessionId: params.sessionId }, session).catch(() => {}), PICTURE_GAP_MS);
-});
-
 async function fromShell(channel: string, payload: any): Promise<unknown> {
   if (channel === "update:left") return builds.begun();
   if (channel === "update:take") return void builds.take();
-  if (channel === "host:sidebar") return void ((sidebarMode = String(payload)), pictureFront());
-  if (channel === "host:bounds") return void ((pageSize = { width: Math.round(payload?.width ?? 0), height: Math.round(payload?.height ?? 0) }), pictureFront());
-  if (channel === "host:hidden") return void ((pageHidden = !!payload), pictureFront());
-  if (channel === "host:active") return void (nowInFront(typeof payload === "string" ? payload : null), pictureFront());
+  if (channel === "host:active") return void nowInFront(typeof payload === "string" ? payload : null);
   if (channel === "host:beside") return void ((beside = typeof payload === "string" ? payload : null), sites.fronted(beside));
   if (channel === "host:settings") return void (floats = payload?.pip !== false);
   if (channel === "host:floating") {
@@ -824,6 +785,7 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   if (channel === "task:create") return createTask(String(payload.repo), String(payload.name));
   if (channel === "task:remove") return removeTask(String(payload.repo), String(payload.dir));
   if (channel === "favicon:fetch") return fetchFavicon(String(payload));
+  if (channel === "user:name") return userName();
   if (channel === "mcp:connect") return connectClaude(launcher);
   if (channel === "arc:available") return !!arcSidebarFile();
   if (channel === "arc:read") {
@@ -936,11 +898,10 @@ if (process.env.AER_HOST_TEST) {
       const out = await evaluate(first, "!!document.pictureInPictureElement");
       await inShell(`aer.activateTab(${JSON.stringify(own)})`);
       await wait(700);
-      // With the sidebar tucked away, the glass around the page takes the page's colour.
-      await evaluate(first, `document.documentElement.style.background = "rgb(10, 20, 30)", document.body.style.background = "rgb(10, 20, 30)"`);
+      // With the sidebar tucked away the page has the window but for a margin, as wide on every side.
       await inShell(`aerBridge.emit("shortcut", "toggle-sidebar")`);
-      await wait(1500);
-      console.log("AER_HOST_TEST glass", JSON.stringify(await inShell(`({ dark: document.querySelector(".window").classList.contains("on-dark"), on: !!document.querySelector(".tint.on, .glass.on, [class*=tint].on") })`)));
+      await wait(700);
+      console.log("AER_HOST_TEST compact", JSON.stringify(await inShell(`(page => [page.left, innerWidth - page.right, innerHeight - page.bottom])(document.querySelector(".page").getBoundingClientRect())`)));
       await inShell(`aerBridge.emit("shortcut", "toggle-sidebar")`);
       await wait(500);
       console.log("AER_HOST_TEST pip", JSON.stringify({ out, back: await evaluate(first, "!document.pictureInPictureElement") }));
@@ -953,7 +914,7 @@ if (process.env.AER_HOST_TEST) {
       await wait(400);
       console.log("AER_HOST_TEST boost", JSON.stringify({ styled, zapped: await evaluate(first, `getComputedStyle(document.querySelector("h1")).display`), kept: await fromShell("boost:get", site) }));
     }
-    // Asked from the command bar: several words, then Ctrl+Enter.
+    // Asked from a new tab: several words, then Ctrl+Enter.
     await inShell(`aerBridge.emit("shortcut", "new-tab")`);
     await wait(600);
     await cdp("Input.insertText", { text: process.env.AER_HOST_TEST }, shell!.session);

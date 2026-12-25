@@ -4,16 +4,19 @@
 
 #include "chrome/browser/ui/views/frame/aer/aer_shell_view.h"
 
+#include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/aer/aer_note.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_handler.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_ui.h"
 #include "chrome/browser/ui/views/frame/aer/aer_window.h"
-#include "ui/gfx/geometry/rounded_corners_f.h"
-#include "ui/views/controls/native/native_view_host.h"
+#include "chrome/browser/ui/views/frame/browser_frame_view.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/browser_widget.h"
+#include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
@@ -23,14 +26,20 @@
 #include "base/functional/callback_helpers.h"
 #include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
 #include "ui/events/types/event_type.h"
 #include "ui/gfx/draggable_region.h"
+#include "ui/gfx/image/image_skia.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/views/frame/aer/aer_window_mac.h"
+#endif
 
 namespace aer {
 
@@ -162,6 +171,46 @@ void ShellView::SetPageRadius(int radius) {
   browser_view_->InvalidateLayout();
 }
 
+int ShellView::GetWindowCorner() {
+#if BUILDFLAG(IS_MAC)
+  return browser_view_->browser_widget()
+      ->GetFrameView()
+      ->GetRestoredWindowCornerRadius();
+#else
+  // As Windows 11 rounds them.
+  return 8;
+#endif
+}
+
+void ShellView::ShowWindowButtons(bool shown) {
+#if BUILDFLAG(IS_MAC)
+  ShowMacWindowButtons(GetWidget()->GetNativeWindow(), shown);
+#endif
+}
+
+gfx::Point ShellView::GetPointer() {
+  gfx::Point at = display::Screen::Get()->GetCursorScreenPoint();
+  views::View::ConvertPointFromScreen(this, &at);
+  return at;
+}
+
+void ShellView::FloatNote(const gfx::ImageSkia& picture,
+                          const gfx::Rect& bounds) {
+  // Nothing lies over a page that has the full screen.
+  if (picture.isNull() || WholePage() != Whole::kNone) {
+    if (note_) {
+      note_->PutAway();
+    }
+    return;
+  }
+  if (!note_) {
+    note_ = std::make_unique<Note>();
+  }
+  gfx::Rect on_screen = bounds;
+  views::View::ConvertRectToScreen(this, &on_screen);
+  note_->Show(GetWidget(), picture, on_screen);
+}
+
 std::unique_ptr<views::WebView> ShellView::MakeCompanionView() {
   auto view = std::make_unique<CompanionView>(
       browser_view_->GetProfile(),
@@ -179,10 +228,6 @@ void ShellView::SetCompanion(content::WebContents* contents,
   }
   if (companion_->web_contents() != contents) {
     companion_->SetWebContents(contents);
-  }
-  if (contents) {
-    companion_->holder()->SetNativeViewCornerRadii(
-        gfx::RoundedCornersF(place_.radius));
   }
   place_.has_companion = contents != nullptr;
   place_.companion = bounds;
@@ -294,8 +339,7 @@ void ShellView::PointerMoved() {
       WholePage() != Whole::kNone) {
     return;
   }
-  gfx::Point at = display::Screen::Get()->GetCursorScreenPoint();
-  views::View::ConvertPointFromScreen(this, &at);
+  const gfx::Point at = GetPointer();
   if (!place_.bounds.Contains(at)) {
     return;
   }
@@ -316,6 +360,7 @@ void ShellView::PointerMoved() {
 }
 
 void ShellView::RemovedFromWidget() {
+  note_.reset();
   pointer_.reset();
   views::WebView::RemovedFromWidget();
 }
@@ -385,6 +430,16 @@ blink::mojom::DisplayMode ShellView::GetDisplayMode(
     const content::WebContents* contents) {
   return browser_view_->IsFullscreen() ? blink::mojom::DisplayMode::kFullscreen
                                        : blink::mojom::DisplayMode::kBrowser;
+}
+
+// The shell asks for a file in one place: a picture of the person's own, to
+// lie behind the page a new tab opens on.
+void ShellView::RunFileChooser(
+    content::RenderFrameHost* render_frame_host,
+    scoped_refptr<content::FileSelectListener> listener,
+    const blink::mojom::FileChooserParams& params) {
+  FileSelectHelper::RunFileChooser(render_frame_host, std::move(listener),
+                                   params);
 }
 
 BEGIN_METADATA(ShellView)

@@ -40,7 +40,17 @@ Settings (the sliders button at the foot of the sidebar) has three choices:
 - **Sidebar on the**: left or right.
 - **Address**: in a bar on top, or at the head of the sidebar with no bar above the page. Off a Mac a slim row stays for the window's buttons.
 
-With the sidebar put away the window is the same in every layout: the bar on top, and the tabs as a list that peeks out from the sidebar's side.
+With the sidebar put away, the tabs are a list that comes out over the page from the sidebar's side. With the address in a bar, the bar stays on top. With the address in the sidebar nothing does: the page has the whole window but for a slim margin, which moves the window, and touching the margin on the sidebar's side brings out the sidebar with the address and the window's buttons at its head.
+
+## A new tab
+
+A new tab opens on a page of Aer's own, and a window with no tab in front shows the same page: the time and the day, a greeting, a field to say where to go, and the ten sites gone to most as a row of tiles. Nothing joins the list of tabs until the person goes somewhere, and Escape leads back to the tab they came from. The field offers what the command bar offers once something is written in it, or at the arrow keys.
+
+- **The sites** are counted by the browser's own history. A visit counts when its address was written or picked, not when a link led there or words were searched for. A right click on a tile leaves its site out.
+- **The picture** behind the page is painted on the computer: a place out of focus, of a kind that goes with the space's colour, and another spot of it each day. A picture dropped on the page, or chosen from the cog in its corner, lies there in its place, out of focus as well or as it is.
+- **The name** in the greeting is the first name the computer has for the person. It can be changed where it stands, or taken away.
+
+Nothing is fetched for this page.
 
 ## Update without reinstalling
 
@@ -76,7 +86,7 @@ Other coding agents can drive Aer too: `aer` on the PATH of Aer's terminals, and
 
 On the Chromium build Aer reads the sites you have open and puts what matters in the sidebar, with buttons that press the page's own. A tab's row carries a word or a ring, and opens while the pointer rests on it. What will not wait stands at the foot of the sidebar.
 
-- **Playing and calls**: what plays, with its buttons; a call, with its time, microphone and camera, and a live picture of it.
+- **Playing and calls**: what plays, with its buttons and a line to go along it by, also while the card is folded; a call, with its time, microphone and camera, and a live picture of it.
 - **Assistants**: ChatGPT, Claude, Gemini and eleven more. A ring while an answer is written, its last words, Stop, and a box to reply in.
 - **Work**: your open pull requests, which come by themselves; GitHub Actions; unread mail, and the codes that came by it; your next meeting, with the way in.
 - **Shopping**: a price and whether it fell, the cart of a shop that offers to tell, parcels, auctions. **Watch** has Aer look again with no tab open.

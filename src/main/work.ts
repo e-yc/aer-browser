@@ -133,6 +133,24 @@ export async function fetchFavicon(url: string): Promise<string> {
   }
 }
 
+// The name to greet the person by: the first of the names the computer has for
+// whoever is signed in. Only the computer is asked. A sign-in name is no name to
+// greet by, so where the full name is not to be had there is none.
+export async function userName(): Promise<string> {
+  // Whoever starts Aer can say it themselves.
+  if (process.env.AER_NAME !== undefined) return process.env.AER_NAME;
+  const ask = (program: string, args: string[]) => new Promise<string>(done => execFile(program, args, { timeout: 5000, windowsHide: true }, (_error, out) => done(String(out ?? "").trim())));
+  const full =
+    process.platform === "darwin"
+      ? await ask("id", ["-F"])
+      : WINDOWS
+        ? await ask("powershell", ["-NoProfile", "-Command", '([adsi]"WinNT://$env:USERDOMAIN/$env:USERNAME,user").FullName'])
+        : ((await ask("getent", ["passwd", os.userInfo().username])).split(":")[4] ?? "").split(",")[0];
+  const first = /^[\p{L}\p{M}'’-]+/u.exec(full)?.[0] ?? "";
+  // All in small letters, it was written in haste.
+  return first === first.toLowerCase() ? first.slice(0, 1).toUpperCase() + first.slice(1) : first;
+}
+
 // A one-line launcher for one of Aer's small programs: a .cmd file on Windows,
 // a shell script elsewhere. "program" is run as Node on "script".
 const WINDOWS = process.platform === "win32";

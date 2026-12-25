@@ -9,6 +9,7 @@
 
 #include "base/functional/callback_forward.h"
 
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 
 class Browser;
@@ -22,6 +23,10 @@ namespace content {
 struct ContextMenuParams;
 class NavigationThrottleRegistry;
 class WebContents;
+}
+
+namespace gfx {
+class ImageSkia;
 }
 
 namespace views {
@@ -44,6 +49,18 @@ class ShellHost {
   virtual void SetPageHidden(bool hidden) = 0;
   // How round the page's corners are.
   virtual void SetPageRadius(int radius) = 0;
+  // How round the window's own are, while it does not fill the screen.
+  virtual int GetWindowCorner() = 0;
+  // A Mac's three window buttons, which go away with the bar they stand in.
+  // Elsewhere the shell draws its own.
+  virtual void ShowWindowButtons(bool shown) = 0;
+  // Where the pointer is, in the window's client coordinates. The shell is not
+  // told of it by itself over the places that move the window.
+  virtual gfx::Point GetPointer() = 0;
+  // A few words over the page, as the shell has drawn them, at `bounds` in the
+  // window's client coordinates. An empty picture puts them away.
+  virtual void FloatNote(const gfx::ImageSkia& picture,
+                         const gfx::Rect& bounds) = 0;
   // A second tab shown beside the active one, or none when `contents` is null.
   virtual void SetCompanion(content::WebContents* contents,
                             const gfx::Rect& bounds) = 0;

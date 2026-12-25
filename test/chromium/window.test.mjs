@@ -17,7 +17,7 @@ before(async () => {
   aer = new Hosted();
   // Without a key, and with no Claude Code on this computer, the agent's panel would have a form for one in place of its box.
   await aer.start([], [], { AER_GH: "aer-test-has-no-gh", AER_AGENT_KEY: "test-key" });
-  await aer.closeBar();
+  await aer.newTab();
   for (const path of ["/one", "/two", "/three"]) await aer.openTab(site.origin + path);
 });
 after(() => closeAll(aer, site));
@@ -168,7 +168,7 @@ test("what is typed goes to the box a shortcut opens, and to the page once that 
   for (const [shortcut, box, close] of [
     ["agent", ".agent textarea", `aerBridge.emit("shortcut", "agent")`],
     ["find", ".find input", `document.querySelector('.find [aria-label="Close find"]').click()`],
-    ["new-tab", ".bar input", `document.querySelector(".bar input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`],
+    ["new-tab", ".newtab-field input", `document.querySelector(".newtab-field input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`],
   ]) {
     await aer.shell.eval(`aerBridge.emit("shortcut", ${JSON.stringify(shortcut)})`);
     await until(box + " to be the one in use", () => aer.shell.eval(`!!document.querySelector(${JSON.stringify(box)}) && document.activeElement === document.querySelector(${JSON.stringify(box)})`));
@@ -189,7 +189,7 @@ test("a tab that is gone to takes the place of what lies over the page, and that
   const names = (await aer.tabs()).map(t => t.text);
   const numberOf = name => "tab-" + (names.findIndex(text => text.includes(name)) + 1);
   const [toOne, toTwo] = ["Aer test one", "Aer test two"].map(numberOf);
-  for (const [name, what] of [["new-tab", ".bar"], ["settings", ".picker.settings"]]) {
+  for (const [name, what] of [["new-tab", ".newtab"], ["settings", ".picker.settings"]]) {
     await inFront(one);
     for (const [there, next] of [[two, toTwo], [one, toOne]]) {
       await shortcut(name);
@@ -199,7 +199,7 @@ test("a tab that is gone to takes the place of what lies over the page, and that
       await until(what + " to be gone", async () => !(await showing(what)));
     }
   }
-  // Behind what opens a page becomes a picture of itself. One that comes in the middle of that is there to stay.
+  // For a new tab the page in front goes out of sight. One that is gone to in the middle of that is there to stay.
   for (const moment of [0, 20, 40, 60, 90, 130, 180]) {
     await aer.shell.eval(`(async () => {
       aerBridge.emit("shortcut", "new-tab");
@@ -214,12 +214,23 @@ test("a tab that is gone to takes the place of what lies over the page, and that
   up();
 });
 
-test("a page is there again once the command bar is closed, however soon that is", { skip }, async () => {
+test("a page is there again once what lay over it is closed, however soon that is", { skip }, async () => {
   const page = await front("/one", "Aer test one");
-  // Behind the bar it is a picture of itself, and it takes a moment to change places with that.
+  // A new tab takes its place, and is left again with Escape.
   for (const moment of [0, 15, 30, 60, 90, 120, 400]) {
     await aer.shell.eval(`(async () => {
       aerBridge.emit("shortcut", "new-tab");
+      while (!document.querySelector(".newtab-field input")) await new Promise(r => setTimeout(r));
+      await new Promise(r => setTimeout(r, ${moment}));
+      document.querySelector(".newtab-field input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    })()`);
+    await sleep(500);
+    assert.equal(await page.eval("document.visibilityState"), "visible", `left after ${moment} ms`);
+  }
+  // Behind the command bar it is a picture of itself, and it takes a moment to change places with that.
+  for (const moment of [0, 15, 30, 60, 90, 120, 400]) {
+    await aer.shell.eval(`(async () => {
+      aerBridge.emit("shortcut", "focus-address");
       while (!document.querySelector(".bar input")) await new Promise(r => setTimeout(r));
       await new Promise(r => setTimeout(r, ${moment}));
       document.querySelector(".bar input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
