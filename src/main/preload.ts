@@ -90,6 +90,12 @@ contextBridge.exposeInMainWorld("aer", {
   userName: () => ipcRenderer.invoke("user:name"),
   // The photograph that lies behind it: the day's, or another. "have" is the one the shell shows already.
   photo: (have?: string, another?: boolean) => ipcRenderer.invoke("photo:get", { have, another }),
+  // What was begun and left before its end, which that page offers to go on with: all of it, one more
+  // or one less (all, with no address), and a page that is to put one back where it was left.
+  begun: () => ipcRenderer.invoke("begun:list"),
+  keepBegun: (one: Record<string, unknown>) => ipcRenderer.send("begun:keep", one),
+  dropBegun: (url: string | null) => ipcRenderer.send("begun:drop", url),
+  goOn: (url: string, at: number, length: number) => ipcRenderer.invoke("begun:go-on", { url, at, length }),
   clearHistory: () => ipcRenderer.send("history:clear"),
   arcAvailable: () => ipcRenderer.invoke("arc:available"),
   readArc: () => ipcRenderer.invoke("arc:read"),

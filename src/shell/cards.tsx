@@ -10,6 +10,7 @@ import type * as preact from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Pull } from "../sites/github";
 import { accountOf, bare, clock, gist } from "../sites/kit";
+import { timeLeft } from "./begun";
 import type { Act, Choice, Live as Thing, Meeting, Model, Report, Sky } from "../sites/types";
 
 // What a tab's page may let the shell do. `seconds` goes with the seeking ones:
@@ -295,8 +296,8 @@ const Button = ({ glyph, label, off, quiet, onClick }: { glyph: string; label: s
     <Glyph name={glyph} off={off} />
   </button>
 );
-const Word = ({ children, onClick }: { children: string; onClick: () => void }) => (
-  <button class="live-word" onClick={onClick}>
+const Word = ({ children, onClick, title }: { children: string; onClick: () => void; title?: string }) => (
+  <button class="live-word" title={title} aria-label={title} onClick={onClick}>
     {children}
   </button>
 );
@@ -312,15 +313,12 @@ function useNow(every: number): number {
   }, [every]);
   return every ? now : Date.now();
 }
-const span = (seconds: number) => {
+export const span = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds));
   const [hours, minutes] = [Math.floor(s / 3600), Math.floor((s % 3600) / 60)];
   return (hours ? hours + ":" + String(minutes).padStart(2, "0") : String(minutes)) + ":" + String(s % 60).padStart(2, "0");
 };
-const left = (seconds: number) => {
-  const minutes = Math.round(seconds / 60);
-  return minutes < 1 ? "nearly over" : minutes < 60 ? minutes + " min left" : Math.floor(minutes / 60) + " h " + (minutes % 60) + " min left";
-};
+const left = (seconds: number) => (Math.round(seconds / 60) < 1 ? "nearly over" : timeLeft(seconds));
 const placeOf = (media: Heard, now: number) => Math.min(media.duration ?? Infinity, Math.max(0, (media.position ?? 0) + (media.playing ? ((now - media.at) / 1000) * (media.rate ?? 1) : 0)));
 
 /** A site's picture, or its icon on a tile, or its initial. A code that came by post has a key. */
@@ -416,7 +414,7 @@ function Card({ of, open, art, title, sub, time, brief, hint = "Go to " + title,
 
 type Common = Pick<CardProps, "of" | "open" | "onGo" | "onMenu"> & { gone: boolean };
 
-function MediaCard({ tab, media, acts, press, title, ...common }: Common & { tab: Tab; media: Heard; acts: Act[]; press: (act: Act) => void; title: string }) {
+function MediaCard({ tab, media, acts, press, title, was, onGoOn, ...common }: Common & { tab: Tab; media: Heard; acts: Act[]; press: (act: Act) => void; title: string; was?: number; onGoOn?: () => void }) {
   const now = useNow(media.playing && media.duration ? 1000 : 0);
   // Where the person is dragging it to, until they let go.
   const [held, setHeld] = useState<number | null>(null);
@@ -436,6 +434,7 @@ function MediaCard({ tab, media, acts, press, title, ...common }: Common & { tab
   // the hand. All of it but the buttons is the way to the page, as the row is.
   // Ten seconds either way, where the row's own two places went to the song before and the one after.
   const back = can("previous-track") && can("seek-backward"), ahead = can("next-track") && can("seek-forward");
+  const again = was !== undefined && !!onGoOn && can("seek-to") && !acts.length;
   const fold = (
     <div class="live-more" onClick={common.onGo}>
       {media.artwork && <img class={"live-cover" + (media.video ? " wide" : "")} src={media.artwork} alt="" draggable={false} />}
@@ -501,9 +500,15 @@ function MediaCard({ tab, media, acts, press, title, ...common }: Common & { tab
           {a.name}
         </Word>
       ))}
-      {!acts.length && before}
+      {/* Left further on the time before: one press goes on from there. It has the place of the two beside the middle button. */}
+      {again && (
+        <Word title={"Go on from " + span(was!) + ", where you left it"} onClick={onGoOn!}>
+          {"From " + span(was!)}
+        </Word>
+      )}
+      {!acts.length && !again && before}
       {muted ? <Button glyph="sound" label="Unmute" off onClick={() => void aer.command(tab.id, "toggle-mute")} /> : media.playing ? can("pause") && <Button glyph="pause" label="Pause" onClick={() => act("pause")} /> : can("play") && <Button glyph="play" label="Play" onClick={() => act("play")} />}
-      {!acts.length && after}
+      {!acts.length && !again && after}
     </Card>
   );
 }
@@ -710,8 +715,11 @@ type LiveProps = {
   say: (text: string) => void;
   menu: (items: MenuItem[]) => Promise<string | null>;
   hush: (host: string) => void;
+  /** Where what a tab plays was left the time before, if that is a good way ahead of where it is now, and whether that has only just come up; and going on from there. */
+  leftAt?: (id: string) => { at: number; fresh: boolean } | undefined;
+  goOn?: (id: string) => void;
 };
-export function Live({ tabs, front, strip, rested, sites, quietSites, go, open, close, press, nameOf, say, menu, hush }: LiveProps) {
+export function Live({ tabs, front, strip, rested, sites, quietSites, go, open, close, press, nameOf, say, menu, hush, leftAt, goOn }: LiveProps) {
   // A meeting's hour comes and a paused song's goes without anything being said.
   const now = useNow(15_000);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -790,10 +798,12 @@ export function Live({ tabs, front, strip, rested, sites, quietSites, go, open, 
       const shown = !!tab && news!.news !== news!.unread && front.includes(tab.id) && gist(sites.kept.reports.get(tab.id) ?? { site: "" }) === news!.now;
       return <Card key={key} {...it} gone={over || shown} art={<Art tab={like} />} title={news!.title} sub={news!.news} due onGo={see} onMenu={() => void cardMenu(entry)} />;
     }
-    const common = { ...it, gone: over || (!!tab && kind !== "meeting" && front.includes(tab.id)), onMenu: () => void cardMenu(entry), onGo: () => (tab ? go(tab.id) : meeting?.join ? open(meeting.join) : report?.items?.[0]?.url && open(report.items[0].url)) };
+    // What is in front needs no card: but for a moment it has one, when there is somewhere further on to go on from.
+    const left = kind === "media" && tab ? leftAt?.(tab.id) : undefined;
+    const common = { ...it, gone: over || (!!tab && kind !== "meeting" && front.includes(tab.id) && !left?.fresh), onMenu: () => void cardMenu(entry), onGo: () => (tab ? go(tab.id) : meeting?.join ? open(meeting.join) : report?.items?.[0]?.url && open(report.items[0].url)) };
     const title = tab ? nameOf(tab) : "";
     if (kind === "call") return <CallCard key={key} {...common} tab={tab!} media={media} report={report} since={entry.since!} press={a => press(tab!.id, a)} title={title} />;
-    if (kind === "media") return <MediaCard key={key} {...common} tab={tab!} media={media!} acts={(report?.acts ?? []).filter(a => a.card)} press={a => press(tab!.id, a)} title={title} />;
+    if (kind === "media") return <MediaCard key={key} {...common} tab={tab!} media={media!} acts={(report?.acts ?? []).filter(a => a.card)} press={a => press(tab!.id, a)} title={title} was={left?.at} onGoOn={goOn && (() => goOn(tab!.id))} />;
     if (kind === "meeting") {
       const { join, act, tab: from } = meeting!;
       // Only the calendar's own page knows the way in to some.

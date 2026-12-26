@@ -44,7 +44,7 @@ export async function until(what, ask, ms = 10000) {
 const ICON = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
 // A square of one colour as a PNG, big enough to pass for a song's artwork.
-function square(red, green, blue) {
+export function square(red, green, blue) {
   const SIZE = 96;
   const part = (name, data) => {
     const body = Buffer.concat([Buffer.from(name), data]);
@@ -63,7 +63,7 @@ function square(red, green, blue) {
 }
 
 // Silence as a WAV file, eight bits at 8 kHz.
-function silence(seconds) {
+export function silence(seconds) {
   const RATE = 8000;
   const sound = Buffer.alloc(44 + RATE * seconds, 128);
   sound.write("RIFF", 0);

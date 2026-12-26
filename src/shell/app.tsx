@@ -4,8 +4,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ICONS } from "./icons";
 import { AGENT_MARKS } from "./agent-marks";
 import { AgentPanel, goOnWith, talkNow, type Talk } from "./agent";
-import { brief, drafts, hasPanel, hostOf, Icon, isNews, isWriting, Live, Panel, pullReport, samePage, standOf, useSites } from "./cards";
-import { keepPhoto, keepPicture, keptPhoto, keptPicture, NewTab, sitesOf, type Shown, type Top } from "./newtab";
+import { addressOf, AGAIN, begunWatch, sameLength, type Begun } from "./begun";
+import { brief, drafts, hasPanel, hostOf, Icon, isNews, isWriting, Live, Panel, pullReport, samePage, span, standOf, useSites, type Media, type MediaAction } from "./cards";
+import { keepPhoto, keepPicture, keptPhoto, keptPicture, NewTab, sitesOf, smallPicture, type Shown, type Top } from "./newtab";
 import type { Pull } from "../sites/github";
 import type { Act, Choice, Report } from "../sites/types";
 
@@ -66,9 +67,10 @@ type Settings = {
   greet?: string; // the name a new tab greets by; without one, the name the computer knows the person by
   behind: "photo" | "place" | "own"; // what lies behind a new tab: the photograph of the day, a painted place that goes with the space, or a picture of the person's own
   sharp: boolean; // a picture there as it is, not out of focus
+  unfinished: boolean; // what was begun and left before its end is kept, and offered there
   hiddenSites: string[]; // sites that are not shown among those gone to most
 };
-const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [], behind: "photo", sharp: false, hiddenSites: [] };
+const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [], behind: "photo", sharp: false, unfinished: true, hiddenSites: [] };
 type Drag = { id: string; label: string; x: number; y: number; width: number; drop: Drop | null };
 // What was under the pointer when the page was right-clicked.
 type PageMenu = { id: string; x: number; y: number; link: string; image: string; selection: string; editable: boolean; canCopy: boolean; canPaste: boolean; scroll: "aer" | "site" | "detected"; host: string; boosted: boolean };
@@ -169,6 +171,15 @@ declare const aer: {
   userName(): Promise<string | null>;
   /** The photograph that lies behind a new tab: the day's, or another one if asked. It comes without its picture if that is the one the shell has; false means there is none to be had, and nothing that the host program is not there yet. */
   photo(have?: string, another?: boolean): Promise<{ id: string; by: string; page: string; image?: string } | false | null>;
+  /** What was begun and left before its end, the last played first; nothing while the host program is not there yet. */
+  begun(): Promise<Begun[] | null>;
+  keepBegun(one: Begun): void;
+  /** One of them less: all of them, with no address. */
+  dropBegun(url: string | null): void;
+  /** The page at this address puts what it plays back where it was left, and starts it. Whether it did. */
+  goOn(url: string, at: number, length: number): Promise<boolean | null>;
+  onMedia(handler: (update: { id: string; media: Media | null }) => void): () => void;
+  mediaAct(id: string, action: MediaAction, seconds?: number): void;
   clearHistory(): void;
   arcAvailable(): Promise<boolean>;
   readArc(): Promise<{ spaces: string[]; folders: { name: string; space: number; parent: number }[]; tabs: { kind: Kind; space: number; folder: number; url: string; title: string }[] } | null>;
@@ -1783,6 +1794,87 @@ function App() {
     if (blank && looked && settingsRef.current.behind === "photo") void askPhoto();
   }, [blank]);
 
+  // On it stands what the person began to watch or listen to and left before its end. The engine says
+  // what plays in each tab; what is worth going on with is kept by the host program, for every window.
+  const [unfinished, setUnfinished] = useState<Begun[]>([]);
+  const unfinishedRef = useRef(unfinished);
+  unfinishedRef.current = unfinished;
+  // Drawn again once an offer to go on has been taken up: the engine may be a while in saying where it plays from now.
+  const [, setBegunTurn] = useState(0);
+  const begunRef = useRef<ReturnType<typeof begunWatch> | null>(null);
+  const begunWatcher = (begunRef.current ??= begunWatch({
+    urlOf: id => state.current.tabs.find(t => t.id === id)?.url,
+    keep: one => {
+      if (!settingsRef.current.unfinished) return;
+      aer.keepBegun(one);
+      // A telling without its picture does not lose the one that is there.
+      setUnfinished(list => [{ ...one, picture: one.picture ?? (before => (before?.title === one.title ? before.picture : undefined))(list.find(each => each.url === one.url)) }, ...list.filter(each => each.url !== one.url)].slice(0, 12));
+    },
+    drop: url => {
+      aer.dropBegun(url);
+      setUnfinished(list => list.filter(each => each.url !== url));
+    },
+    seek: (id, seconds) => aer.mediaAct(id, "seek-to", seconds),
+    small: smallPicture,
+    known: url => (settingsRef.current.unfinished ? unfinishedRef.current.find(each => each.url === url) : undefined),
+  }));
+  useEffect(() => {
+    const off = aer.onMedia(({ id, media }) => begunWatcher.heard(id, media));
+    const timer = setInterval(() => begunWatcher.tick(), AGAIN);
+    return () => {
+      off();
+      clearInterval(timer);
+    };
+  }, []);
+  // Asked for as Aer starts, and as the page comes up: another window may have added to it since.
+  const askedBegun = useRef(0);
+  useEffect(() => {
+    if (!ready || !settings.unfinished || (!blank && askedBegun.current)) return;
+    const mine = ++askedBegun.current;
+    void (async () => {
+      // The host program may be a moment in coming: until it is there, nothing is answered.
+      for (let asked = 0; asked < 30 && mine === askedBegun.current; asked++) {
+        const got = await aer.begun().catch(() => [] as Begun[]);
+        if (got) return void (mine === askedBegun.current && setUnfinished(got));
+        await new Promise(soon => setTimeout(soon, 400));
+      }
+    })();
+  }, [ready, blank, settings.unfinished]);
+  // One who would have none of it kept has what was kept forgotten.
+  useEffect(() => {
+    if (!ready || settings.unfinished) return;
+    aer.dropBegun(null);
+    setUnfinished([]);
+  }, [ready, settings.unfinished]);
+  /** Goes on with one of them: in the tab that still has it, or in a new one, which is put where it was left. */
+  function takeUp(one: Begun, behind = false) {
+    const there = state.current.tabs.find(t => t.url && addressOf(t.url) === one.url);
+    const id = there?.id ?? addTab(one.url, { background: behind });
+    if (there && !behind) goTo(there.id);
+    const plays = there?.loaded ? sites.kept.media.get(there.id) : undefined;
+    // Still there, at the place it was left: it only has to be started.
+    if (plays?.duration && sameLength(plays.duration, one.length)) return void (plays.playing || behind || aer.mediaAct(id, "play"));
+    begunWatcher.want(id, one);
+    if (!behind) void aer.goOn(one.url, one.at, one.length).catch(() => {});
+  }
+  async function begunMenu(one: Begun) {
+    const choice = await heldMenu([{ id: "go", label: "Go on from " + span(one.at) }, { id: "behind", label: "Open behind this page" }, { id: "copy", label: "Copy link address" }, { separator: true }, { id: "forget", label: "Forget this one" }, { id: "all", label: "Forget all of them" }], true);
+    if (choice === "go") takeUp(one);
+    if (choice === "behind") takeUp(one, true);
+    if (choice === "copy") aer.copyText(one.url);
+    if (choice === "forget") {
+      aer.dropBegun(one.url);
+      setUnfinished(list => list.filter(each => each.url !== one.url));
+    }
+    if (choice === "all") {
+      aer.dropBegun(null);
+      setUnfinished([]);
+    }
+  }
+  // What plays this minute is in its card, and is not offered a second time.
+  const playingNow = new Set(tabs.filter(t => begunWatcher.playing(t.id)).map(t => begunWatcher.addressIn(t.id)));
+  const offered = settings.unfinished ? unfinished.filter(one => !playingNow.has(one.url)) : [];
+
   // Or a picture of the person's own, or a painted place that goes with the space.
   const [backdrop, setBackdrop] = useState<{ key: string; url: string; dark: boolean } | null>(null);
   const [lookedOwn, setLookedOwn] = useState(false);
@@ -1880,6 +1972,8 @@ function App() {
             // These tell where the person has been as well.
             setFloating([]);
             aer.setFloating([]);
+            setUnfinished([]);
+            aer.dropBegun(null);
             say("History cleared");
           },
         });
@@ -2481,7 +2575,7 @@ function App() {
     ) : null;
   const noteEl = note && <div class="address note">{note}</div>;
   // A new tab's page has no address. It has a name, and the field to write one in is on the page itself.
-  const host = active?.url ? hostOf(active.url) || active.url : blank ? "New tab" : "";
+  const host = settingsOpen ? "Settings" : active?.url ? hostOf(active.url) || active.url : blank ? "New tab" : "";
   const addressEl = (
     <button class={"address" + (active?.loading ? " loading" : "") + (host ? "" : " empty")} title={active?.url || undefined} onClick={() => openBar("edit")}>
       {/* Keyed by what it says, so a new address fades in instead of snapping. */}
@@ -2613,6 +2707,9 @@ function App() {
                   waiting={settings.behind === "photo" ? !looked : settings.behind === "own" && !lookedOwn}
                   credit={settings.behind === "photo" && photo ? { by: photo.by, onShow: () => openOnce(photo.page) } : null}
                   onPicture={file => void takePicture(file)}
+                  begun={offered}
+                  onGoOn={takeUp}
+                  onBegunMenu={one => void begunMenu(one)}
                 >
                   {seekEl}
                 </NewTab>
@@ -2627,6 +2724,249 @@ function App() {
             </div>,
           ];
         })}
+        {settingsOpen && (
+          // The settings take the page's place, as the page a new tab opens on does: a sheet of the shell's own,
+          // with what can be changed gathered by what it is about.
+          <div class="settings-layer">
+            <div class="settings" role="dialog" aria-label="Settings" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }} onKeyDown={e => e.key === "Escape" && closeSettings()}>
+              <header class="settings-head">
+                <h2 class="settings-title">Settings</h2>
+                <button class="settings-done" title="Close the settings" aria-label="Close the settings" onClick={closeSettings}>
+                  <Icon d="M3 3l6 6M9 3l-6 6" />
+                </button>
+              </header>
+              {(
+                [
+                  [
+                    "Look",
+                    [
+                      ["Appearance", "theme", [["light", "Light"], ["dark", "Dark"], ["black", "Black"], ["auto", "Auto"]]],
+                      ["Tabs", "tabs", [["side", "In a sidebar"], ["top", "Across the top"]]],
+                      ["Sidebar on the", "side", [["left", "Left"], ["right", "Right"]]],
+                      ["Address", "address", [["top", "In a bar on top"], ["sidebar", "In the sidebar"]]],
+                    ],
+                    null,
+                  ],
+                  [
+                    "A new tab",
+                    [
+                      ["Behind a new tab", "behind", [["photo", "A photograph"], ["place", "A painted place"], ["own", "A picture of yours"]]],
+                      ["What you left unfinished", "unfinished", [[true, "Offered"], [false, "Not kept"]]],
+                    ],
+                    null,
+                  ],
+                  [
+                    "Watching and listening",
+                    [
+                      ["Video follows you out of its tab", "pip", [[true, "On"], [false, "Off"]]],
+                      ...(aer.ownActions ? [["Lift a video out by its corner", "corner", [[true, "On"], [false, "Off"]]]] : []),
+                    ],
+                    null,
+                  ],
+                  [
+                    "Browsing",
+                    [
+                      ["Search with", "search", [["google", "Google"], ["duckduckgo", "DuckDuckGo"], ["bing", "Bing"], ["kagi", "Kagi"]]],
+                      ["Block ads and trackers", "block", [[true, "On"], [false, "Off"]]],
+                      ["Archive idle tabs after", "archiveHours", [[12, "12 hours"], [24, "A day"], [168, "A week"], [0, "Never"]]],
+                      ["Links out of pinned tabs open as a peek", "glance", [[true, "On"], [false, "Off"]]],
+                      // The fork opens them as tabs; it has no small window yet.
+                      ...(aer.ownActions ? [] : [["Links from other apps open in", "little", [[true, "A small window"], [false, "A tab"]]]]),
+                    ],
+                    null,
+                  ],
+                  [
+                    "In the sidebar",
+                    aer.ownActions
+                      ? [
+                          ["What sites have to say, in the sidebar", "cards", [[true, "On"], [false, "Off"]]],
+                          ...(settings.cards ? [["Your pull requests, by themselves", "pulls", [[true, "On"], [false, "Off"]]]] : []),
+                        ]
+                      : [],
+                    <>
+                      {aer.ownActions && settings.cards && (
+                        <div class="setting" role="group" aria-label="Calendars">
+                          <span class="setting-label">Calendars, by their private iCal address</span>
+                          <div class="setting-list">
+                            {settings.calendars.map(url => (
+                              <div key={url} class="extension">
+                                {/* Whoever has the address can read the calendar, so it is not shown in full. */}
+                                <span>{hostOf(url) + " · …" + url.replace(/\/basic\.ics$/, "").slice(-4)}</span>
+                                <button title="Remove" aria-label={"Remove the calendar at " + hostOf(url)} onClick={() => set({ calendars: settings.calendars.filter(u => u !== url) })}>
+                                  <Icon d="M3 3l6 6M9 3l-6 6" />
+                                </button>
+                              </div>
+                            ))}
+                            {sites.lists.calendar?.trouble && <span class="setting-note">{sites.lists.calendar.trouble}</span>}
+                            <input
+                              class="setting-field"
+                              type="password"
+                              aria-label="Address of a calendar"
+                              placeholder="Paste it, then Enter"
+                              onKeyDown={e => {
+                                const field = e.currentTarget as HTMLInputElement;
+                                const url = field.value.trim().replace(/^webcal:/i, "https:");
+                                if (e.key !== "Enter" || !url) return;
+                                e.stopPropagation();
+                                if (!/^https:\/\/\S+$/.test(url)) return say("The address of a calendar begins with https://");
+                                field.value = "";
+                                set({ calendars: [...new Set([...settings.calendars, url])] });
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      {aer.ownActions &&
+                        (
+                          [
+                            ["Watched for you", (sites.lists.watching?.things ?? []).map(w => [w.url, [w.title, w.unread ?? w.now].filter(Boolean).join(" · ")]), (url: string) => aer.watchSeen(url, true), "Stop watching"],
+                            ["Cards written by an agent", (sites.lists.cards?.sites ?? []).map(site => [site, site]), (site: string) => aer.dropCard(site), "Remove"],
+                          ] as [string, [string, string][], (key: string) => void, string][]
+                        ).map(
+                          ([label, things, drop, word]) =>
+                            things.length > 0 && (
+                              <div key={label} class="setting" role="group" aria-label={label}>
+                                <span class="setting-label">{label}</span>
+                                <div class="setting-list">
+                                  {things.map(([key, name]) => (
+                                    <div key={key} class="extension">
+                                      <span title={name}>{name}</span>
+                                      <button title={word} aria-label={word + ": " + name} onClick={() => drop(key)}>
+                                        <Icon d="M3 3l6 6M9 3l-6 6" />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ),
+                        )}
+                      {settings.quietSites.length > 0 && (
+                        <div class="setting" role="group" aria-label="Quiet sites">
+                          <span class="setting-label">Sites kept quiet</span>
+                          <div class="setting-list">
+                            {settings.quietSites.map(host => (
+                              <div key={host} class="extension">
+                                <span>{host}</span>
+                                <button title="Let it speak" aria-label={"Let " + host + " speak again"} onClick={() => set({ quietSites: settings.quietSites.filter(h => h !== host) })}>
+                                  <Icon d="M3 3l6 6M9 3l-6 6" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>,
+                  ],
+                  [
+                    "Kept in Aer",
+                    [],
+                    <>
+                      {savedLogins.length > 0 && (
+                        <div class="setting" role="group" aria-label="Saved passwords">
+                          <span class="setting-label">Saved passwords</span>
+                          <div class="setting-list">
+                          {savedLogins.map(login => (
+                            <div key={login.id} class="extension">
+                              <span title={login.host + (login.user ? " · " + login.user : "")}>
+                                {login.host.replace(/^www\./, "")}
+                                {login.user ? " · " + login.user : ""}
+                              </span>
+                              <button title="Forget" aria-label={"Forget the password for " + login.host} onClick={() => aer.removeLogin(login.id).then(setSavedLogins)}>
+                                <Icon d="M3 3l6 6M9 3l-6 6" />
+                              </button>
+                            </div>
+                          ))}
+                          </div>
+                        </div>
+                      )}
+                      <div class="setting" role="group" aria-label="Extensions">
+                        <span class="setting-label">Extensions</span>
+                        <div class="setting-list">
+                        {installed.map(extension => (
+                          <div key={extension.id} class="extension">
+                            <span title={extension.name + " " + extension.version}>{extension.name}</span>
+                            <button title="Remove" aria-label={"Remove " + extension.name} onClick={() => aer.removeExtension(extension.id).then(setInstalled)}>
+                              <Icon d="M3 3l6 6M9 3l-6 6" />
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          class="theme arc-import"
+                          onClick={() => {
+                            closeSettings();
+                            addTab("https://chromewebstore.google.com/");
+                          }}
+                        >
+                          Get more from the Chrome Web Store
+                        </button>
+                        </div>
+                      </div>
+                    </>,
+                  ],
+                  [
+                    "Agents",
+                    [],
+                    agents.some(a => a.command === "claude") ? (
+                      <div class="setting" role="group" aria-label="Agents">
+                        <span class="setting-label">Agents can drive Aer's pages, terminals and attached programs</span>
+                        <div class="setting-list">
+                        <button
+                          class="theme arc-import"
+                          onClick={async () => {
+                            closeSettings();
+                            say(await aer.connectClaude());
+                          }}
+                        >
+                          Connect Claude Code
+                        </button>
+                        </div>
+                      </div>
+                    ) : null,
+                  ],
+                  [
+                    "Coming from Arc",
+                    [],
+                    arcHere ? (
+                      <div class="setting" role="group" aria-label="Arc">
+                        <span class="setting-label">Your spaces, folders and tabs there</span>
+                        <div class="setting-list">
+                          <button class="theme arc-import" onClick={importArc}>
+                            Bring them over
+                          </button>
+                        </div>
+                      </div>
+                    ) : null,
+                  ],
+                ] as [string, [string, string, [string | number | boolean, string][]][], preact.ComponentChildren][]
+              ).map(
+                ([about, choices, more]) =>
+                  (choices.length > 0 || more) && (
+                    <section key={about} class="settings-group" aria-label={about}>
+                      <h3 class="settings-about">{about}</h3>
+                      <div class="settings-rows">
+                        {choices.map(([label, key, options]) => (
+                          <div key={key} class="setting" role="group" aria-label={label}>
+                            <span class="setting-label">{label}</span>
+                            <div class="themes">
+                              {options.map(([value, name]) => {
+                                const on = key === "theme" ? theme === value : (settings as Record<string, unknown>)[key] === value;
+                                return (
+                                  <button key={String(value)} class={"theme" + (on ? " current" : "")} aria-pressed={on} onClick={() => (key === "theme" ? setTheme(value as Theme) : key === "behind" && value === "own" ? void wantPicture() : set({ [key]: value } as Partial<Settings>))}>
+                                    {name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                        {more}
+                      </div>
+                    </section>
+                  ),
+              )}
+            </div>
+          </div>
+        )}
       </main>
 
       {top}
@@ -2798,7 +3138,7 @@ function App() {
           </button>
         </div>
 
-        {settings.cards && <Live tabs={tabs} front={showing ?? (activeId ? [activeId] : [])} strip={strip} rested={rested} sites={sites} quietSites={settings.quietSites} go={goTo} open={openOnce} close={closeTab} press={(id, act, value) => void pressAct(id, act, value)} nameOf={tab => nameOf(tab as Tab)} say={say} menu={items => heldMenu(items)} hush={hush} />}
+        {settings.cards && <Live tabs={tabs} front={showing ?? (activeId ? [activeId] : [])} strip={strip} rested={rested} sites={sites} quietSites={settings.quietSites} go={goTo} open={openOnce} close={closeTab} press={(id, act, value) => void pressAct(id, act, value)} nameOf={tab => nameOf(tab as Tab)} say={say} menu={items => heldMenu(items)} hush={hush} leftAt={id => begunWatcher.leftAt(id)} goOn={id => (begunWatcher.goOn(id), setBegunTurn(n => n + 1))} />}
 
         {downloads.length > 0 && (
           <div class="downloads" aria-label="Downloads">
@@ -2865,192 +3205,6 @@ function App() {
                   {item.label}
                 </button>
               ),
-            )}
-          </div>
-        </div>
-      )}
-
-      {settingsOpen && (
-        <div class="menu-layer settings-layer" onMouseDown={e => e.target === e.currentTarget && closeSettings()}>
-          <div class="picker settings" role="dialog" aria-label="Settings" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }} onKeyDown={e => e.key === "Escape" && closeSettings()}>
-            <h2 class="settings-title">Settings</h2>
-            {(
-              [
-                ["Search with", "search", [["google", "Google"], ["duckduckgo", "DuckDuckGo"], ["bing", "Bing"], ["kagi", "Kagi"]]],
-                ["Archive idle tabs after", "archiveHours", [[12, "12 hours"], [24, "A day"], [168, "A week"], [0, "Never"]]],
-                ["Block ads and trackers", "block", [[true, "On"], [false, "Off"]]],
-                ["Video follows you out of its tab", "pip", [[true, "On"], [false, "Off"]]],
-                ...(aer.ownActions ? [["Lift a video out by its corner", "corner", [[true, "On"], [false, "Off"]]]] : []),
-                ["Links out of pinned tabs open as a peek", "glance", [[true, "On"], [false, "Off"]]],
-                // The fork opens them as tabs; it has no small window yet.
-                ...(aer.ownActions ? [] : [["Links from other apps open in", "little", [[true, "A small window"], [false, "A tab"]]]]),
-                ["Appearance", "theme", [["light", "Light"], ["dark", "Dark"], ["black", "Black"], ["auto", "Auto"]]],
-                ["Tabs", "tabs", [["side", "In a sidebar"], ["top", "Across the top"]]],
-                ["Sidebar on the", "side", [["left", "Left"], ["right", "Right"]]],
-                ["Address", "address", [["top", "In a bar on top"], ["sidebar", "In the sidebar"]]],
-                ["Behind a new tab", "behind", [["photo", "A photograph"], ["place", "A painted place"], ["own", "A picture of yours"]]],
-                ...(aer.ownActions
-                  ? [
-                      ["What sites have to say, in the sidebar", "cards", [[true, "On"], [false, "Off"]]],
-                      ...(settings.cards
-                        ? [
-                            ["Your pull requests, by themselves", "pulls", [[true, "On"], [false, "Off"]]],
-                          ]
-                        : []),
-                    ]
-                  : []),
-              ] as [string, string, [string | number | boolean, string][]][]
-            ).map(([label, key, options]) => (
-              <div key={key} class="setting" role="group" aria-label={label}>
-                <span class="setting-label">{label}</span>
-                <div class="themes">
-                  {options.map(([value, name]) => {
-                    const on = key === "theme" ? theme === value : (settings as Record<string, unknown>)[key] === value;
-                    return (
-                      <button key={String(value)} class={"theme" + (on ? " current" : "")} aria-pressed={on} onClick={() => (key === "theme" ? setTheme(value as Theme) : key === "behind" && value === "own" ? void wantPicture() : set({ [key]: value } as Partial<Settings>))}>
-                        {name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-            {aer.ownActions && settings.cards && (
-              <div class="setting" role="group" aria-label="Calendars">
-                <span class="setting-label">Calendars, by their private iCal address</span>
-                <div class="setting-list">
-                  {settings.calendars.map(url => (
-                    <div key={url} class="extension">
-                      {/* Whoever has the address can read the calendar, so it is not shown in full. */}
-                      <span>{hostOf(url) + " · …" + url.replace(/\/basic\.ics$/, "").slice(-4)}</span>
-                      <button title="Remove" aria-label={"Remove the calendar at " + hostOf(url)} onClick={() => set({ calendars: settings.calendars.filter(u => u !== url) })}>
-                        <Icon d="M3 3l6 6M9 3l-6 6" />
-                      </button>
-                    </div>
-                  ))}
-                  {sites.lists.calendar?.trouble && <span class="setting-note">{sites.lists.calendar.trouble}</span>}
-                  <input
-                    class="setting-field"
-                    type="password"
-                    aria-label="Address of a calendar"
-                    placeholder="Paste it, then Enter"
-                    onKeyDown={e => {
-                      const field = e.currentTarget as HTMLInputElement;
-                      const url = field.value.trim().replace(/^webcal:/i, "https:");
-                      if (e.key !== "Enter" || !url) return;
-                      e.stopPropagation();
-                      if (!/^https:\/\/\S+$/.test(url)) return say("The address of a calendar begins with https://");
-                      field.value = "";
-                      set({ calendars: [...new Set([...settings.calendars, url])] });
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-            {aer.ownActions &&
-              (
-                [
-                  ["Watched for you", (sites.lists.watching?.things ?? []).map(w => [w.url, [w.title, w.unread ?? w.now].filter(Boolean).join(" · ")]), (url: string) => aer.watchSeen(url, true), "Stop watching"],
-                  ["Cards written by an agent", (sites.lists.cards?.sites ?? []).map(site => [site, site]), (site: string) => aer.dropCard(site), "Remove"],
-                ] as [string, [string, string][], (key: string) => void, string][]
-              ).map(
-                ([label, things, drop, word]) =>
-                  things.length > 0 && (
-                    <div key={label} class="setting" role="group" aria-label={label}>
-                      <span class="setting-label">{label}</span>
-                      <div class="setting-list">
-                        {things.map(([key, name]) => (
-                          <div key={key} class="extension">
-                            <span title={name}>{name}</span>
-                            <button title={word} aria-label={word + ": " + name} onClick={() => drop(key)}>
-                              <Icon d="M3 3l6 6M9 3l-6 6" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ),
-              )}
-            {settings.quietSites.length > 0 && (
-              <div class="setting" role="group" aria-label="Quiet sites">
-                <span class="setting-label">Sites kept quiet</span>
-                <div class="setting-list">
-                  {settings.quietSites.map(host => (
-                    <div key={host} class="extension">
-                      <span>{host}</span>
-                      <button title="Let it speak" aria-label={"Let " + host + " speak again"} onClick={() => set({ quietSites: settings.quietSites.filter(h => h !== host) })}>
-                        <Icon d="M3 3l6 6M9 3l-6 6" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {savedLogins.length > 0 && (
-              <div class="setting" role="group" aria-label="Saved passwords">
-                <span class="setting-label">Saved passwords</span>
-                <div class="setting-list">
-                {savedLogins.map(login => (
-                  <div key={login.id} class="extension">
-                    <span title={login.host + (login.user ? " · " + login.user : "")}>
-                      {login.host.replace(/^www\./, "")}
-                      {login.user ? " · " + login.user : ""}
-                    </span>
-                    <button title="Forget" aria-label={"Forget the password for " + login.host} onClick={() => aer.removeLogin(login.id).then(setSavedLogins)}>
-                      <Icon d="M3 3l6 6M9 3l-6 6" />
-                    </button>
-                  </div>
-                ))}
-                </div>
-              </div>
-            )}
-            <div class="setting" role="group" aria-label="Extensions">
-              <span class="setting-label">Extensions</span>
-              <div class="setting-list">
-              {installed.map(extension => (
-                <div key={extension.id} class="extension">
-                  <span title={extension.name + " " + extension.version}>{extension.name}</span>
-                  <button title="Remove" aria-label={"Remove " + extension.name} onClick={() => aer.removeExtension(extension.id).then(setInstalled)}>
-                    <Icon d="M3 3l6 6M9 3l-6 6" />
-                  </button>
-                </div>
-              ))}
-              <button
-                class="theme arc-import"
-                onClick={() => {
-                  closeSettings();
-                  addTab("https://chromewebstore.google.com/");
-                }}
-              >
-                Get more from the Chrome Web Store
-              </button>
-              </div>
-            </div>
-            {agents.some(a => a.command === "claude") && (
-              <div class="setting" role="group" aria-label="Agents">
-                <span class="setting-label">Agents can drive Aer's pages, terminals and attached programs</span>
-                <div class="setting-list">
-                <button
-                  class="theme arc-import"
-                  onClick={async () => {
-                    closeSettings();
-                    say(await aer.connectClaude());
-                  }}
-                >
-                  Connect Claude Code
-                </button>
-                </div>
-              </div>
-            )}
-            {arcHere && (
-              <div class="setting" role="group" aria-label="Arc">
-                <span class="setting-label">Coming from Arc</span>
-                <div class="setting-list">
-                  <button class="theme arc-import" onClick={importArc}>
-                    Import spaces and tabs
-                  </button>
-                </div>
-              </div>
             )}
           </div>
         </div>

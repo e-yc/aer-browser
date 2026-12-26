@@ -2,6 +2,7 @@
 // or reach. It finds the frontend made for the site, asks it what there is to
 // say whenever the page changes, and keeps the answer until the host asks.
 import "./hole";
+import "./go-on";
 import type { Report, Site } from "./types";
 import { PRIVATE, SITES } from "./index";
 import { pulls } from "./github";

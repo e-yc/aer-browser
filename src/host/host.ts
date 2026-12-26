@@ -25,6 +25,9 @@ import * as pty from "node-pty";
 import { GUIDE } from "./card-guide";
 import { siteLayer } from "./sites";
 import { holeLayer } from "./hole";
+import { goOnLayer } from "./go-on";
+import { begun } from "../main/begun";
+import { addressOf } from "../shell/begun";
 import { buildLayer } from "./builds";
 import { ownCopy } from "./shell-copy";
 import { dataDir, sayGone, sayRunning, startAgain } from "./update";
@@ -48,6 +51,8 @@ const data = path.join(profile, "aer-host");
 fs.mkdirSync(data, { recursive: true });
 // The photographs that lie behind a new tab, a few of them kept.
 const photos = photographs(path.join(data, "photos"));
+// What the person began to watch or listen to and left before its end.
+const unfinished = begun(data);
 // One started on a profile somewhere else, to try something, has no part in what
 // is laid out for the person's own Aer, and is not taken for it.
 const away = path.relative(dataDir(), profile);
@@ -294,6 +299,7 @@ const frontends = path.join(__dirname, "sites.js");
 const program = fs.existsSync(frontends) ? fs.readFileSync(frontends, "utf8") : "";
 const sites = siteLayer({ cdp, listeners, pages, front: () => front, beside: () => beside, attend, tell: tellShell, surroundings, data, program });
 const holes = holeLayer({ cdp, listeners, pages, program });
+const goingOn = goOnLayer({ cdp, pages, same: (a, b) => addressOf(a) === addressOf(b) });
 
 // ---- newer builds
 
@@ -790,6 +796,10 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   if (channel === "favicon:fetch") return fetchFavicon(String(payload));
   if (channel === "user:name") return userName();
   if (channel === "photo:get") return photos.of({ have: payload?.have ? String(payload.have) : undefined, another: !!payload?.another });
+  if (channel === "begun:list") return unfinished.all();
+  if (channel === "begun:keep") return void unfinished.keep(payload);
+  if (channel === "begun:drop") return void (typeof payload === "string" ? unfinished.drop(payload) : unfinished.clear());
+  if (channel === "begun:go-on") return goingOn.goOn(String(payload?.url), Number(payload?.at), Number(payload?.length));
   if (channel === "mcp:connect") return connectClaude(launcher);
   if (channel === "arc:available") return !!arcSidebarFile();
   if (channel === "arc:read") {

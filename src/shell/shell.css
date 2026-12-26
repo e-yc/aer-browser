@@ -17,8 +17,24 @@
   --ink-soft: #4a5257;
   --stroke: rgba(22, 25, 27, 0.2);
   --stroke-strong: #16191b;
+  /* Six sizes of letters and no more: a mark or a count, a second line, what is read, a field to write in,
+     a heading, the name of a space. */
+  --type-mark: 11px;
+  --type-quiet: 12px;
+  --type: 13px;
+  --type-field: 15px;
+  --type-head: 22px;
+  --type-name: 34px;
+  /* The corner of a button, a row, a field or a tile, a card. What holds other things is rounder than they
+     are by the room it leaves around them. */
+  --radius-button: 9px;
   --radius-row: 11px;
+  --radius-field: 12px;
   --radius-card: 15px;
+  /* Three paces: an answer to the hand, a thing coming or going, a thing changing its place or its size. */
+  --quick: 140ms;
+  --steady: 200ms;
+  --slow: 300ms;
   --gap: 8px;
   --bar: 34px;
   --sidebar: 248px;
@@ -32,7 +48,7 @@
   --hollow: rgba(22, 25, 27, 0.045);
   --sunk: inset 1px 1px 0 rgba(22, 25, 27, 0.08), inset 1px 2px 4px rgba(22, 25, 27, 0.1), inset -1px -1px 0 rgba(255, 255, 255, 0.6);
   font-family: "Instrument Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  font-size: 13px;
+  font-size: var(--type);
   line-height: 1.3;
   color: var(--ink);
 }
@@ -288,7 +304,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-button);
 }
 
 .caption button {
@@ -326,10 +342,10 @@ button:disabled {
   width: clamp(180px, 30vw, 400px);
   height: 24px;
   padding: 0 14px;
-  font-size: 12.5px;
+  font-size: var(--type);
   text-align: center;
   border: 1px solid var(--stroke);
-  border-radius: 12px;
+  border-radius: var(--radius-field);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -396,7 +412,7 @@ button:disabled {
   height: 26px;
   padding: 0 11px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
   background: none;
   border: 1px solid transparent;
@@ -430,7 +446,7 @@ input.space-name {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
   border: 1px dashed var(--stroke);
   border-radius: var(--radius-row);
@@ -504,7 +520,7 @@ input.space-name {
   overflow: hidden;
   text-overflow: ellipsis;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--radius-button);
 }
 
 .menu-item.picked {
@@ -519,11 +535,11 @@ input.space-name {
 
 @media (prefers-reduced-motion: no-preference) {
   .menu {
-    animation: menu-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    animation: menu-in var(--quick) cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   .menu-item {
-    transition: border-color 100ms ease;
+    transition: border-color var(--quick) ease;
   }
 
   @keyframes menu-in {
@@ -591,7 +607,7 @@ input.space-name {
   text-align: center;
   color: var(--ink-soft);
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--radius-button);
 }
 
 .theme:hover {
@@ -624,7 +640,7 @@ input.space-name {
   justify-content: center;
   color: var(--ink-soft);
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--radius-button);
 }
 
 .picker-item:hover {
@@ -650,13 +666,13 @@ input.space-name {
 
 @media (prefers-reduced-motion: no-preference) {
   .picker {
-    animation: picker-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    animation: picker-in var(--steady) cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   .picker-item {
     transition:
-      border-color 100ms ease,
-      color 140ms ease;
+      border-color var(--quick) ease,
+      color var(--quick) ease;
   }
 
   @keyframes picker-in {
@@ -770,10 +786,10 @@ input.space-name {
 .history-item {
   min-height: 28px;
   padding: 5px 9px 5px 19px;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--radius-button);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -830,7 +846,7 @@ input.space-name {
 .build {
   margin-left: auto;
   padding-right: 6px;
-  font-size: 11px;
+  font-size: var(--type-mark);
   color: var(--ink-soft);
   user-select: text;
 }
@@ -857,6 +873,7 @@ input.space-name {
   /* Placed by the grid; it comes before the sidebar and the bar in the document. */
   grid-column: 2;
   grid-row: 2;
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -876,7 +893,7 @@ input.space-name {
 }
 
 .page-mark {
-  font-size: 34px;
+  font-size: var(--type-name);
   font-weight: 500;
   letter-spacing: -0.03em;
   color: rgba(27, 41, 51, 0.5);
@@ -908,7 +925,7 @@ input.space-name {
   height: 40px;
   padding: 0 13px;
   font: inherit;
-  font-size: 15px;
+  font-size: var(--type-field);
   color: var(--ink);
   background: none;
   border: 0;
@@ -958,7 +975,7 @@ input.space-name {
 
 .bar-hint {
   flex: none;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
 }
 
@@ -969,11 +986,11 @@ input.space-name {
   .nav button,
   .caption button,
   .new-tab {
-    transition: border-color 120ms ease;
+    transition: border-color var(--quick) ease;
   }
 
   .window.peek .sidebar {
-    animation: peek-in 170ms ease-out;
+    animation: peek-in var(--quick) ease-out;
   }
 
   .address.loading::after {
@@ -1078,9 +1095,9 @@ input.space-name {
   .new-tab,
   .space-name {
     transition:
-      border-color 140ms ease,
-      opacity 260ms ease,
-      transform 320ms var(--settle);
+      border-color var(--quick) ease,
+      opacity var(--steady) ease,
+      transform var(--slow) var(--settle);
 
     @starting-style {
       opacity: 0;
@@ -1091,8 +1108,8 @@ input.space-name {
   /* A tab's history grows out of the row and folds back into it. */
   .history {
     transition:
-      height 260ms var(--settle),
-      opacity 200ms ease;
+      height var(--steady) var(--settle),
+      opacity var(--steady) ease;
   }
 
   .tab.open .history {
@@ -1110,16 +1127,16 @@ input.space-name {
   .nav button,
   .caption button {
     transition:
-      border-color 140ms ease,
-      color 240ms ease,
-      opacity 200ms ease,
-      transform 160ms var(--settle);
+      border-color var(--quick) ease,
+      color var(--steady) ease,
+      opacity var(--steady) ease,
+      transform var(--quick) var(--settle);
   }
 
   .tab-close {
     transition:
-      opacity 160ms ease,
-      color 140ms ease;
+      opacity var(--quick) ease,
+      color var(--quick) ease;
   }
 
   /* Anything pressed gives a little. */
@@ -1134,8 +1151,8 @@ input.space-name {
 
   .address-text {
     transition:
-      opacity 280ms ease,
-      transform 320ms var(--settle);
+      opacity var(--slow) ease,
+      transform var(--slow) var(--settle);
 
     @starting-style {
       opacity: 0;
@@ -1146,8 +1163,8 @@ input.space-name {
   /* The docked sidebar fades in beside the page when it is brought back. */
   .window:not(.compact) .sidebar {
     transition:
-      opacity 260ms ease,
-      transform 320ms var(--settle);
+      opacity var(--steady) ease,
+      transform var(--slow) var(--settle);
 
     @starting-style {
       opacity: 0;
@@ -1166,15 +1183,15 @@ input.space-name {
 
   /* Command bar: the page dims as the bar drops into place, and results follow. */
   .bar-layer {
-    animation: dim 220ms ease both;
+    animation: dim var(--steady) ease both;
   }
 
   .bar {
-    animation: drop 300ms var(--settle) both;
+    animation: drop var(--slow) var(--settle) both;
   }
 
   .bar-row {
-    animation: follow 260ms var(--settle) both;
+    animation: follow var(--steady) var(--settle) both;
   }
 
   @keyframes dim {
@@ -1276,7 +1293,7 @@ input.space-name {
 
 @media (prefers-reduced-motion: no-preference) {
   .window {
-    transition: background-color 300ms ease;
+    transition: background-color var(--slow) ease;
   }
 }
 
@@ -1285,7 +1302,7 @@ input.space-name {
   position: relative;
   height: 46px;
   margin: 6px 1px 0;
-  border-radius: 9px;
+  border-radius: var(--radius-button);
   border: 1px solid var(--stroke);
   background:
     linear-gradient(to bottom, transparent, oklch(0.87 0 0)),
@@ -1310,7 +1327,7 @@ input.space-name {
 }
 
 .theme {
-  font-size: 12px;
+  font-size: var(--type-quiet);
 }
 
 /* A space's icon is drawn at the size the set was designed to hold up at, in a slightly larger button. */
@@ -1341,9 +1358,9 @@ input.space-name {
   align-items: center;
   gap: 2px;
   padding: 0 4px 0 13px;
-  font-size: 12.5px;
+  font-size: var(--type);
   border: 1px solid var(--stroke-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-field);
   -webkit-app-region: no-drag;
 }
 
@@ -1365,7 +1382,7 @@ input.space-name {
 .find-count {
   flex: none;
   padding: 0 6px;
-  font-size: 11.5px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
 }
@@ -1379,7 +1396,7 @@ input.space-name {
   justify-content: center;
   color: var(--ink-soft);
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--radius-button);
 }
 
 .find button:hover:not(:disabled),
@@ -1407,7 +1424,7 @@ input.space-name {
   padding: 0 9px;
   font-weight: 500;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--radius-button);
 }
 
 .address.note {
@@ -1422,7 +1439,7 @@ input.space-name {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .download {
@@ -1432,7 +1449,7 @@ input.space-name {
   align-items: center;
   gap: 8px;
   padding: 0 11px;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
   border: 1px solid var(--stroke);
   border-radius: var(--radius-row);
@@ -1467,14 +1484,14 @@ input.space-name {
   bottom: 0;
   height: 1.5px;
   background: var(--ink);
-  transition: width 200ms linear;
+  transition: width var(--steady) linear;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .find,
   .ask,
   .download {
-    transition: border-color 140ms ease;
+    transition: border-color var(--quick) ease;
 
     @starting-style {
       opacity: 0;
@@ -1615,26 +1632,11 @@ input.folder-row {
   display: none;
 }
 
-/* Settings: a short list of choices in the same pane as the icon picker. */
-.setting {
-  padding: 4px 1px 6px;
-}
-
-.setting + .setting {
-  border-top: 1px solid var(--stroke);
-  padding-top: 8px;
-}
-
 .setting-label {
   display: block;
   padding: 0 7px 5px;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
-}
-
-.settings .theme {
-  font-size: 11.5px;
-  white-space: nowrap;
 }
 
 /* The sidebar's edge can be dragged to make it wider or narrower. */
@@ -1655,11 +1657,6 @@ input.folder-row {
 
 .window.compact:not(.peek) .sidebar-grip {
   display: none;
-}
-
-.settings .theme {
-  flex: 1 1 auto;
-  padding: 0 6px;
 }
 
 .arc-import {
@@ -1703,7 +1700,7 @@ input.folder-row {
 
 @media (prefers-reduced-motion: no-preference) {
   .glance-veil {
-    animation: arrive 220ms ease both;
+    animation: arrive var(--steady) ease both;
   }
 }
 
@@ -1735,7 +1732,7 @@ input.folder-row {
 }
 
 .action-letter {
-  font-size: 11px;
+  font-size: var(--type-mark);
   font-weight: 600;
 }
 
@@ -1760,7 +1757,7 @@ browser-action-list::part(action) {
   margin: 0 1px;
   padding: 3px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--radius-button);
   background-color: transparent;
   background-size: 15px;
   background-position: center;
@@ -1778,7 +1775,7 @@ browser-action-list::part(action):hover {
   align-items: center;
   height: 26px;
   padding: 0 4px 0 7px;
-  font-size: 12px;
+  font-size: var(--type-quiet);
 }
 
 .extension span {
@@ -1797,18 +1794,12 @@ browser-action-list::part(action):hover {
   justify-content: center;
   color: var(--ink-soft);
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-button);
 }
 
 .extension button:hover {
   color: var(--ink);
   border-color: var(--stroke);
-}
-
-.settings {
-  max-height: calc(100vh - 80px);
-  overflow-y: auto;
-  scrollbar-width: none;
 }
 
 /* The boost editor: a small sheet of the user's own CSS for one site. */
@@ -1822,7 +1813,7 @@ browser-action-list::part(action):hover {
   color: var(--ink);
   background: none;
   border: 1px solid var(--stroke);
-  border-radius: 9px;
+  border-radius: var(--radius-button);
   outline: none;
   user-select: text;
   scrollbar-width: none;
@@ -1849,7 +1840,7 @@ browser-action-list::part(action):hover {
   width: 34px;
   height: 34px;
   flex: none;
-  border-radius: 10px;
+  border-radius: var(--radius-row);
 }
 
 .favs .slot {
@@ -1906,7 +1897,7 @@ browser-action-list::part(action):hover {
 .fav .mark.letter {
   width: 18px;
   height: 18px;
-  font-size: 11px;
+  font-size: var(--type-mark);
   border-radius: 5px;
 }
 
@@ -1945,9 +1936,9 @@ browser-action-list::part(action):hover {
   .tab-title,
   .mark {
     transition:
-      color 160ms ease,
-      opacity 200ms ease,
-      border-color 160ms ease;
+      color var(--quick) ease,
+      opacity var(--steady) ease,
+      border-color var(--quick) ease;
   }
 }
 
@@ -2097,7 +2088,7 @@ browser-action-list::part(action):hover {
   flex-direction: column;
   margin-left: var(--gap);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--type);
   line-height: 1.45;
   -webkit-app-region: no-drag;
   animation: agent-in 0.28s var(--settle, ease-out);
@@ -2138,7 +2129,7 @@ browser-action-list::part(action):hover {
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-button);
 }
 
 .agent-head button:hover,
@@ -2191,7 +2182,7 @@ browser-action-list::part(action):hover {
   gap: 8px;
   padding: 0 3px;
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: var(--type-quiet);
 }
 
 .agent-step-label {
@@ -2259,7 +2250,7 @@ browser-action-list::part(action):hover {
 .agent-ask-kind,
 .agent-ask-done {
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: var(--type-quiet);
 }
 
 .agent-ask-row {
@@ -2272,7 +2263,7 @@ browser-action-list::part(action):hover {
   height: 26px;
   padding: 0 12px;
   border: 1px solid var(--stroke);
-  border-radius: 13px;
+  border-radius: var(--radius-field);
 }
 
 .agent-ask-row button:hover,
@@ -2293,7 +2284,7 @@ browser-action-list::part(action):hover {
   color: inherit;
   background: none;
   border: 1px solid var(--stroke);
-  border-radius: 13px;
+  border-radius: var(--radius-field);
   outline: none;
 }
 
@@ -2360,9 +2351,9 @@ browser-action-list::part(action):hover {
   height: 24px;
   padding: 0 5px;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--radius-field);
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: var(--type-quiet);
   white-space: nowrap;
 }
 
@@ -2377,7 +2368,7 @@ browser-action-list::part(action):hover {
   justify-content: space-between;
   gap: 8px;
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: var(--type-quiet);
 }
 
 .agent-check {
@@ -2403,18 +2394,21 @@ browser-action-list::part(action):hover {
   box-shadow: inset 0 0 0 2px var(--pane, transparent), inset 0 0 0 9px currentColor;
 }
 
+/* A word to press, as everywhere: quiet until the hand is on it, and never underlined. */
 .agent-link {
   padding: 0;
   border: 0;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  text-decoration-color: var(--stroke);
+  color: var(--ink-soft);
+}
+
+.agent-link:hover {
+  color: var(--ink);
 }
 
 .group-name {
   padding: 0 10px 2px;
   color: var(--ink-soft);
-  font-size: 11.5px;
+  font-size: var(--type-quiet);
 }
 
 .agent-engine {
@@ -2910,7 +2904,7 @@ browser-action-list::part(action):hover {
 
 /* Outlines are kept for state: the address is bare until touched. */
 .address {
-  font-size: 13px;
+  font-size: var(--type);
   border-color: transparent;
 }
 
@@ -2950,13 +2944,13 @@ browser-action-list::part(action):hover {
 }
 
 .mark.letter {
-  font-size: 11px;
+  font-size: var(--type-mark);
   font-weight: 600;
   background: none;
 }
 
 .fav .mark.letter {
-  font-size: 12px;
+  font-size: var(--type-quiet);
 }
 
 .rule {
@@ -2967,7 +2961,7 @@ browser-action-list::part(action):hover {
 /* The space is the sidebar's title: the one large thing in the chrome. */
 .space-name {
   height: 44px;
-  font-size: 22px;
+  font-size: var(--type-head);
   font-weight: 400;
   letter-spacing: -0.025em;
   color: var(--ink);
@@ -3000,7 +2994,7 @@ browser-action-list::part(action):hover {
   right: 11px;
   top: 0;
   line-height: 32px;
-  font-size: 10.5px;
+  font-size: var(--type-mark);
   font-variant-numeric: tabular-nums;
   color: color-mix(in srgb, var(--ink-soft) 70%, transparent);
   pointer-events: none;
@@ -3017,66 +3011,108 @@ browser-action-list::part(action):hover {
 }
 
 /*
- * Settings: a wide card over the middle of the window. Each setting is one
- * line, its name on the left and its choices in a row on the right.
+ * Settings. They take the page's place, as the page a new tab opens on does: a sheet of the shell's own
+ * paper. What can be changed is gathered by what it is about, each gathering named in the margin beside
+ * its first line. Each setting is one line, its name on the left and its choices in a row on the right;
+ * the one chosen is outlined, as what is current is everywhere.
  */
 .settings-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 40px 24px;
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  border-radius: var(--radius-page);
+  overflow: hidden;
 }
 
-.picker.settings {
-  position: static;
-  width: min(760px, 100%);
-  max-height: 100%;
-  padding: 26px 30px 22px;
+.settings {
+  flex: 1;
+  min-width: 0;
+  padding: 44px 40px 72px;
   overflow-y: auto;
   scrollbar-width: none;
-  border: 0;
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--sky) 8%, #f8f9f8);
-  backdrop-filter: none;
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent),
-    0 30px 70px -30px rgba(22, 25, 27, 0.45);
-  transform-origin: 50% 50%;
+  outline: none;
+  container-type: inline-size;
+  /* The paper a page lies on shows through a little, as it does under a page that is still to come. */
+  background: color-mix(in srgb, #fff 62%, var(--ground, #e9eeee));
+  box-shadow: inset 0 0 0 1px var(--seam);
+  border-radius: inherit;
 }
 
-.dark .picker.settings {
-  background: var(--night);
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.14),
-    0 30px 70px -30px rgba(0, 0, 0, 0.9);
+.dark .settings {
+  background: color-mix(in srgb, #fff 5%, var(--night));
+}
+
+.settings-head,
+.settings-group {
+  width: min(760px, 100%);
+  margin: 0 auto;
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 26px;
 }
 
 .settings-title {
-  margin: 0 0 14px;
-  font-size: 22px;
+  margin: 0;
+  font-size: var(--type-head);
   font-weight: 400;
   letter-spacing: -0.025em;
 }
 
-.settings .setting {
+.settings-done {
+  width: 28px;
+  height: 28px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 24px;
-  min-height: 44px;
-  padding: 6px 0;
+  place-items: center;
+  color: var(--ink-soft);
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
 }
 
-.settings .setting + .setting {
-  padding-top: 6px;
+.settings-done:hover {
+  color: var(--ink);
+  border-color: var(--stroke);
+}
+
+/* What a gathering is about stands in the margin, on the line of the first thing in it. */
+.settings-group {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  padding: 14px 0 18px;
   border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
 }
 
+.settings-about {
+  margin: 0;
+  padding-right: 16px;
+  font-size: var(--type);
+  font-weight: 500;
+  line-height: 32px;
+}
+
+.settings-rows {
+  min-width: 0;
+}
+
+.settings .setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 20px;
+  min-height: 32px;
+  padding: 3px 0;
+}
+
 .settings .setting-label {
+  flex: 1 1 150px;
   padding: 0;
-  font-size: 13.5px;
-  color: var(--ink);
+  font-size: var(--type);
+  color: var(--ink-soft);
 }
 
 .settings .themes,
@@ -3084,31 +3120,45 @@ browser-action-list::part(action):hover {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 4px;
-  max-width: 470px;
+  gap: 2px;
+  margin: 0 -8px 0 0;
 }
 
 .settings .theme {
   flex: none;
-  height: 30px;
-  min-width: 58px;
-  padding: 0 13px;
-  font-size: 13px;
-  border-radius: 15px;
-}
-
-.settings .arc-import {
   width: auto;
+  height: 26px;
+  min-width: 0;
+  padding: 0 10px;
+  font-size: var(--type);
+  white-space: nowrap;
+  border-radius: var(--radius-button);
 }
 
 .settings .extension {
-  height: 30px;
-  max-width: 220px;
+  height: 26px;
+  max-width: 260px;
   gap: 4px;
-  padding: 0 5px 0 13px;
-  font-size: 13px;
+  padding: 0 3px 0 10px;
+  font-size: var(--type);
   border: 1px solid var(--stroke);
-  border-radius: 15px;
+  border-radius: var(--radius-button);
+}
+
+.settings .setting-field {
+  width: 200px;
+}
+
+/* Where there is no room for a margin, what a gathering is about stands over it. */
+@container (max-width: 620px) {
+  .settings-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-about {
+    line-height: 1.3;
+    padding-bottom: 6px;
+  }
 }
 
 /*
@@ -3196,7 +3246,7 @@ img.live-art {
 
 /* A meeting that has not begun shows its hour where others show a picture. */
 .live-art.hour {
-  font-size: 11px;
+  font-size: var(--type-mark);
   font-weight: 500;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
@@ -3222,7 +3272,7 @@ img.live-art {
 .live-sub {
   display: flex;
   gap: 7px;
-  font-size: 11.5px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
 }
@@ -3235,7 +3285,7 @@ img.live-art {
   place-items: center;
   overflow: hidden;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-button);
   color: var(--ink);
 }
 
@@ -3269,11 +3319,11 @@ img.live-art {
   flex: none;
   margin-right: 3px;
   padding: 4px 11px;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   font-weight: 500;
   white-space: nowrap;
   border: 1px solid var(--stroke);
-  border-radius: 9px;
+  border-radius: var(--radius-button);
 }
 
 .live-word:hover {
@@ -3412,7 +3462,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
 .live-by {
   flex: none;
   overflow: hidden;
-  font-size: 11.5px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -3453,7 +3503,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
 }
 
 .live-brief {
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -3462,13 +3512,13 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
 /* What a page says of something under way. */
 .live-facts {
   padding: 8px 12px 2px;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
 }
 
 .live-notes {
   padding: 10px 12px 2px;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
 }
 
@@ -3499,7 +3549,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   opacity: 0;
   --inset: 34px;
   padding: 0 11px 0 var(--inset);
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
 }
 
@@ -3575,7 +3625,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   padding: 4px 7px 4px 3px;
   color: var(--ink-soft);
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--radius-button);
 }
 
 .panel-item.tall {
@@ -3623,7 +3673,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: var(--type-mark);
   font-weight: 400;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
@@ -3650,7 +3700,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   color: var(--ink);
   background: none;
   border: 1px solid var(--stroke);
-  border-radius: 9px;
+  border-radius: var(--radius-button);
   outline: none;
   user-select: text;
 }
@@ -3675,7 +3725,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   margin-right: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: var(--type-mark);
   font-weight: 400;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
@@ -3734,7 +3784,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   display: grid;
   place-items: center;
   overflow: visible;
-  font-size: 11px;
+  font-size: var(--type-mark);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   opacity: 1;
@@ -3752,7 +3802,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
 
 .setting-note {
   padding: 2px 7px 4px;
-  font-size: 11.5px;
+  font-size: var(--type-quiet);
   color: var(--ink-soft);
 }
 
@@ -3761,11 +3811,11 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   height: 28px;
   padding: 0 9px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   color: var(--ink);
   background: none;
   border: 1px solid var(--stroke);
-  border-radius: 9px;
+  border-radius: var(--radius-button);
   outline: none;
   user-select: text;
 }
@@ -3779,27 +3829,27 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   .live-fold,
   .panel {
     transition:
-      height 300ms var(--settle),
-      margin 300ms var(--settle),
-      opacity 180ms ease,
-      border-color 140ms ease;
+      height var(--slow) var(--settle),
+      margin var(--slow) var(--settle),
+      opacity var(--quick) ease,
+      border-color var(--quick) ease;
   }
 
   input.live-line::-webkit-slider-runnable-track {
-    transition: height 120ms ease;
+    transition: height var(--quick) ease;
   }
 
   input.live-line::-webkit-slider-thumb {
     transition:
-      transform 140ms ease,
-      margin-top 120ms ease;
+      transform var(--quick) ease,
+      margin-top var(--quick) ease;
   }
 
   img.live-art {
     transition:
-      width 300ms var(--settle),
-      margin 300ms var(--settle),
-      opacity 140ms ease;
+      width var(--slow) var(--settle),
+      margin var(--slow) var(--settle),
+      opacity var(--quick) ease;
   }
 
   /* A panel is made as it is first opened, and grows out of its row then too, or on from the one before it. */
@@ -4020,7 +4070,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   letter-spacing: -0.005em;
   white-space: nowrap;
   text-shadow: inherit;
-  border-radius: 8px;
+  border-radius: var(--radius-button);
 }
 
 /* The name is the person's to change where it stands: a line under it says so when it is pointed at. */
@@ -4067,10 +4117,10 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   height: 42px;
   padding: 0 16px;
   font: inherit;
-  font-size: 15px;
+  font-size: var(--type-field);
   color: #fff;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-field);
   background: rgba(255, 255, 255, 0.17);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.16),
@@ -4110,6 +4160,125 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   border-radius: 11px;
 }
 
+/* What was left unfinished, under the field: a picture of each as high as a tile, what it is, and how much of it is left. */
+.newtab-begun {
+  max-width: 100%;
+  margin-top: clamp(16px, 3.4cqh, 28px);
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+
+.newtab-going {
+  flex: 0 1 272px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 6px 12px 6px 6px;
+  text-align: left;
+  text-shadow: inherit;
+  border-radius: 14px;
+}
+
+.newtab-going:hover,
+.newtab-going:focus-visible {
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.newtab-going:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.newtab-still {
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-button);
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.16),
+    0 4px 14px rgba(0, 0, 0, 0.2);
+}
+
+/* A film's is as wide as a film. */
+.newtab-going.wide .newtab-still {
+  width: 85px;
+}
+
+.newtab-still img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* What a press does, said by the picture when it is pointed at: and always, where there is no picture. */
+.newtab-play {
+  position: relative;
+  color: #fff;
+  opacity: 0;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5));
+}
+
+.newtab-still:not(:has(img)) .newtab-play,
+.newtab-going:hover .newtab-play,
+.newtab-going:focus-visible .newtab-play {
+  opacity: 1;
+}
+
+.newtab-going:hover .newtab-still img,
+.newtab-going:focus-visible .newtab-still img {
+  filter: brightness(0.7);
+}
+
+/* How far the person got, along the picture's foot. */
+.newtab-far {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.newtab-far::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--far) * 100%);
+  background: #fff;
+}
+
+.newtab-going-words {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.newtab-going-name {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--type);
+  font-weight: 400;
+  line-height: 1.28;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.newtab-going-left {
+  font-size: var(--type-quiet);
+  white-space: nowrap;
+  color: var(--ink-soft);
+}
+
 .newtab-sites {
   width: 100%;
   max-width: 720px;
@@ -4119,8 +4288,8 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   gap: 16px 22px;
 }
 
-/* While the field has something to offer, the sites make way for it: one thing at a time. */
-.newtab-words:has(.newtab-field.offering) .newtab-sites {
+/* While the field has something to offer, the sites make way for it, and so does what was left unfinished: one thing at a time. */
+.newtab-words:has(.newtab-field.offering) :is(.newtab-sites, .newtab-begun) {
   opacity: 0;
   pointer-events: none;
 }
@@ -4128,7 +4297,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
 .newtab-site {
   position: relative;
   flex: none;
-  border-radius: 12px;
+  border-radius: var(--radius-field);
 }
 
 /* A tile as a telephone has them: the site's mark on white. */
@@ -4138,7 +4307,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   display: grid;
   place-items: center;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--radius-field);
   background: #fff;
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.16),
@@ -4186,7 +4355,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   top: calc(100% + 8px);
   left: 50%;
   translate: -50% 0;
-  font-size: 12px;
+  font-size: var(--type-quiet);
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
@@ -4199,7 +4368,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
 
 .newtab-none {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--type);
   color: var(--ink-soft);
 }
 
@@ -4235,7 +4404,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   bottom: 22px;
   max-width: calc(100% - 100px);
   overflow: hidden;
-  font-size: 11.5px;
+  font-size: var(--type-quiet);
   line-height: 22px;
   color: rgba(255, 255, 255, 0.66);
   white-space: nowrap;
@@ -4261,7 +4430,26 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   }
 }
 
-/* A low window drops the day, and then the sites, before anything is cut off. */
+/* Where three have no room there are two, and then one. */
+@container (max-width: 880px) {
+  .newtab-going:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+@container (max-width: 600px) {
+  .newtab-going:nth-child(n + 2) {
+    display: none;
+  }
+}
+
+/* A low window drops what was left unfinished, the day, and then the sites, before anything is cut off. */
+@container (max-height: 520px) {
+  .newtab-begun {
+    display: none;
+  }
+}
+
 @container (max-height: 470px) {
   .newtab-words {
     padding-top: 7cqh;
@@ -4296,7 +4484,7 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
   display: grid;
   place-items: end center;
   padding-bottom: 22px;
-  font-size: 13px;
+  font-size: var(--type);
   color: #fff;
   text-shadow: var(--shade);
   border: 1.5px dashed rgba(255, 255, 255, 0.85);
@@ -4307,20 +4495,30 @@ input.live-line:is(:hover, :active, :focus-visible)::-webkit-slider-thumb,
 @media (prefers-reduced-motion: no-preference) {
   .newtab-tile {
     transition:
-      box-shadow 160ms ease,
-      transform 160ms ease;
+      box-shadow var(--quick) ease,
+      transform var(--quick) ease;
   }
 
   .newtab-sites,
-  .newtab-site-name {
-    transition: opacity 140ms ease;
+  .newtab-begun,
+  .newtab-site-name,
+  .newtab-play {
+    transition: opacity var(--quick) ease;
+  }
+
+  .newtab-going {
+    transition: background-color var(--quick) ease;
+  }
+
+  .newtab-still img {
+    transition: filter var(--quick) ease;
   }
 
   /* It comes as a page does: at once, and whole. */
   .newtab-words,
   .newtab-cog,
   .newtab-credit {
-    animation: arrive 200ms ease both;
+    animation: arrive var(--steady) ease both;
   }
 
   /* A picture that had to be read first, or that takes the place of another, comes in over what was there. */

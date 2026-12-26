@@ -737,10 +737,10 @@ index 6baa759f6c..f15db3de5e 100644
    // Synchronous session restore runs a nested UI loop. If shutdown started
    // there, don't apply startup actions to the last active browser.
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index aaf9e19cd7..407d359d16 100644
+index aaf9e19cd7..0e08a7e004 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -758,7 +758,26 @@ source_set("browser_view_header") {
+@@ -758,7 +758,28 @@ source_set("browser_view_header") {
  }
  
  source_set("browser_view") {
@@ -749,6 +749,8 @@ index aaf9e19cd7..407d359d16 100644
 +    "aer/aer_float_place.h",
 +    "aer/aer_floating.cc",
 +    "aer/aer_floating.h",
++    "aer/aer_glide.cc",
++    "aer/aer_glide.h",
 +    "aer/aer_logins.cc",
 +    "aer/aer_logins.h",
 +    "aer/aer_media.cc",
@@ -768,7 +770,7 @@ index aaf9e19cd7..407d359d16 100644
    public_deps = [ ":browser_view_header" ]
    deps = [
      ":app_menu_button",
-@@ -1012,6 +1031,10 @@ source_set("browser_view") {
+@@ -1012,6 +1033,10 @@ source_set("browser_view") {
      ]
    }
    if (is_mac) {
@@ -779,7 +781,7 @@ index aaf9e19cd7..407d359d16 100644
      deps += [
        ":immersive_mode_overlay_views_mac",
        "//chrome/browser:global_keyboard_shortcuts_mac",
-@@ -3132,8 +3155,15 @@ source_set("browser_view_app_layout_impl") {
+@@ -3132,8 +3157,15 @@ source_set("browser_view_app_layout_impl") {
  }
  
  source_set("browser_view_popup_layout_impl") {
@@ -1119,26 +1121,40 @@ index c84c47a119..b243b6d70d 100644
  
    // These views are dynamically set.
 diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
-index 568e10bd4b..7ae91d94f1 100644
+index 568e10bd4b..f85e6c62f2 100644
 --- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
 +++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
-@@ -4,6 +4,8 @@
+@@ -4,12 +4,17 @@
  
  #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
  
 +#include "chrome/browser/ui/views/frame/aer/aer_floating.h"
++#include "chrome/browser/ui/views/frame/aer/aer_glide.h"
 +
  #include <memory>
  #include <string>
  
-@@ -183,6 +185,15 @@ VideoOverlayWindowViews::WindowQuadrant GetCurrentWindowQuadrant(
+ #include "base/check.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/notreached.h"
+@@ -183,6 +188,20 @@ VideoOverlayWindowViews::WindowQuadrant GetCurrentWindowQuadrant(
               : VideoOverlayWindowViews::WindowQuadrant::kBottomRight;
  }
  
++// Aer: for how long the window lies on the hole it left, once it has landed
++// there: the page has the video back under it by then, and the one is taken
++// for the other.
++constexpr base::TimeDelta kAerLinger = base::Milliseconds(180);
++
 +// Aer: the person may have moved or resized the window; its site's next video
 +// goes to the same place.
 +void KeepPlace(VideoOverlayWindowViews* window) {
-+  if (window->IsVisible()) {
++  if (window->IsVisible() && window->aer_at_rest()) {
 +    aer::KeepFloating(window->GetController()->GetWebContents(),
 +                      aer::Floating::kVideo, window->GetBounds());
 +  }
@@ -1147,7 +1163,7 @@ index 568e10bd4b..7ae91d94f1 100644
  template <typename T>
  T* AddChildView(std::vector<std::unique_ptr<views::View>>* views,
                  std::unique_ptr<T> child) {
-@@ -555,7 +566,20 @@ gfx::Rect VideoOverlayWindowViews::CalculateAndUpdateWindowBounds() {
+@@ -555,7 +574,20 @@ gfx::Rect VideoOverlayWindowViews::CalculateAndUpdateWindowBounds() {
      origin = default_origin;
    }
  
@@ -1169,7 +1185,39 @@ index 568e10bd4b..7ae91d94f1 100644
  }
  
  void VideoOverlayWindowViews::OnNativeFocus() {
-@@ -761,6 +785,7 @@ bool VideoOverlayWindowViews::HideLiveCaptionDialogForGestureIfNecessary(
+@@ -574,6 +606,10 @@ void VideoOverlayWindowViews::OnNativeBlur() {
+ }
+ 
+ gfx::Size VideoOverlayWindowViews::GetMinimumSize() const {
++  // Aer: on its way it is as large as the video is in its page, or was.
++  if (aer_gliding_) {
++    return gfx::Size(1, 1);
++  }
+   if (IsOverlayViewShown()) {
+     // Make sure that our minimum is sufficiently large to enclose the bubble,
+     // plus some margin to make it look nicer.
+@@ -586,6 +622,9 @@ gfx::Size VideoOverlayWindowViews::GetMinimumSize() const {
+ }
+ 
+ gfx::Size VideoOverlayWindowViews::GetMaximumSize() const {
++  if (aer_gliding_) {
++    return gfx::Size();
++  }
+   return max_size_;
+ }
+ 
+@@ -603,7 +642,9 @@ void VideoOverlayWindowViews::OnNativeWidgetMove() {
+ 
+   // Update the maximum size of the widget in case we have moved to another
+   // window.
+-  UpdateMaxSize(GetWorkAreaForWindow());
++  if (!aer_gliding_) {
++    UpdateMaxSize(GetWorkAreaForWindow());
++  }
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Update the positioning of some icons when the window is moved.
+@@ -761,6 +802,7 @@ bool VideoOverlayWindowViews::HideLiveCaptionDialogForGestureIfNecessary(
  
  void VideoOverlayWindowViews::ReEnableControlsAfterMove() {
    is_moving_ = false;
@@ -1177,7 +1225,39 @@ index 568e10bd4b..7ae91d94f1 100644
  
    if (queued_controls_visibility_status_) {
      UpdateControlsVisibility(
-@@ -1774,6 +1799,7 @@ bool VideoOverlayWindowViews::IsActive() const {
+@@ -847,11 +889,13 @@ void VideoOverlayWindowViews::UpdateControlsVisibility(bool is_visible,
+   //   * We are in the initial "show" period, or
+   //   * The overlay window does not meet the user interaction criteria and is
+   //   not trusted for media playback
++  // Aer: on its way out of its page or back, it is the picture alone.
+   const bool title_is_visible =
+-      force_title_and_scrim_visible_.has_value()
+-          ? force_title_and_scrim_visible_.value()
+-          : wanted_visibility || initial_title_hide_timer_.IsRunning() ||
+-                !can_hide_title_and_scrim;
++      !aer_gliding_ &&
++      (force_title_and_scrim_visible_.has_value()
++           ? force_title_and_scrim_visible_.value()
++           : wanted_visibility || initial_title_hide_timer_.IsRunning() ||
++                 !can_hide_title_and_scrim);
+ 
+   if (should_animate) {
+     // Animate the title and top scrim.
+@@ -1512,8 +1556,11 @@ void VideoOverlayWindowViews::UpdateLayerBoundsWithLetterboxing(
+     overlay_view_->SetBoundsRect(gfx::Rect(GetBounds().size()));
+   }
+ 
+-  // Notify the controller that the bounds have changed.
+-  controller_->UpdateLayerBounds();
++  // Notify the controller that the bounds have changed. Aer: the page hears
++  // of the size the window comes to rest at, not of every one on the way.
++  if (!aer_gliding_) {
++    controller_->UpdateLayerBounds();
++  }
+ }
+ 
+ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+@@ -1774,6 +1821,7 @@ bool VideoOverlayWindowViews::IsActive() const {
  }
  
  void VideoOverlayWindowViews::Close() {
@@ -1185,14 +1265,222 @@ index 568e10bd4b..7ae91d94f1 100644
    views::Widget::Close();
    MaybeUnregisterFrameSinkHierarchy();
    if (fade_animator_) {
-@@ -1855,6 +1881,7 @@ void VideoOverlayWindowViews::ShowInactive() {
+@@ -1784,17 +1832,52 @@ void VideoOverlayWindowViews::Close() {
+ }
+ 
+ void VideoOverlayWindowViews::ShowInactive() {
++  // Aer: lifted out of a page that is in sight, it starts where the video lay
++  // there and glides to its place.
++  bool lifted = false;
++  if (aer_landed_) {
++    // Wanted again in the moment it lay on its hole.
++    AerPutAway();
++  }
++  if (aer_glide_ && aer_glide_->way() == aer::Glide::Way::kHome) {
++    // Wanted again while it was on its way home: back to where it floats.
++    aer_glide_ = std::make_unique<aer::Glide>(
++        this, aer_place_, aer::Glide::Way::kOut,
++        base::BindOnce(&VideoOverlayWindowViews::AerArrived,
++                       base::Unretained(this)));
++    lifted = true;
++  } else if (!IsVisible() && !aer_glide_ && aer::MayGlide()) {
++    const gfx::Rect place = GetBounds();
++    const gfx::Rect from = controller_->AerSourceBoundsInScreen();
++    if (!from.IsEmpty() && !place.IsEmpty() && from != place) {
++      aer_gliding_ = true;
++      aer_place_ = place;
++      SetBounds(from);
++      // At once and whole: it is the video itself that rises.
++      views::Widget::ShowInactive();
++      aer_glide_ = std::make_unique<aer::Glide>(
++          this, place, aer::Glide::Way::kOut,
++          base::BindOnce(&VideoOverlayWindowViews::AerArrived,
++                         base::Unretained(this)));
++      lifted = true;
++    }
++  }
+ // Fade in animation is disabled for Document and Video Picture-in-Picture on
+ // Windows. On Windows, resizable windows can not be translucent. See
+ // crbug.com/425711450.
+ #if BUILDFLAG(IS_WIN)
+-  views::Widget::ShowInactive();
++  if (!lifted) {
++    views::Widget::ShowInactive();
++  }
+ #else
+-  if (!fade_animator_) {
+-    fade_animator_ = std::make_unique<PictureInPictureWidgetFadeAnimator>();
++  if (!lifted) {
++    if (!fade_animator_) {
++      fade_animator_ = std::make_unique<PictureInPictureWidgetFadeAnimator>();
++    }
++    fade_animator_->AnimateShowWindow(
++        this,
++        PictureInPictureWidgetFadeAnimator::WidgetShowType::kShowInactive);
+   }
+-  fade_animator_->AnimateShowWindow(
+-      this, PictureInPictureWidgetFadeAnimator::WidgetShowType::kShowInactive);
+ #endif
+ 
+   views::Widget::SetVisibleOnAllWorkspaces(true);
+@@ -1855,6 +1938,25 @@ void VideoOverlayWindowViews::ShowInactive() {
  }
  
  void VideoOverlayWindowViews::Hide() {
++  // Aer: lying on its hole, it stays for the moment the page takes to have
++  // the video back under it.
++  if (aer_landed_) {
++    if (!aer_linger_.IsRunning()) {
++      aer_linger_.Start(FROM_HERE, kAerLinger,
++                        base::BindOnce(&VideoOverlayWindowViews::AerPutAway,
++                                       base::Unretained(this)));
++    }
++    return;
++  }
 +  KeepPlace(this);
++  // One that is hidden on its way is where it is, and no longer on it.
++  aer_glide_.reset();
++  aer_gliding_ = false;
++  AerLeft();
++}
++
++// Aer: Hide(), as Chromium has it.
++void VideoOverlayWindowViews::AerLeft() {
    // If there is an existing overlay view, remove it now.
    RemoveOverlayViewIfExists();
    views::Widget::Hide();
+@@ -1866,6 +1968,70 @@ void VideoOverlayWindowViews::Hide() {
+       this);
+ }
+ 
++void VideoOverlayWindowViews::AerGoHome(const gfx::Rect& home,
++                                        base::OnceClosure then) {
++  if (!native_widget() || !IsVisible() || home.IsEmpty() || aer_landed_ ||
++      !aer::MayGlide()) {
++    std::move(then).Run();
++    return;
++  }
++  if (aer_glide_) {
++    // It had not yet got to where it was to float.
++    aer_place_ = aer_glide_->way() == aer::Glide::Way::kOut ? aer_glide_->to()
++                                                            : aer_place_;
++  } else {
++    // Where the person had it is where the site's next one goes.
++    KeepPlace(this);
++    aer_place_ = GetBounds();
++  }
++  aer_gliding_ = true;
++  UpdateControlsVisibility(false, /*should_animate=*/false);
++  aer_glide_ = std::make_unique<aer::Glide>(
++      this, home, aer::Glide::Way::kHome,
++      base::BindOnce(&VideoOverlayWindowViews::AerLanded,
++                     base::Unretained(this), std::move(then)));
++}
++
++void VideoOverlayWindowViews::AerArrived() {
++  // It may not be taken away from under the animation that says so.
++  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++      FROM_HERE, std::move(aer_glide_));
++  aer_gliding_ = false;
++  // Now the page hears how large it is, and the window says whose it is.
++  controller_->UpdateLayerBounds();
++  UpdateControlsVisibility(false);
++}
++
++void VideoOverlayWindowViews::AerLanded(base::OnceClosure then) {
++  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++      FROM_HERE, std::move(aer_glide_));
++  aer_landed_ = true;
++  // What was waited with until now ends the session: the page takes the video
++  // back, and this window is hidden, which it is a moment later (Hide()).
++  std::move(then).Run();
++  // Should that not have come of it, it does not lie there for good.
++  if (aer_landed_ && !aer_linger_.IsRunning()) {
++    aer_linger_.Start(FROM_HERE, 4 * kAerLinger,
++                      base::BindOnce(&VideoOverlayWindowViews::AerPutAway,
++                                     base::Unretained(this)));
++  }
++}
++
++void VideoOverlayWindowViews::AerPutAway() {
++  aer_linger_.Stop();
++  aer_landed_ = false;
++  aer_glide_.reset();
++  aer_gliding_ = false;
++  if (!native_widget()) {
++    return;
++  }
++  AerLeft();
++  // Back where it floats, for the next time it is wanted.
++  if (!aer_place_.IsEmpty()) {
++    SetBounds(aer_place_);
++  }
++}
++
+ bool VideoOverlayWindowViews::IsVisible() const {
+   return views::Widget::IsVisible();
+ }
+@@ -2064,6 +2230,9 @@ void VideoOverlayWindowViews::SetImmersiveVideoOptions(
+ }
+ 
+ void VideoOverlayWindowViews::OnNativeWidgetDestroying() {
++  // Aer: it is on no way any more.
++  aer_glide_.reset();
++  aer_linger_.Stop();
+   views::Widget::OnNativeWidgetDestroying();
+   MaybeUnregisterFrameSinkHierarchy();
+ }
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+index a06528b285..8be7281924 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+@@ -23,6 +23,10 @@
+ #include "ui/views/view_observer.h"
+ #include "ui/views/widget/widget.h"
+ 
++namespace aer {
++class Glide;
++}  // namespace aer
++
+ namespace views {
+ class ImageView;
+ class Label;
+@@ -86,6 +90,11 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   void ShowInactive() override;
+   bool IsVisible() const override;
+   void Hide() override;
++  // Aer: the window glides out of its page and back into it (aer_glide.h).
++  void AerGoHome(const gfx::Rect& home, base::OnceClosure then) override;
++  // Whether where it is and how large is the person's doing, and not a way
++  // it is on.
++  bool aer_at_rest() const { return !aer_gliding_; }
+   gfx::Rect GetBounds() override;
+   void UpdateNaturalSize(const gfx::Size& natural_size) override;
+   void SetPlaybackState(PlaybackState playback_state) override;
+@@ -456,6 +465,23 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   base::RetainingOneShotTimer enable_controls_after_move_timer_;
+   bool is_moving_ = false;
+ 
++  // Aer: the way out of the page and back (aer_glide.h). While it is on one,
++  // or lies on the hole it left, its place and size are not its own: no
++  // limits hold for them, nobody is told of them, and it shows the picture
++  // alone.
++  void AerArrived();
++  void AerLanded(base::OnceClosure then);
++  void AerLeft();
++  void AerPutAway();
++  std::unique_ptr<aer::Glide> aer_glide_;
++  bool aer_gliding_ = false;
++  // Where it floats, while it is away from there.
++  gfx::Rect aer_place_;
++  // It lies on its hole, for the moment the page takes to have the video back
++  // under it.
++  bool aer_landed_ = false;
++  base::OneShotTimer aer_linger_;
++
+   struct VisibilityStatus {
+     bool is_visible;
+     bool should_animate;
 diff --git a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
 index 45a6f3cc76..1af83c5228 100644
 --- a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
@@ -1552,6 +1840,401 @@ index c64765ef0b..e7192f94b4 100644
    class TargetFilter;
  
    // TargetAutoAttacher::Delegate implementation.
+diff --git a/content/browser/picture_in_picture/picture_in_picture_session.cc b/content/browser/picture_in_picture/picture_in_picture_session.cc
+index 193ffd3373..977182d20d 100644
+--- a/content/browser/picture_in_picture/picture_in_picture_session.cc
++++ b/content/browser/picture_in_picture/picture_in_picture_session.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <utility>
+ 
++#include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "content/browser/picture_in_picture/picture_in_picture_service_impl.h"
+ #include "content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h"
+@@ -36,6 +37,19 @@ PictureInPictureSession::~PictureInPictureSession() {
+ }
+ 
+ void PictureInPictureSession::Stop(StopCallback callback) {
++  // Aer: the page wants its video back. The window glides home first, and
++  // lands on the hole it left there; only then does the page have it again.
++  GetController().AerGoHome(base::BindOnce(&PictureInPictureSession::AerStop,
++                                           aer_weak_.GetWeakPtr(),
++                                           std::move(callback)));
++}
++
++void PictureInPictureSession::AerStop(StopCallback callback) {
++  // It may have been ended another way while the window was on its way.
++  if (is_stopping_) {
++    std::move(callback).Run();
++    return;
++  }
+   StopInternal(std::move(callback));
+ }
+ 
+diff --git a/content/browser/picture_in_picture/picture_in_picture_session.h b/content/browser/picture_in_picture/picture_in_picture_session.h
+index 9d74a296c7..36eeae1fa1 100644
+--- a/content/browser/picture_in_picture/picture_in_picture_session.h
++++ b/content/browser/picture_in_picture/picture_in_picture_session.h
+@@ -6,6 +6,7 @@
+ #define CONTENT_BROWSER_PICTURE_IN_PICTURE_PICTURE_IN_PICTURE_SESSION_H_
+ 
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "content/public/browser/media_player_id.h"
+ #include "media/mojo/mojom/media_player.mojom.h"
+ #include "mojo/public/cpp/bindings/associated_remote.h"
+@@ -81,6 +82,9 @@ class PictureInPictureSession : public blink::mojom::PictureInPictureSession {
+   // change of active session and deletes self.
+   void StopInternal(StopCallback callback);
+ 
++  // Aer: what Stop() comes to, once the window has gone home.
++  void AerStop(StopCallback callback);
++
+   // Called when the |receiver_| hits a connection error.
+   void OnConnectionError();
+ 
+@@ -114,6 +118,8 @@ class PictureInPictureSession : public blink::mojom::PictureInPictureSession {
+ 
+   mojo::AssociatedRemote<media::mojom::MediaPlayer> media_player_remote_;
+   mojo::Remote<blink::mojom::PictureInPictureSessionObserver> observer_;
++
++  base::WeakPtrFactory<PictureInPictureSession> aer_weak_{this};
+ };
+ 
+ }  // namespace content
+diff --git a/content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.cc b/content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.cc
+index 7d3ffcf12c..1335162e20 100644
+--- a/content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.cc
++++ b/content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.cc
+@@ -7,23 +7,37 @@
+ #include <set>
+ #include <utility>
+ 
++#include "base/functional/bind.h"
++#include "base/location.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "base/values.h"
+ #include "build/build_config.h"
+ #include "components/viz/common/surfaces/surface_id.h"
+ #include "content/browser/media/media_web_contents_observer.h"
+ #include "content/browser/media/session/media_session_impl.h"
+ #include "content/browser/picture_in_picture/document_picture_in_picture_window_controller_impl.h"
+ #include "content/browser/picture_in_picture/picture_in_picture_session.h"
++#include "content/browser/renderer_host/render_frame_host_impl.h"
++#include "content/browser/renderer_host/render_widget_host_view_base.h"
+ #include "content/browser/web_contents/web_contents_impl.h"
+ #include "content/public/browser/content_browser_client.h"
+ #include "content/public/browser/immersive_playback_options.h"
+ #include "content/public/browser/overlay_window.h"
+ #include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/visibility.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_delegate.h"  // for PictureInPictureResult
+ #include "content/public/browser/web_contents_observer.h"
+ #include "content/public/common/content_client.h"
++#include "content/public/common/isolated_world_ids.h"
+ #include "media/base/media_switches.h"
++#include "ui/gfx/geometry/point_f.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/rect_conversions.h"
++#include "ui/gfx/geometry/rect_f.h"
+ 
+ namespace content {
+ 
+@@ -54,6 +68,13 @@ void VideoPictureInPictureWindowControllerImpl::Show() {
+   CHECK(window_, base::NotFatalUntil::M159);
+   CHECK(surface_id_.is_valid(), base::NotFatalUntil::M159);
+ 
++  // Aer: out again, it has a way home again. What waited for the last one to
++  // get there was about a video that is no longer the one shown.
++  ++aer_trip_;
++  aer_going_home_ = false;
++  aer_home_ = false;
++  aer_after_home_.clear();
++
+   MediaSessionImpl* media_session = MediaSessionImpl::Get(web_contents());
+   media_session_action_play_handled_ = media_session->ShouldRouteAction(
+       media_session::mojom::MediaSessionAction::kPlay);
+@@ -128,6 +149,14 @@ void VideoPictureInPictureWindowControllerImpl::Close(bool should_pause_video) {
+     return;
+   }
+ 
++  // Aer: the window goes home first, and is closed there.
++  if (!aer_home_) {
++    AerGoHome(
++        base::BindOnce(&VideoPictureInPictureWindowControllerImpl::Close,
++                       aer_weak_.GetWeakPtr(), should_pause_video));
++    return;
++  }
++
+   window_->Hide();
+   // The call to `Hide()` may cause `window_` to be cleared.
+   CloseInternal(should_pause_video);
+@@ -756,6 +785,199 @@ const gfx::Rect& VideoPictureInPictureWindowControllerImpl::GetSourceBounds()
+   return source_bounds_;
+ }
+ 
++gfx::Rect VideoPictureInPictureWindowControllerImpl::AerSourceBoundsInScreen()
++    const {
++  return AerOnScreen(source_bounds_);
++}
++
++namespace {
++
++// Aer: the world the page is asked in, which //chrome calls
++// ISOLATED_WORLD_ID_CHROME_INTERNAL. Nothing is left behind there.
++constexpr int32_t kAerWorld = ISOLATED_WORLD_ID_CONTENT_END + 3;
++
++// Aer: where the picture of the video that is out lies now, as the page
++// itself would work it out: the box of its element, less its edges, and
++// within that the part the picture takes up; then out through the frames
++// around it, as far as those are the same site's and can be looked out of.
++// It answers in the pixels of the screen, as StartSession() is told, with how
++// many frames it got out of; or nothing.
++const char16_t kAerWhere[] = uR"aer((() => {
++  let el = document.pictureInPictureElement;
++  for (let inside; el && !(el instanceof HTMLVideoElement) && (inside = el.shadowRoot); ) el = inside.pictureInPictureElement;
++  if (!el) return null;
++  const px = value => parseFloat(value) || 0;
++  const box = el.getBoundingClientRect();
++  let [x, y, w, h] = [box.x, box.y, box.width, box.height];
++  if (el instanceof HTMLVideoElement && el.videoWidth && el.videoHeight && el.offsetWidth) {
++    const style = getComputedStyle(el);
++    const k = box.width / el.offsetWidth;
++    const [roomW, roomH] = [k * (el.clientWidth - px(style.paddingLeft) - px(style.paddingRight)), k * (el.clientHeight - px(style.paddingTop) - px(style.paddingBottom))];
++    x += k * (el.clientLeft + px(style.paddingLeft));
++    y += k * (el.clientTop + px(style.paddingTop));
++    [w, h] = [roomW, roomH];
++    if (style.objectFit !== "fill") {
++      const [least, most] = [Math.min(roomW / el.videoWidth, roomH / el.videoHeight), Math.max(roomW / el.videoWidth, roomH / el.videoHeight)];
++      const scale = style.objectFit === "cover" ? most : style.objectFit === "none" ? k : style.objectFit === "scale-down" ? Math.min(k, least) : least;
++      const [ownW, ownH] = [el.videoWidth * scale, el.videoHeight * scale];
++      const from = (value, room) => ((value ?? "50%").endsWith("%") ? (parseFloat(value ?? "50%") / 100) * room : k * px(value));
++      const within = at => {
++        const [left, top] = [from(at[0], roomW - ownW), from(at[1], roomH - ownH)];
++        return [Math.max(0, left), Math.max(0, top), Math.min(roomW, left + ownW), Math.min(roomH, top + ownH)];
++      };
++      let [x0, y0, x1, y1] = within(style.objectPosition.split(" "));
++      // While it plays outside its page the picture is put far out of the element, so that none of it shows in
++      // the hole (src/sites/hole.ts). Back in, it lies in the middle, as nearly every one does.
++      if (x1 <= x0 || y1 <= y0) [x0, y0, x1, y1] = within(["50%", "50%"]);
++      [x, y, w, h] = [x + x0, y + y0, x1 - x0, y1 - y0];
++    }
++  }
++  let up = 0;
++  let inner = window;
++  for (; inner !== inner.parent; inner = inner.parent, up++) {
++    let frame = null;
++    try { frame = inner.frameElement; } catch {}
++    if (!frame) break;
++    const around = frame.getBoundingClientRect(), style = inner.parent.getComputedStyle(frame);
++    x += around.x + frame.clientLeft + px(style.paddingLeft);
++    y += around.y + frame.clientTop + px(style.paddingTop);
++  }
++  // A page the person has drawn larger with two fingers shows a part of itself.
++  const seen = inner === inner.parent ? inner.visualViewport : null;
++  if (seen && seen.scale !== 1) [x, y, w, h] = [(x - seen.offsetLeft) * seen.scale, (y - seen.offsetTop) * seen.scale, w * seen.scale, h * seen.scale];
++  const d = devicePixelRatio;
++  return [x * d, y * d, w * d, h * d, up];
++})())aer";
++
++}  // namespace
++
++// Aer: what the page calls a place is in the pixels of its own frame, or of
++// the frame of another site that it is in. The window needs it on the screen.
++gfx::Rect VideoPictureInPictureWindowControllerImpl::AerOnScreen(
++    const gfx::Rect& in_page) const {
++  if (in_page.IsEmpty() || !web_contents() || !active_session_ ||
++      !active_session_->player_id() ||
++      web_contents()->GetVisibility() != Visibility::VISIBLE) {
++    return gfx::Rect();
++  }
++  RenderFrameHostImpl* frame = RenderFrameHostImpl::FromID(
++      active_session_->player_id()->frame_routing_id);
++  RenderWidgetHostViewBase* view =
++      frame ? static_cast<RenderWidgetHostViewBase*>(frame->GetView())
++            : nullptr;
++  RenderWidgetHostView* top = web_contents()->GetRenderWidgetHostView();
++  if (!view || !top || view->GetDeviceScaleFactor() <= 0) {
++    return gfx::Rect();
++  }
++  const gfx::RectF there =
++      gfx::ScaleRect(gfx::RectF(in_page), 1 / view->GetDeviceScaleFactor());
++  const gfx::Rect page = top->GetViewBounds();
++  const gfx::Rect on_screen = gfx::ToRoundedRect(gfx::RectF(
++      view->TransformPointToRootCoordSpaceF(there.origin()) +
++          page.OffsetFromOrigin(),
++      there.size()));
++  // Most of it has to be in sight: a video scrolled half away is no place to
++  // lift from or to land on.
++  const gfx::Rect seen = gfx::IntersectRects(on_screen, page);
++  if (on_screen.IsEmpty() ||
++      4 * static_cast<int64_t>(seen.width()) * seen.height() <
++          3 * static_cast<int64_t>(on_screen.width()) * on_screen.height()) {
++    return gfx::Rect();
++  }
++  return on_screen;
++}
++
++void VideoPictureInPictureWindowControllerImpl::AerGoHome(
++    base::OnceClosure then) {
++  aer_after_home_.push_back(std::move(then));
++  if (aer_going_home_) {
++    return;
++  }
++  const int trip = aer_trip_;
++  if (aer_home_ || !window_ || !window_->IsVisible() || !active_session_ ||
++      !web_contents() ||
++      web_contents()->GetVisibility() != Visibility::VISIBLE) {
++    AerHome(trip);
++    return;
++  }
++  aer_going_home_ = true;
++  aer_home_known_ = false;
++  // Where the video lies in its page now, which may have been scrolled since
++  // it went out: the page is asked, in the frame the video is in. How many
++  // frames lie between that one and the one its pixels are counted in is
++  // known here, and the page says how far up it could look.
++  RenderFrameHostImpl* frame =
++      active_session_->player_id()
++          ? RenderFrameHostImpl::FromID(
++                active_session_->player_id()->frame_routing_id)
++          : nullptr;
++  if (!frame || !frame->IsRenderFrameLive()) {
++    AerHomeIs(trip, gfx::Rect());
++    return;
++  }
++  int frames_up = 0;
++  for (RenderFrameHostImpl* each = frame; each && !each->is_local_root();
++       each = each->GetParent()) {
++    ++frames_up;
++  }
++  frame->ExecuteJavaScriptInIsolatedWorld(
++      kAerWhere,
++      base::BindOnce(&VideoPictureInPictureWindowControllerImpl::AerPageSaid,
++                     aer_weak_.GetWeakPtr(), trip, frames_up),
++      kAerWorld);
++  // A page too busy to answer is not waited for.
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&VideoPictureInPictureWindowControllerImpl::AerHomeIs,
++                     aer_weak_.GetWeakPtr(), trip, gfx::Rect()),
++      base::Milliseconds(250));
++}
++
++void VideoPictureInPictureWindowControllerImpl::AerPageSaid(int trip,
++                                                            int frames_up,
++                                                            base::Value said) {
++  gfx::Rect in_page;
++  const base::ListValue* numbers = said.GetIfList();
++  if (numbers && numbers->size() == 5 &&
++      (*numbers)[4].GetIfDouble().value_or(-1) == frames_up) {
++    const auto at = [&](size_t n) { return (*numbers)[n].GetIfDouble().value_or(0); };
++    in_page = gfx::ToEnclosingRect(gfx::RectF(
++        static_cast<float>(at(0)), static_cast<float>(at(1)),
++        static_cast<float>(at(2)), static_cast<float>(at(3))));
++  }
++  AerHomeIs(trip, in_page);
++}
++
++void VideoPictureInPictureWindowControllerImpl::AerHomeIs(
++    int trip,
++    const gfx::Rect& in_page) {
++  if (trip != aer_trip_ || !aer_going_home_ || aer_home_known_) {
++    return;
++  }
++  aer_home_known_ = true;
++  const gfx::Rect home = AerOnScreen(in_page);
++  if (home.IsEmpty() || !window_ || !window_->IsVisible()) {
++    AerHome(trip);
++    return;
++  }
++  window_->AerGoHome(
++      home, base::BindOnce(&VideoPictureInPictureWindowControllerImpl::AerHome,
++                           aer_weak_.GetWeakPtr(), trip));
++}
++
++void VideoPictureInPictureWindowControllerImpl::AerHome(int trip) {
++  if (trip != aer_trip_) {
++    return;
++  }
++  aer_going_home_ = false;
++  aer_home_ = true;
++  // Each may end the session, or close the window: the next one finds that
++  // out for itself.
++  for (base::OnceClosure& then : std::exchange(aer_after_home_, {})) {
++    std::move(then).Run();
++  }
++}
++
+ void VideoPictureInPictureWindowControllerImpl::GetMediaImage(
+     const media_session::MediaImage& image,
+     int minimum_size_px,
+diff --git a/content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h b/content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h
+index bbd688fdaa..441c7e7dc3 100644
+--- a/content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h
++++ b/content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h
+@@ -6,7 +6,11 @@
+ #define CONTENT_BROWSER_PICTURE_IN_PICTURE_VIDEO_PICTURE_IN_PICTURE_WINDOW_CONTROLLER_IMPL_H_
+ 
+ #include <set>
++#include <vector>
+ 
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "base/values.h"
+ #include "components/viz/common/surfaces/parent_local_surface_id_allocator.h"
+ #include "content/common/content_export.h"
+ #include "content/public/browser/immersive_playback_options.h"
+@@ -86,6 +90,12 @@ class CONTENT_EXPORT VideoPictureInPictureWindowControllerImpl
+       base::OnceClosure on_window_created_notify_observers_callback) override;
+ 
+   const gfx::Rect& GetSourceBounds() const override;
++  gfx::Rect AerSourceBoundsInScreen() const override;
++
++  // Aer: before the video is the page's again, the window goes back to where
++  // it lies there. `then` runs once it has arrived, and at once where there is
++  // no way back: the page out of sight, the video scrolled away.
++  void AerGoHome(base::OnceClosure then);
+   void GetMediaImage(
+       const media_session::MediaImage& image,
+       int minimum_size_px,
+@@ -273,6 +283,19 @@ class CONTENT_EXPORT VideoPictureInPictureWindowControllerImpl
+   // Coordinates of the video element in WebContents coordinates.
+   gfx::Rect source_bounds_;
+ 
++  // Aer: the way home (AerGoHome above).
++  gfx::Rect AerOnScreen(const gfx::Rect& in_page) const;
++  void AerPageSaid(int trip, int frames_up, base::Value said);
++  void AerHomeIs(int trip, const gfx::Rect& in_page);
++  void AerHome(int trip);
++  // Whoever waits for the window to be home. A new trip begins with each
++  // showing of the window.
++  std::vector<base::OnceClosure> aer_after_home_;
++  bool aer_going_home_ = false;
++  bool aer_home_ = false;
++  bool aer_home_known_ = false;
++  int aer_trip_ = 0;
++
+   // Whether the current Picture-in-Picture session is in immersive mode.
+   bool is_immersive_ = false;
+ 
+@@ -280,6 +303,11 @@ class CONTENT_EXPORT VideoPictureInPictureWindowControllerImpl
+   base::OnceClosure on_window_created_notify_observers_callback_;
+ 
+   WEB_CONTENTS_USER_DATA_KEY_DECL();
++
++  // Aer: for what waits on the window's way home. The last member, as weak
++  // pointers to a class have to be.
++  base::WeakPtrFactory<VideoPictureInPictureWindowControllerImpl> aer_weak_{
++      this};
+ };
+ 
+ }  // namespace content
 diff --git a/content/child/runtime_features.cc b/content/child/runtime_features.cc
 index 49987879e5..81d4d9588f 100644
 --- a/content/child/runtime_features.cc
@@ -1566,6 +2249,51 @@ index 49987879e5..81d4d9588f 100644
        {wrf::EnableFileSystem, switches::kDisableFileSystem, false},
        {wrf::EnableNetInfoDownlinkMax,
         switches::kEnableNetworkInformationDownlinkMax, true},
+diff --git a/content/public/browser/overlay_window.h b/content/public/browser/overlay_window.h
+index ca3a18aed8..404b8c454b 100644
+--- a/content/public/browser/overlay_window.h
++++ b/content/public/browser/overlay_window.h
+@@ -7,11 +7,13 @@
+ 
+ #include <memory>
+ 
++#include "base/functional/callback.h"
+ #include "build/build_config.h"
+ #include "content/public/browser/immersive_playback_options.h"
+ #include "services/media_session/public/cpp/media_image.h"
+ #include "services/media_session/public/cpp/media_position.h"
+ #include "third_party/blink/public/mojom/picture_in_picture/picture_in_picture.mojom-forward.h"
++#include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/native_ui_types.h"
+ 
+ namespace gfx {
+@@ -40,6 +42,11 @@ class VideoOverlayWindow {
+ 
+   virtual ~VideoOverlayWindow() = default;
+ 
++  // Aer: the window glides to `home`, where its video lies in the page, on
++  // the screen; `then` runs once it is there. One that cannot glide is there
++  // at once.
++  virtual void AerGoHome(const gfx::Rect& home, base::OnceClosure then) = 0;
++
+   virtual bool IsActive() const = 0;
+   virtual void Close() = 0;
+   virtual void ShowInactive() = 0;
+diff --git a/content/public/browser/video_picture_in_picture_window_controller.h b/content/public/browser/video_picture_in_picture_window_controller.h
+index c1568a83da..a8adbbfa51 100644
+--- a/content/public/browser/video_picture_in_picture_window_controller.h
++++ b/content/public/browser/video_picture_in_picture_window_controller.h
+@@ -72,6 +72,10 @@ class VideoPictureInPictureWindowController
+   // coordinate space, of the video before it enters picture in picture.
+   virtual const gfx::Rect& GetSourceBounds() const = 0;
+ 
++  // Aer: the same on the screen, as the window that lifts it out sees it.
++  // Empty if the page is not in sight, or the video not within it.
++  virtual gfx::Rect AerSourceBoundsInScreen() const = 0;
++
+   // Retrieves the SkBitmap of the given media_session::MediaImage.
+   virtual void GetMediaImage(
+       const media_session::MediaImage& image,
 diff --git a/device/fido/mac/icloud_keychain_sys.mm b/device/fido/mac/icloud_keychain_sys.mm
 index a1697ff3ff..0671daaea2 100644
 --- a/device/fido/mac/icloud_keychain_sys.mm

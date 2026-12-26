@@ -34,7 +34,7 @@ The result is in `release/`. Neither installer is signed with a developer certif
 
 ## Layout
 
-Settings (the sliders button at the foot of the sidebar) has three choices:
+Settings (the sliders button at the foot of the sidebar) take the page's place, gathered by what they are about. Under **Look** there are three choices about the window:
 
 - **Tabs**: in a sidebar, or in a row across the top.
 - **Sidebar on the**: left or right.
@@ -49,6 +49,9 @@ A new tab opens on a page of Aer's own, and a window with no tab in front shows 
 - **The sites** are counted by the browser's own history. A visit counts when its address was written or picked, not when a link led there or words were searched for. A right click on a tile leaves its site out.
 - **The picture** behind the page is the photograph of the day, out of focus, with the name of who took it in the corner. The cog across from it has another photograph, the same one sharp, or a picture of your own in its place, which can also be dropped on the page. Settings has a painted place instead: of a kind that goes with the space's colour, another spot of it each day, and nothing fetched.
 - **The name** in the greeting is the first name the computer has for the person. It can be changed where it stands, or taken away.
+- **What you left unfinished** stands under the field: up to three things you began to watch or listen to and left before their end, the last one first, each with a picture, a line for how far you got and how much is left. A press opens it again and it goes on from a little before where you left it. What plays this minute is in its card at the foot of the sidebar and is not offered here as well.
+
+Aer keeps this for anything five minutes long or more that you were half a minute into: a film, a talk, a long video, not a song and not a broadcast. It notes the page's address, the name, a small picture and the place, in a file of its own on your computer (`begun.json`, beside the host's other things), a dozen at most and none for longer than a month. Played to its end, a thing is forgotten. A right click forgets one or all of them, clearing the history forgets all, and Settings turns the keeping off, which also forgets what was kept. If you come to such a page another way, the card of what plays offers the place you left it at for a moment ("From 21:30").
 
 The photographs are the one thing fetched for this page. For now they come from [Lorem Picsum](https://picsum.photos), which hands out photographs published on Unsplash: Aer asks it for one photograph a day by the photograph's number and size, with no cookie and nothing about you or your browsing, and keeps the last few on your computer, so the day's is there at once and the last one stays where there is no network. Until one has come, and where none can be had, the painted place lies there. `AER_PHOTOS=off` in the environment turns the fetching off altogether.
 
@@ -105,6 +108,8 @@ On the Chromium build a video shows a corner while the pointer moves over it. Pr
 
 What you lift out yourself stays out, whichever tab you go to. What followed you out of its tab comes home when you do. A floating video, or a small window of a site's own, opens where you last had one of the same site.
 
+The window does not come out of nothing. Lifted from a page that is in sight, it starts exactly where the video lies there, as large as it is there, and glides to its place. Put back, it glides home and lands on the hole, and only then does the page have the video again. A video that follows you out of a tab you have just left has no page to rise from and fades in at its place, and one that has been scrolled out of sight is simply back. With less motion asked of the computer, nothing glides.
+
 ## What differs on macOS
 
 - Attaching another program's window to a tab is Windows only.
@@ -114,7 +119,7 @@ What you lift out yourself stays out, whichever tab you go to. What followed you
 ## Layout
 
 - `src/main` — the engine (Electron main process), the agent, the MCP server and the `aer` command.
-- `src/shell` — the window's interface (Preact).
+- `src/shell` — the window's interface (Preact). The rules it is drawn by are in [DESIGN.md](DESIGN.md).
 - `src/chromium`, `src/host` — the same shell hosted inside a Chromium fork, in progress.
 - `src/sites` — the cards' half that runs in the sites' own pages: one reader for each kind of site. And the hole a lifted video leaves.
 - `chromium` — Aer's part of the fork: its own C++, the patch to Chromium's files, and what builds and ships it. Chromium itself is not in this repository.
@@ -131,7 +136,7 @@ Then `npm run package:fork` makes the app, in `release/fork`.
 
 ## Tests
 
-- `npm run test:sites`, `npm run test:photo`, `npm run test:carry`, `npm run test:updates` and `npm run test:terminal-activity` need no browser. None of them, nor any below, asks anyone for a photograph: those come from a stand-in.
+- `npm run test:sites`, `npm run test:photo`, `npm run test:begun`, `npm run test:carry`, `npm run test:updates` and `npm run test:terminal-activity` need no browser. None of them, nor any below, asks anyone for a photograph: those come from a stand-in.
 - `npm run test:chromium` drives a build of the fork; `AER_CHROME` says where that is. With `AER_PACKAGE` set as well, to `Aer.exe` or `Aer.app/Contents/MacOS/Aer`, most of them start the packaged app instead.
 - `npm run test:stand-in` is for a Mac without a build. The real host and shell run against ordinary Chrome, which has to be installed, and what needs the fork itself is skipped.
 

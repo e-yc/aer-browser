@@ -189,7 +189,7 @@ test("a tab that is gone to takes the place of what lies over the page, and that
   const names = (await aer.tabs()).map(t => t.text);
   const numberOf = name => "tab-" + (names.findIndex(text => text.includes(name)) + 1);
   const [toOne, toTwo] = ["Aer test one", "Aer test two"].map(numberOf);
-  for (const [name, what] of [["new-tab", ".newtab"], ["settings", ".picker.settings"]]) {
+  for (const [name, what] of [["new-tab", ".newtab"], ["settings", ".settings"]]) {
     await inFront(one);
     for (const [there, next] of [[two, toTwo], [one, toOne]]) {
       await shortcut(name);

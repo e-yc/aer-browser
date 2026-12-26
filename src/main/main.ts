@@ -16,6 +16,7 @@ import { recall, remember } from "./memory";
 import { TerminalActivity } from "./terminal-activity";
 import { arcSidebarFile, connectClaude, launcherName, readArc, userName, writeLauncher, ZAP_JS, PIP_OUT, PIP_BACK } from "./work";
 import { photographs } from "./photo";
+import { begun } from "./begun";
 import { execFile, execFileSync } from "node:child_process";
 
 const MAC = process.platform === "darwin";
@@ -1529,6 +1530,13 @@ function registerBridge() {
   ipcMain.handle("user:name", () => userName());
   const photos = photographs(path.join(app.getPath("userData"), "photos"));
   ipcMain.handle("photo:get", (_e, asked?: { have?: string; another?: boolean }) => photos.of({ have: asked?.have, another: !!asked?.another }));
+  // What was begun and left before its end. This build has no program of its own in the pages:
+  // a thing opened again is put at its place by the shell, through the buttons its site offers.
+  const unfinished = begun(app.getPath("userData"));
+  ipcMain.handle("begun:list", () => unfinished.all());
+  ipcMain.on("begun:keep", (_e, one: unknown) => unfinished.keep(one));
+  ipcMain.on("begun:drop", (_e, url: unknown) => (typeof url === "string" ? unfinished.drop(url) : unfinished.clear()));
+  ipcMain.handle("begun:go-on", () => false);
   try {
     for (const visit of JSON.parse(fs.readFileSync(visitFile(), "utf8")) as Visit[]) visits.set(visit.url, visit);
   } catch {
