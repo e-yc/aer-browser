@@ -1417,6 +1417,10 @@ function registerBridge() {
   } catch {
     // No sites have been set aside yet.
   }
+  // This engine draws every page itself: there is no other one to hand a tab to.
+  ipcMain.handle("engine:can", () => []);
+  ipcMain.handle("tab:protect", () => false);
+  ipcMain.handle("protected:run", () => null);
   ipcMain.handle("tab:load", (_e, { id, url }: { id: string; url: string | null }) => {
     createView(id, url);
     applyActive();

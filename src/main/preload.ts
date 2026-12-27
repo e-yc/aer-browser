@@ -22,7 +22,8 @@ contextBridge.exposeInMainWorld("aerLittle", {
 contextBridge.exposeInMainWorld("aer", {
   // The Chromium build's shell is an ordinary page, which has only this to go by.
   platform: typeof process !== "undefined" ? process.platform : navigator.platform.startsWith("Mac") ? "darwin" : "win32",
-  loadTab: (id: string, url: string | null, link = false) => ipcRenderer.invoke("tab:load", { id, url, link }),
+  // `protect` says which engine draws it, where there are two: yes or no; left out, the tab's site decides.
+  loadTab: (id: string, url: string | null, link = false, protect?: boolean) => ipcRenderer.invoke("tab:load", protect === undefined ? { id, url, link } : { id, url, link, protected: protect }),
   activateTab: (id: string | null) => ipcRenderer.invoke("tab:activate", id),
   closeTab: (id: string, keepHistory = false) => ipcRenderer.invoke("tab:close", { id, keepHistory }),
   freezePage: () => ipcRenderer.invoke("page:freeze"),
@@ -102,7 +103,7 @@ contextBridge.exposeInMainWorld("aer", {
   setGlance: (glance: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null) => ipcRenderer.send("page:glance", glance),
   onGlance: on("glance:open"),
   setPinned: (ids: string[]) => ipcRenderer.send("tabs:pinned", ids),
-  setSettings: (settings: { search: string; pip: boolean; glance: boolean; block: boolean; little: boolean; side: "left" | "right" }) => ipcRenderer.send("settings:set", settings),
+  setSettings: (settings: { search: string; pip: boolean; glance: boolean; block: boolean; little: boolean; side: "left" | "right"; protected?: string[] }) => ipcRenderer.send("settings:set", settings),
   setCompanion: (companion: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null) => ipcRenderer.send("page:companion", companion),
   onSplitFocus: on("split:focus"),
   agentState: () => ipcRenderer.invoke("agent:state"),
@@ -156,4 +157,12 @@ contextBridge.exposeInMainWorld("aer", {
   onLeave: on("shell:leave"),
   leftBehind: () => ipcRenderer.invoke("update:left"),
   keyboard: (shells: boolean) => ipcRenderer.send("keyboard", shells),
+  // What this engine can do that not every engine can, by name. "protected": a tab's page can be drawn by the
+  // computer's own web engine, which plays video under protection that Chromium has no part in.
+  can: () => ipcRenderer.invoke("engine:can").then((can: unknown) => (Array.isArray(can) ? can : []), () => []),
+  // Which engine draws a tab's page, by the person's own word; and a small program run in a page the computer's draws.
+  protectTab: (id: string, on: boolean, url?: string) => ipcRenderer.invoke("tab:protect", { id, on, url }),
+  runProtected: (id: string, script: string, apart = false) => ipcRenderer.invoke("protected:run", { id, script, apart }),
+  // The program that goes into every page that engine draws, to say what plays there and work it.
+  setProtectedProgram: (script: string) => ipcRenderer.send("protected:program", script),
 });

@@ -37,7 +37,10 @@ await build({ ...common, entryPoints: ["src/main/boot.ts"], outdir: "dist", plat
 // The Chromium build's updates fit a generation of package: the browser and runtime they were made to run on.
 const generation = Number(readFileSync("chromium/GENERATION", "utf8"));
 await build({ ...common, entryPoints: ["src/main/preload.ts", "src/main/page.ts"], outdir: "dist", platform: "node", format: "cjs", external: ["electron"] });
-await build({ ...common, entryPoints: ["src/shell/app.tsx"], outfile: "dist/shell/app.js", platform: "browser", format: "iife", jsx: "automatic", jsxImportSource: "preact" });
+// The program for the pages the computer's own web engine draws. The shell carries it as text and hands it to the
+// browser, so it is renewed with the shell; a page of the shell's may not fetch a file of its own to pass on.
+const inPages = (await build({ ...common, entryPoints: ["src/sites/protected.ts"], write: false, platform: "browser", format: "iife", minify: true, sourcemap: false })).outputFiles[0].text;
+await build({ ...common, define: { ...common.define, __AER_PROTECTED__: JSON.stringify(inPages) }, entryPoints: ["src/shell/app.tsx"], outfile: "dist/shell/app.js", platform: "browser", format: "iife", jsx: "automatic", jsxImportSource: "preact" });
 
 mkdirSync("dist/shell", { recursive: true });
 cpSync("src/shell/index.html", "dist/shell/index.html");

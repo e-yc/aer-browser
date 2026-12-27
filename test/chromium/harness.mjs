@@ -19,6 +19,11 @@ const PORT = Number(process.env.AER_TEST_PORT ?? 9455);
 const MAC = process.platform === "darwin";
 /** What every browser under test is started with: without the features Chromium is trying out, as Aer itself, and on a Mac without a word to the person's keychain. */
 export const ALWAYS = ["--disable-field-trial-config", ...(MAC ? ["--use-mock-keychain"] : [])];
+// On a Mac the fork hands the tabs of some sites to the computer's own web engine. No switch of Chromium's
+// reaches that engine, so a made-up page under such a site's name would be fetched from the site itself. No tab
+// is handed over, then, except where a test is about just that, and says so by this switch of its own.
+const OWN_ENGINE = "--aer-protected-forgets";
+const chromiumOnly = extras => (extras.includes(OWN_ENGINE) ? [] : ["--aer-protected-off"]);
 // The keys the tests press: which one it is, and its number to Windows and to a Mac.
 const KEYS = { g: ["KeyG", 0x47, 5], l: ["KeyL", 0x4c, 37], t: ["KeyT", 0x54, 17], "=": ["Equal", 0xbb, 24], Tab: ["Tab", 9, 48] };
 
@@ -265,6 +270,7 @@ export class Aer {
         // A window behind others would stop drawing, and the tests read what is drawn.
         "--disable-features=CalculateNativeWinOcclusion,DisableLoadExtensionCommandLineSwitch",
         ...ALWAYS,
+        ...chromiumOnly(extras),
         ...extras,
         ...urls,
       ],
@@ -532,7 +538,7 @@ export async function closeAll(...open) {
 export class Hosted extends Aer {
   async start(urls = [], extras = [], env = {}) {
     const out = createWriteStream(this.log, { flags: "a" });
-    const passed = [`--remote-debugging-port=${PORT}`, "--disable-features=CalculateNativeWinOcclusion", ...ALWAYS, ...extras];
+    const passed = [`--remote-debugging-port=${PORT}`, "--disable-features=CalculateNativeWinOcclusion", ...ALWAYS, ...chromiumOnly(extras), ...extras];
     const [program, ...own] = PACKAGE ? [resolve(PACKAGE)] : [process.execPath, resolve("dist/host.cjs"), "--chrome", resolve(CHROME), "--shell", SHELL];
     // Its updates are kept beside the profile, and never where the person's own Aer has them.
     // What has been published for people has no part in a test: nobody answers there.

@@ -20,6 +20,7 @@
 #include "ui/events/event_observer.h"
 #include "ui/views/event_monitor.h"
 #include "ui/views/controls/webview/unhandled_keyboard_event_handler.h"
+#include "ui/views/controls/native/native_view_host.h"
 #include "ui/views/controls/webview/webview.h"
 
 class BrowserView;
@@ -71,6 +72,7 @@ class ShellView : public views::WebView, public ShellHost {
   void SetGlance(content::WebContents* contents,
                  const gfx::Rect& bounds) override;
   content::WebContents* GetGlance() override;
+  void SetProtected(gfx::NativeView view) override;
 
   // This page is about to be the active tab, and a page is shown in one place
   // only.
@@ -105,11 +107,19 @@ class ShellView : public views::WebView, public ShellHost {
   void Revive();
   void PointerMoved();
   void CompanionFocused();
+  // Puts the view of the computer's own engine where the page goes, or away.
+  void PlaceProtected();
 
   std::unique_ptr<Note> note_;
   raw_ptr<views::WebView> companion_ = nullptr;
   raw_ptr<views::WebView> glance_ = nullptr;
 
+  // Holds the view of the computer's own engine, above the shell's page and
+  // beneath Chromium's, which is out of sight meanwhile.
+  raw_ptr<views::NativeViewHost> protected_ = nullptr;
+  // What the shell said of the page. `place_` says it of Chromium's page,
+  // which is hidden as well while the other engine's is shown.
+  bool page_hidden_ = true;
   raw_ptr<BrowserView> browser_view_;
   PagePlace place_;
   std::optional<SkRegion> draggable_;

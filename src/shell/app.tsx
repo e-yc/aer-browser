@@ -5,6 +5,7 @@ import { ICONS } from "./icons";
 import { AGENT_MARKS } from "./agent-marks";
 import { AgentPanel, goOnWith, talkNow, type Talk } from "./agent";
 import { addressOf, AGAIN, begunWatch, sameLength, type Begun } from "./begun";
+import { listed, siteOf, sitesFor, withSite } from "./protected";
 import { brief, drafts, hasPanel, hostOf, Icon, isNews, isWriting, Live, Panel, pullReport, samePage, span, standOf, useSites, type Media, type MediaAction } from "./cards";
 import { keepPhoto, keepPicture, keptPhoto, keptPicture, NewTab, sitesOf, smallPicture, type Shown, type Top } from "./newtab";
 import type { Pull } from "../sites/github";
@@ -27,6 +28,7 @@ type Tab = {
   wants?: boolean; // a terminal that rang for attention, or finished a long run, while out of sight
   seen?: number; // when it was last looked at, for putting idle tabs away
   byAgent?: boolean; // opened by an agent rather than by the person
+  protected?: boolean; // its page is drawn by the computer's own web engine, which plays protected video
   id: string;
   kind: Kind;
   spaceId: string;
@@ -69,8 +71,11 @@ type Settings = {
   sharp: boolean; // a picture there as it is, not out of focus
   unfinished: boolean; // what was begun and left before its end is kept, and offered there
   hiddenSites: string[]; // sites that are not shown among those gone to most
+  protect: boolean; // sites that send protected video open in protected tabs
+  protectMore: string[]; // sites the person added to those
+  protectLess: string[]; // known ones the person took off
 };
-const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [], behind: "photo", sharp: false, unfinished: true, hiddenSites: [] };
+const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [], behind: "photo", sharp: false, unfinished: true, hiddenSites: [], protect: true, protectMore: [], protectLess: [] };
 type Drag = { id: string; label: string; x: number; y: number; width: number; drop: Drop | null };
 // What was under the pointer when the page was right-clicked.
 type PageMenu = { id: string; x: number; y: number; link: string; image: string; selection: string; editable: boolean; canCopy: boolean; canPaste: boolean; scroll: "aer" | "site" | "detected"; host: string; boosted: boolean };
@@ -98,10 +103,13 @@ type Left = {
 
 declare const __AER_BUILD__: string;
 declare const __AER_MADE__: number;
+/** The program that says what plays in a page the computer's own web engine draws, as text (src/sites/protected.ts). */
+declare const __AER_PROTECTED__: string;
 
 declare const aer: {
   /** `link` says the page was come to by a link, not asked for by name: such a visit does not count towards the sites gone to most. */
-  loadTab(id: string, url: string | null, link?: boolean): Promise<void>;
+  /** `protect` says which engine draws the page, where the browser has two: left out, the tab's site decides. */
+  loadTab(id: string, url: string | null, link?: boolean, protect?: boolean): Promise<void>;
   activateTab(id: string | null): Promise<void>;
   closeTab(id: string, keepHistory?: boolean): Promise<void>;
   navigate(id: string, input: string): Promise<void>;
@@ -131,7 +139,14 @@ declare const aer: {
   floatNote(note: ({ picture: string } & Box) | null): void;
   /** Where the pointer is, also over what moves the window, of which the shell hears nothing by itself. */
   pointer(): Promise<{ x: number; y: number } | null>;
-  setSettings(settings: { search: string; pip: boolean; glance: boolean; block: boolean; little: boolean; side: "left" | "right" }): void;
+  /** `protected` names the sites whose pages the computer's own engine is to draw. Tabs that are open follow it at once. */
+  setSettings(settings: { search: string; pip: boolean; glance: boolean; block: boolean; little: boolean; side: "left" | "right"; protected: string[] }): void;
+  /** What this engine can do that not every one can. "protected": it can hand a tab's page to the computer's own web engine. */
+  can(): Promise<string[]>;
+  /** The program that goes into every page that engine draws: it says what plays there, and works it. */
+  setProtectedProgram(script: string): void;
+  /** One tab to that engine, or back to Chromium, whatever the list of sites says. */
+  protectTab(id: string, on: boolean, url?: string): Promise<boolean>;
   setGlance(glance: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null): void;
   onGlance(handler: (link: { url: string; parentId: string }) => void): () => void;
   setPinned(ids: string[]): void;
@@ -1090,9 +1105,17 @@ function App() {
   // over the page, which sends it away, so that one has three of its own.
   const buttons = !bare || (peeking && !sideRight) || whole;
   useEffect(() => void aer.frameWindow({ radius: round, buttons }).then(said => said && setFrame(was => (was?.corner === said.corner ? was : said))), [round, buttons]);
+  const tellSettings = (now: Settings) => aer.setSettings({ search: now.search, pip: now.pip, glance: now.glance, block: now.block, little: now.little, side: now.side, protected: sitesFor(now) });
   useEffect(() => {
-    if (ready) aer.setSettings({ search: settings.search, pip: settings.pip, glance: settings.glance, block: settings.block, little: settings.little, side: settings.side });
-  }, [settings.search, settings.pip, settings.glance, settings.block, settings.little, settings.side, ready]);
+    if (ready) tellSettings(settings);
+  }, [settings.search, settings.pip, settings.glance, settings.block, settings.little, settings.side, settings.protect, settings.protectMore, settings.protectLess, ready]);
+  // Whether this browser can hand a tab's page to the computer's own web engine. Where it cannot, nothing is said of it.
+  const [canProtect, setCanProtect] = useState(false);
+  useEffect(() => void aer.can().then(can => setCanProtect(can.includes("protected"))), []);
+  // The program for the pages that engine draws comes with the shell, and is handed over by every shell anew.
+  useEffect(() => {
+    if (canProtect) aer.setProtectedProgram(__AER_PROTECTED__);
+  }, [canProtect]);
   // The ground the pages lie on, which shows where a video has been lifted out
   // of one. The window's own may still be on its way from one colour to another.
   const sky = skyOf(space);
@@ -1160,7 +1183,8 @@ function App() {
     const parent = state.current.tabs.find(t => t.id === glance.parentId);
     const home = state.current.spaces.find(s => s.id === parent?.spaceId);
     aer.setProfile(glance.id, parent && parent.kind !== "fav" && home?.profile ? "persist:space-" + home.id : "");
-    aer.loadTab(glance.id, glance.url, true).then(placeGlance);
+    // A peek is Chromium's to draw, whatever its site: the frame it floats in holds no other engine's page.
+    aer.loadTab(glance.id, glance.url, true, false).then(placeGlance);
     window.addEventListener("resize", placeGlance);
     return () => window.removeEventListener("resize", placeGlance);
   }, [glance]);
@@ -1387,7 +1411,7 @@ function App() {
   useEffect(() => {
     if (!ready) return;
     for (const tab of tabs) {
-      if (tab.favicon || tab.loaded || !/^https?:/.test(tab.url)) continue;
+      if (tab.favicon || (tab.loaded && !tab.protected) || !/^https?:/.test(tab.url)) continue;
       const host = hostOf(tab.url);
       if (!iconAsked.current.has(host)) {
         const asked = iconQueue.current.then(() => aer.fetchFavicon(tab.url)).catch(() => "");
@@ -1576,7 +1600,14 @@ function App() {
       ...(tab.loaded ? [{ id: "mute", label: tab.muted ? "Unmute" : "Mute" }] : []),
       ...(sites.kept.reports.has(tab.id) ? [{ id: "hush", label: "Keep " + hostOf(tab.url) + " quiet" }] : []),
       ...(aer.ownActions && settings.cards && /^https?:/.test(tab.url) ? [{ id: "card", label: "Make a card for this site…" }] : []),
-      ...(state.current.split?.includes(tab.id) ? [{ id: "unsplit", label: "Close split view" }] : state.current.activeId && state.current.activeId !== tab.id ? [{ id: "split", label: "Open in split view" }] : []),
+      // Which engine draws the tab, and with it its site from now on: the settings name the sites. Two pages side by side
+      // are both Chromium's: the view that holds the second can hold no other.
+      ...(canProtect && settings.protect && siteOf(tab.url) ? [{ id: "protect", label: tab.protected || listed(tab.url, sitesFor(settings)) ? "Open in an ordinary tab" : "Open in a protected tab" }] : []),
+      ...(state.current.split?.includes(tab.id)
+        ? [{ id: "unsplit", label: "Close split view" }]
+        : state.current.activeId && state.current.activeId !== tab.id && !tab.protected && !state.current.tabs.find(t => t.id === state.current.activeId)?.protected
+          ? [{ id: "split", label: "Open in split view" }]
+          : []),
       ...(strayed(tab) ? [{ id: "home", label: "Back to pinned page" }, { id: "rehome", label: "Pin this page instead" }] : []),
       { id: "duplicate", label: "Duplicate" },
       { id: "copy", label: "Copy link" },
@@ -1590,6 +1621,13 @@ function App() {
     if (choice?.startsWith("folder:")) toFolder(tab.id, choice.slice(7));
     if (choice === "split") splitWith(tab.id);
     if (choice === "unsplit") setSplit(null);
+    if (choice === "protect") {
+      const onList = listed(tab.url, sitesFor(settingsRef.current));
+      const over = !(tab.protected || onList);
+      set(withSite(settingsRef.current, tab.url, over));
+      // The tabs follow the list by themselves. One that was handed over without its site being on it is taken back by name.
+      if (!over && !onList) void aer.protectTab(tab.id, false);
+    }
     if (choice === "review") addTab("aer://diff/#" + newId(), { afterId: tab.id, term: { cwd: tab.cwd, base: tab.task?.base }, name: "Changes · " + (tab.name || tab.cwd!.split(/[\\/]/).pop()) });
     if (choice === "finish" && tab.task) {
       // The branch is kept; only the working copy goes, and only if nothing in it is unsaved.
@@ -2182,6 +2220,8 @@ function App() {
       if (session?.folders) setFolders(session.folders);
       // Before there were photographs, a picture of the person's own was either there or not.
       if (session?.settings) setSettings({ ...DEFAULTS, ...session.settings, ...(!session.settings.behind && (session.settings as { picture?: boolean }).picture ? { behind: "own" as const } : {}) });
+      // Before a tab is brought back, the browser has to know which sites the computer's own engine draws.
+      tellSettings({ ...DEFAULTS, ...(session?.settings ?? {}) });
       if (session?.archived) setArchived(session.archived);
       if (session?.pullsSeen) setPullsSeen(session.pullsSeen);
       if (session?.floating?.length) {
@@ -2228,7 +2268,16 @@ function App() {
     };
     void start();
     const off = [
-      aer.onTabUpdate(update => setTabs(list => list.map(t => (t.id === update.id ? { ...t, ...update, title: update.title || t.title, favicon: update.favicon || t.favicon, url: update.url || t.url } : t)))),
+      aer.onTabUpdate(update =>
+        setTabs(list =>
+          list.map(t => {
+            if (t.id !== update.id) return t;
+            // The computer's own engine has no site icons to give. On another site the old one is let go, and one is asked for.
+            const moved = update.protected && siteOf(update.url ?? "") !== siteOf(t.url);
+            return { ...t, ...update, title: update.title || t.title, favicon: update.favicon || (moved ? undefined : t.favicon), url: update.url || t.url };
+          }),
+        ),
+      ),
       aer.onTabOpened(opened => addTab(opened.url, { afterId: opened.parentId, background: opened.background, link: true })),
       aer.onShotHover(id => showHistory(id)),
       aer.onShortcut(name => {
@@ -2581,11 +2630,16 @@ function App() {
       {/* Keyed by what it says, so a new address fades in instead of snapping. */}
       <span key={host} class="address-text">
         {/* Where a name is too long it loses its beginning: whose site it is stands at its end. */}
+        {active?.protected && !settingsOpen && (
+          <span class="address-mark" role="img" aria-label="Protected tab" title="A protected tab. The Mac's own engine draws this page, so its protected video plays. What you sign in to here is kept apart from your other tabs.">
+            <Icon d="M6 1.6 2.6 3v2.9c0 2.1 1.4 3.6 3.4 4.5 2-.9 3.4-2.4 3.4-4.5V3z" />
+          </span>
+        )}
         <span class="address-site">
           <bdi dir="ltr">{host || "Search or enter address"}</bdi>
         </span>
         {/* The sidebar has room for the rest of the address as well, said more quietly. */}
-        {barSide && active && <span class="address-rest">{pathOf(active.url)}</span>}
+        {barSide && active && !settingsOpen && <span class="address-rest">{pathOf(active.url)}</span>}
       </span>
     </button>
   );
@@ -2760,8 +2814,23 @@ function App() {
                     [
                       ["Video follows you out of its tab", "pip", [[true, "On"], [false, "Off"]]],
                       ...(aer.ownActions ? [["Lift a video out by its corner", "corner", [[true, "On"], [false, "Off"]]]] : []),
+                      ...(canProtect ? [["Protected video, as on Netflix", "protect", [[true, "Played"], [false, "Not played"]]]] : []),
                     ],
-                    null,
+                    canProtect && settings.protect ? (
+                      <div class="setting" role="group" aria-label="Sites in protected tabs">
+                        <span class="setting-label">Sites that open in protected tabs</span>
+                        <div class="setting-list">
+                          {sitesFor(settings).map(site => (
+                            <div key={site} class="extension">
+                              <span>{site}</span>
+                              <button title="Open it in ordinary tabs" aria-label={"Open " + site + " in ordinary tabs"} onClick={() => set(withSite(settings, "https://" + site + "/", false))}>
+                                <Icon d="M3 3l6 6M9 3l-6 6" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null,
                   ],
                   [
                     "Browsing",

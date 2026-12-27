@@ -54,6 +54,7 @@ class ExtensionAction;
 namespace aer {
 
 class Logins;
+class Protected;
 class ShellHost;
 class TabMedia;
 
@@ -94,6 +95,15 @@ class ShellHandler : public content::WebUIMessageHandler,
   // Whether a link followed in this tab should open as a peek; if so the
   // shell has been told to open it.
   bool PeekInstead(content::WebContents* contents, const GURL& url);
+  // Whether the page this tab is setting out for is on a site that plays
+  // protected video, which the computer's own engine is to draw. If so that
+  // has been set going, and Chromium is to leave the page alone.
+  bool ProtectInstead(content::WebContents* contents,
+                      const GURL& url,
+                      ui::PageTransition how);
+  // Makes the page in front larger (1), smaller (-1) or as its site made it
+  // (0), if it is one the computer's own engine draws; false if it is not.
+  bool ZoomFront(int way);
   // Chromium wants to ask whether to keep the login just used in the page in
   // front; the shell asks instead.
   void OfferLogin(content::WebContents* contents);
@@ -166,11 +176,49 @@ class ShellHandler : public content::WebUIMessageHandler,
   void Report(content::WebContents* contents);
   base::Value HistoryOf(const std::string& id);
   // `how` says whether the page was asked for by name or come to by a link.
+  // And `may_hand_over` whether the tab may be the other engine's from the
+  // start, if its site is one of those.
   void Load(const std::string& id,
             const std::string* url,
             int index,
-            ui::PageTransition how = ui::PAGE_TRANSITION_TYPED);
+            ui::PageTransition how = ui::PAGE_TRANSITION_TYPED,
+            bool may_hand_over = true);
   void Froze(int call, const content::CopyFromSurfaceResult& result);
+  // Hands a tab's page to the computer's own engine, at that address, and
+  // takes it back for Chromium. See Protected.
+  // `how` says whether the page was asked for by name or come to by a link,
+  // for the history.
+  bool Protect(const std::string& id,
+               const GURL& url,
+               ui::PageTransition how = ui::PAGE_TRANSITION_LINK);
+  void ProtectUnlessDone(const std::string& id,
+                         const GURL& url,
+                         ui::PageTransition how);
+  void Unprotect(const std::string& id);
+  // The site of the shell's list that address is on, if it is on one; and
+  // that site if this tab's page may go over for it, shown as it is now.
+  const std::string* Listed(const GURL& url) const;
+  const std::string* HandsOver(content::WebContents* contents, const GURL& url);
+  // Gives a tab back to Chromium at the address it stands at.
+  void GiveBack(const std::string& id);
+  // Looks at every tab again: which engine its site says, it gets.
+  void Reconsider();
+  void ReconsiderSoon();
+  // Has that engine's page tell this shell, of the tab by that id.
+  void Listen(const std::string& id, Protected* page);
+  void ProtectedChanged(const std::string& id);
+  void ProtectedOpened(const std::string& id, const GURL& url);
+  void ProtectedSaid(const std::string& id, base::Value said);
+  void ProtectedActed(const std::string& id, base::Value said);
+  void ProtectedFound(const std::string& id,
+                      const std::string& sought,
+                      bool forward,
+                      int often);
+  void SizeProtected(content::WebContents* contents);
+  void GotPicture(int call, std::string picture);
+  // Puts the page of the tab in front in the page's place, whichever engine
+  // draws it.
+  void ShowFront();
   // The extensions the person has, and the buttons they put in the top bar.
   base::Value ExtensionList();
   void ActionsChanged();
@@ -202,6 +250,19 @@ class ShellHandler : public content::WebUIMessageHandler,
   // that keeps its own logins.
   std::map<std::string, std::string> partitions_;
   std::map<std::string, raw_ptr<content::WebContents>> tabs_;
+  // The sites the computer's own engine draws by itself, as the shell names
+  // them; the tabs the person took back from it, each with the site it was
+  // on, which stay Chromium's while they stay there; and the tab whose page
+  // by that engine is the one in the window now.
+  std::vector<std::string> protected_sites_;
+  std::map<std::string, std::string> taken_back_;
+  // For a tab taken back while Chromium's page stood at the mark: which of
+  // its pages that was.
+  std::map<std::string, int> left_marks_;
+  std::string shown_;
+  int page_radius_ = 12;
+  // Light, dark or as the computer has it, as the shell last said.
+  std::string look_;
   // What each of them is playing, by the same ids.
   std::map<std::string, std::unique_ptr<TabMedia>> media_;
   // Histories of tabs that are asleep, as the session file gave them.

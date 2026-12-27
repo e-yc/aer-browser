@@ -11,6 +11,7 @@
 
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/native_ui_types.h"
 
 class Browser;
 class BrowserWindowInterface;
@@ -69,6 +70,9 @@ class ShellHost {
   virtual void SetGlance(content::WebContents* contents,
                          const gfx::Rect& bounds) = 0;
   virtual content::WebContents* GetGlance() = 0;
+  // The view of the computer's own web engine that stands in the page's place
+  // while the tab in front is drawn by it (see Protected), or none.
+  virtual void SetProtected(gfx::NativeView view) = 0;
   // A view standing at `bounds` (client coordinates) for a native bubble,
   // such as an extension's popup, to hang from.
   virtual views::View* AnchorAt(const gfx::Rect& bounds) = 0;

@@ -110,6 +110,19 @@ What you lift out yourself stays out, whichever tab you go to. What followed you
 
 The window does not come out of nothing. Lifted from a page that is in sight, it starts exactly where the video lies there, as large as it is there, and glides to its place. Put back, it glides home and lands on the hole, and only then does the page have the video again. A video that follows you out of a tab you have just left has no page to rise from and fades in at its place, and one that has been scrolled out of sight is simply back. With less motion asked of the computer, nothing glides.
 
+## Protected video
+
+Netflix and services like it send their video under a protection that the browser has to answer for. Chromium answers through a part of Google's, Widevine, which a browser may only carry under a licence, and Aer has none yet. A Mac has an answer of its own: Apple's protection, FairPlay, is in the web engine that comes with the computer, the one Safari uses.
+
+So on a Mac the Chromium build hands the tabs of such sites to that engine. To you it is a tab like any other. It has its row and its address, goes back and forward, finds words, is made larger and smaller, is light or dark with Aer, and what plays in it shows in the sidebar with its buttons. A small mark before the address says that it is a protected tab.
+
+- **Which sites.** The ones named in Settings under "Watching and listening". The known services are there from the start. A tab's menu adds the site it is on, or takes it off again ("Open in a protected tab", "Open in an ordinary tab"), and the tabs that are open follow at once. "Not played" hands nothing over.
+- **Signing in.** What you sign in to in a protected tab is kept by that engine, apart from Aer's other tabs, for each profile and for each space that keeps its own logins. So such a site asks you to sign in once more, and the passwords Aer has saved are not offered there.
+- **Its history.** Where a protected tab goes is written into Aer's history like any visit, so it is found in the command bar and counts among the sites gone to most. Going back from its first page leads to the page the tab had before, and forward again to the protected one.
+- **What does not reach into it.** Extensions and the blocker, the hole and the lift (the system's own picture in picture is there instead), the cards sites write of themselves, hiding an element, and downloads. Two pages side by side and a peek are always Chromium's own.
+
+The list of known services is a place to start from: each still has to be tried with an account of its own. On Windows there is no such engine. The way there is PlayReady inside Chromium, which is not switched on yet.
+
 ## What differs on macOS
 
 - Attaching another program's window to a tab is Windows only.
@@ -121,7 +134,7 @@ The window does not come out of nothing. Lifted from a page that is in sight, it
 - `src/main` — the engine (Electron main process), the agent, the MCP server and the `aer` command.
 - `src/shell` — the window's interface (Preact). The rules it is drawn by are in [DESIGN.md](DESIGN.md).
 - `src/chromium`, `src/host` — the same shell hosted inside a Chromium fork, in progress.
-- `src/sites` — the cards' half that runs in the sites' own pages: one reader for each kind of site. And the hole a lifted video leaves.
+- `src/sites` — the cards' half that runs in the sites' own pages: one reader for each kind of site. And the hole a lifted video leaves, and what speaks for a page in a protected tab (`protected.ts`).
 - `chromium` — Aer's part of the fork: its own C++, the patch to Chromium's files, and what builds and ships it. Chromium itself is not in this repository.
 - `test/chromium` — tests for the Chromium build.
 
@@ -136,8 +149,9 @@ Then `npm run package:fork` makes the app, in `release/fork`.
 
 ## Tests
 
-- `npm run test:sites`, `npm run test:photo`, `npm run test:begun`, `npm run test:carry`, `npm run test:updates` and `npm run test:terminal-activity` need no browser. None of them, nor any below, asks anyone for a photograph: those come from a stand-in.
+- `npm run test:sites`, `npm run test:photo`, `npm run test:begun`, `npm run test:protected`, `npm run test:carry`, `npm run test:updates` and `npm run test:terminal-activity` need no browser. None of them, nor any below, asks anyone for a photograph: those come from a stand-in.
 - `npm run test:chromium` drives a build of the fork; `AER_CHROME` says where that is. With `AER_PACKAGE` set as well, to `Aer.exe` or `Aer.app/Contents/MacOS/Aer`, most of them start the packaged app instead.
+- The tests use made-up pages under the names of real sites, which Chromium is told to find on this machine. The computer's own engine cannot be told so, and would go to the sites themselves. So under test no tab is handed to it (`--aer-protected-off`), except in `test/chromium/protected.test.mjs`, which uses pages by this machine's number alone.
 - `npm run test:stand-in` is for a Mac without a build. The real host and shell run against ordinary Chrome, which has to be installed, and what needs the fork itself is skipped.
 
 Run `node build.mjs` before the last two, and before `test:updates`.

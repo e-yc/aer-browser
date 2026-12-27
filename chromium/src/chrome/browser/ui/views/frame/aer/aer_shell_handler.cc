@@ -90,6 +90,9 @@
 #include "chrome/browser/ui/views/frame/aer/aer_floating.h"
 #include "chrome/browser/ui/views/frame/aer/aer_logins.h"
 #include "chrome/browser/ui/views/frame/aer/aer_media.h"
+#include "chrome/browser/ui/views/frame/aer/aer_protected.h"
+#include "components/zoom/page_zoom.h"
+#include "third_party/blink/public/common/page/page_zoom.h"
 #include "chrome/browser/ui/views/frame/aer/aer_shell_host.h"
 #include "components/password_manager/core/browser/password_form.h"
 #include "components/password_manager/core/common/password_manager_ui.h"
@@ -185,7 +188,14 @@ GURL Inward(const std::string& address) {
   return GURL(address);
 }
 
+GURL MarkedBy(const GURL& url);
+
 std::string Outward(const GURL& url) {
+  // The empty page Chromium keeps for a tab the other engine draws is named
+  // by the address it stands for.
+  if (const GURL address = MarkedBy(url); address.is_valid()) {
+    return address.spec();
+  }
   if (url.SchemeIs("chrome") && url.host() == kShellHost) {
     std::string path(url.path());
     const std::string suffix = ".html";
@@ -219,6 +229,128 @@ struct TabOf : public base::SupportsUserData::Data {
 std::string KnownAs(content::WebContents* contents) {
   const auto* tab = static_cast<TabOf*>(contents->GetUserData(kTabKey));
   return tab ? tab->id : std::string();
+}
+
+// The page Chromium keeps for a tab while the computer's own engine draws it:
+// an empty one, whose address says where the tab stood when it was handed
+// over. Going back and forth through the tab's history comes by it, and finds
+// the way again. No page of the web can name it: the word in it is made anew
+// at every run.
+const std::string& MarkWord() {
+  static const base::NoDestructor<std::string> word(
+      "aer-" + base::HexEncode(base::RandBytesAsString(8)) + "=");
+  return *word;
+}
+
+GURL MarkFor(const GURL& address) {
+  return GURL("about:blank#" + MarkWord() + address.spec());
+}
+
+// The address such a page stands for, or none.
+GURL MarkedBy(const GURL& url) {
+  if (!url.IsAboutBlank() || !url.has_ref()) {
+    return GURL();
+  }
+  const std::string ref(url.ref());
+  return base::StartsWith(ref, MarkWord())
+             ? GURL(ref.substr(MarkWord().size()))
+             : GURL();
+}
+
+// The page that engine draws for a tab, kept with Chromium's page for it: it
+// goes when the tab goes, and stays when the shell is loaded anew.
+constexpr char kDrawnKey[] = "aer_protected";
+struct DrawnFor : public base::SupportsUserData::Data {
+  std::unique_ptr<Protected> page;
+  // Whether Chromium's page has come to rest on the mark.
+  bool marked = false;
+  // Handed over by the person's own word, not because its site is on the
+  // list: a change of the list leaves it be.
+  bool by_hand = false;
+  // How the page it is going to was asked for, by name or by a link; and the
+  // last page written into the history, with the title written there.
+  ui::PageTransition how = ui::PAGE_TRANSITION_LINK;
+  GURL recorded;
+  std::string titled;
+  // What Aer's program in the page last said plays there, in the words used
+  // for Chromium's pages, and the site's mark as it found it.
+  base::Value media;
+  std::string icon;
+  // What is being looked for in the page, and which of its places is shown.
+  std::string sought;
+  int found_at = 0;
+  // The site the page's size was last set for.
+  std::string sized_for;
+};
+
+// The program put into every page that engine draws. The shell hands it over,
+// so it is renewed with the shell and not only with the browser.
+std::string& PageProgram() {
+  static base::NoDestructor<std::string> program;
+  return *program;
+}
+
+// A site's mark found by that program goes where Chromium keeps such marks,
+// from where the sites gone to most take theirs.
+void KeepIcon(Profile* profile,
+              const GURL& page,
+              const std::string& from,
+              const std::string& picture) {
+  const size_t comma = picture.find(',');
+  std::optional<std::vector<uint8_t>> bytes =
+      comma == std::string::npos
+          ? std::nullopt
+          : base::Base64Decode(std::string_view(picture).substr(comma + 1));
+  favicon::FaviconService* const icons =
+      bytes && page.SchemeIsHTTPOrHTTPS()
+          ? FaviconServiceFactory::GetForProfile(
+                profile, ServiceAccessType::EXPLICIT_ACCESS)
+          : nullptr;
+  if (!icons) {
+    return;
+  }
+  const GURL icon(from);
+  icons->MergeFavicon(
+      page, icon.SchemeIsHTTPOrHTTPS() ? icon : page.Resolve("/favicon.ico"),
+      favicon_base::IconType::kFavicon,
+      base::MakeRefCounted<base::RefCountedBytes>(std::move(*bytes)),
+      gfx::Size(64, 64));
+}
+DrawnFor* DrawnOf(content::WebContents* contents) {
+  return contents ? static_cast<DrawnFor*>(contents->GetUserData(kDrawnKey))
+                  : nullptr;
+}
+Protected* PageOf(content::WebContents* contents) {
+  DrawnFor* const drawn = DrawnOf(contents);
+  return drawn ? drawn->page.get() : nullptr;
+}
+
+// What that engine shows goes into the history Chromium keeps: the sites gone
+// to most, and the addresses offered as one is written, come from there.
+void Remember(Profile* profile, DrawnFor* drawn, const Protected::Seen& seen) {
+  history::HistoryService* const history =
+      seen.loading || !seen.url.SchemeIsHTTPOrHTTPS()
+          ? nullptr
+          : HistoryServiceFactory::GetForProfile(
+                profile, ServiceAccessType::EXPLICIT_ACCESS);
+  if (!history) {
+    return;
+  }
+  if (seen.url != drawn->recorded) {
+    history->AddPage(seen.url, base::Time::Now(), 0, 0, GURL(),
+                     history::RedirectList(), drawn->how,
+                     history::SOURCE_BROWSED,
+                     history::VisitResponseCodeCategory::kNot404, false);
+    drawn->recorded = seen.url;
+    drawn->titled.clear();
+    // What follows is come to by the page's own links, until an address is
+    // written again.
+    drawn->how = ui::PAGE_TRANSITION_LINK;
+  }
+  if (!seen.title.empty() && seen.title != drawn->titled) {
+    history->SetPageTitle(seen.url, base::UTF8ToUTF16(seen.title));
+    drawn->titled = seen.title;
+  }
 }
 
 // An extension's icon file as data the shell's page may show.
@@ -366,6 +498,13 @@ bool HandleCommand(BrowserWindowInterface* browser, int command_id) {
   if (command_id == IDC_NEW_SPLIT_TAB) {
     return true;
   }
+  // Larger and smaller is Chromium's to do for its own pages. For a page the
+  // computer's own engine draws it is done here.
+  if (command_id == IDC_ZOOM_PLUS || command_id == IDC_ZOOM_MINUS ||
+      command_id == IDC_ZOOM_NORMAL) {
+    return ShellHandler::For(browser)->ZoomFront(
+        command_id == IDC_ZOOM_PLUS ? 1 : command_id == IDC_ZOOM_MINUS ? -1 : 0);
+  }
   const std::string name = ShortcutFor(command_id);
   if (name.empty()) {
     return false;
@@ -493,11 +632,31 @@ class GlanceThrottle : public content::NavigationThrottle {
   explicit GlanceThrottle(content::NavigationThrottleRegistry& registry)
       : content::NavigationThrottle(registry) {}
 
-  ThrottleCheckResult WillStartRequest() override {
+  ThrottleCheckResult WillStartRequest() override { return Look(true); }
+  ThrottleCheckResult WillRedirectRequest() override { return Look(false); }
+
+  const char* GetNameForLogging() override { return "AerGlanceThrottle"; }
+
+ private:
+  ThrottleCheckResult Look(bool setting_out) {
     content::NavigationHandle* handle = navigation_handle();
     content::WebContents* contents = handle->GetWebContents();
     const GURL from = contents->GetLastCommittedURL();
     const GURL& to = handle->GetURL();
+    // A site that plays protected video is the other engine's to draw,
+    // however the tab comes to it.
+    if (handle->IsInPrimaryMainFrame() && !handle->IsPost() &&
+        to.SchemeIsHTTPOrHTTPS()) {
+      for (const auto& [window, handler] : Handlers()) {
+        if (handler->ProtectInstead(contents, to,
+                                    handle->GetPageTransition())) {
+          return CANCEL_AND_IGNORE;
+        }
+      }
+    }
+    if (!setting_out) {
+      return PROCEED;
+    }
     if (!handle->IsInPrimaryMainFrame() || !handle->IsRendererInitiated() ||
         !handle->HasUserGesture() || !from.SchemeIsHTTPOrHTTPS() ||
         !to.SchemeIsHTTPOrHTTPS() ||
@@ -513,8 +672,6 @@ class GlanceThrottle : public content::NavigationThrottle {
     }
     return PROCEED;
   }
-
-  const char* GetNameForLogging() override { return "AerGlanceThrottle"; }
 };
 
 }  // namespace
@@ -662,6 +819,9 @@ void ShellHandler::Keep(const std::string& id, content::WebContents* contents) {
   media_[id] = std::make_unique<TabMedia>(
       contents, base::BindRepeating(&ShellHandler::MediaChanged,
                                     base::Unretained(this), id));
+  if (Protected* const page = PageOf(contents)) {
+    Listen(id, page);
+  }
 }
 
 void ShellHandler::Drop(const std::string& id) {
@@ -673,6 +833,12 @@ void ShellHandler::Drop(const std::string& id) {
   if (finder && finds_.IsObservingSource(finder)) {
     finds_.RemoveObservation(finder);
   }
+  if (shown_ == id) {
+    shown_.clear();
+    host()->SetProtected(gfx::NativeView());
+  }
+  taken_back_.erase(id);
+  left_marks_.erase(id);
   tabs_.erase(id);
   contents->RemoveUserData(kTabKey);
   // Nothing plays in a tab that is gone, or asleep.
@@ -694,6 +860,12 @@ void ShellHandler::MediaChanged(const std::string& id) {
   auto playing = media_.find(id);
   base::DictValue update;
   update.Set("id", id);
+  // For a tab the other engine draws, what plays is what its page said.
+  if (DrawnFor* const drawn = DrawnOf(Find(id))) {
+    update.Set("media", drawn->media.Clone());
+    Emit("media:update", base::Value(std::move(update)));
+    return;
+  }
   update.Set("media", playing == media_.end() ? base::Value()
                                               : playing->second->Report());
   Emit("media:update", base::Value(std::move(update)));
@@ -940,9 +1112,16 @@ void ShellHandler::ZoomChanged(
   BrowserWindowInterface* window = browser();
   content::WebContents* active =
       window ? window->GetTabStripModel()->GetActiveWebContents() : nullptr;
+  // Pages of the other engine's follow Chromium's book of sizes as well.
+  for (const auto& [id, contents] : tabs_) {
+    if (DrawnOf(contents)) {
+      SizeProtected(contents);
+    }
+  }
   zoom::ZoomController* zoom =
-      active && Holds(active) ? zoom::ZoomController::FromWebContents(active)
-                              : nullptr;
+      active && Holds(active) && !DrawnOf(active)
+          ? zoom::ZoomController::FromWebContents(active)
+          : nullptr;
   if (zoom) {
     Emit("note", base::Value(base::NumberToString(zoom->GetZoomPercent()) + "%"));
   }
@@ -1206,11 +1385,67 @@ void ShellHandler::Report(content::WebContents* contents) {
   if (id.empty()) {
     return;
   }
+  // Where Chromium's own page for the tab stands says which engine draws it:
+  // the tab may have come to the mark, or left it, by going back or on.
+  content::NavigationController& behind = contents->GetController();
+  content::NavigationEntry* const stands = behind.GetLastCommittedEntry();
+  const GURL marked = stands ? MarkedBy(stands->GetURL()) : GURL();
+  if (marked.is_valid()) {
+    if (DrawnFor* const drawn = DrawnOf(contents)) {
+      drawn->marked = true;
+    } else {
+      // Unless it stands there because it was only just taken back.
+      const auto left = left_marks_.find(id);
+      if ((left == left_marks_.end() ||
+           left->second != stands->GetUniqueID()) &&
+          Protect(id, marked)) {
+        return;
+      }
+    }
+  } else {
+    left_marks_.erase(id);
+    DrawnFor* const drawn = DrawnOf(contents);
+    if (drawn && drawn->marked) {
+      Unprotect(id);
+      return;
+    }
+    // A tab that is found on a listed site, having come there before it was
+    // one of the shell's and so before anybody could stop it, goes over now.
+    if (!drawn && stands && HandsOver(contents, stands->GetURL()) &&
+        Protect(id, stands->GetURL())) {
+      return;
+    }
+  }
   base::DictValue report;
   report.Set("id", id);
   report.Set("target", TargetOf(contents));
+  if (Protected* const page = PageOf(contents)) {
+    const Protected::Seen seen = page->See();
+    Remember(browser()->GetProfile(), DrawnOf(contents), seen);
+    if (seen.url.SchemeIsHTTPOrHTTPS() &&
+        DrawnOf(contents)->sized_for != seen.url.GetHost()) {
+      SizeProtected(contents);
+    }
+    report.Set("url", seen.url.is_valid() ? seen.url.spec() : marked.spec());
+    report.Set("title", seen.title);
+    report.Set("favicon", DrawnOf(contents)->icon);
+    report.Set("loading", seen.loading);
+    report.Set("audible", seen.audible);
+    report.Set("muted", seen.muted);
+    // At either end of what that engine went through, the tab's history goes
+    // on in Chromium's.
+    report.Set("canGoBack", seen.can_go_back || behind.CanGoBack());
+    report.Set("canGoForward", seen.can_go_forward || behind.CanGoForward());
+    report.Set("protected", true);
+    Emit("tab:update", base::Value(std::move(report)));
+    return;
+  }
   report.Set("url", Outward(contents->GetVisibleURL()));
-  report.Set("title", base::UTF16ToUTF8(contents->GetTitle()));
+  // The empty page behind a tab that was only just taken back has no name
+  // worth showing: the tab keeps the one it had.
+  report.Set("title", marked.is_valid()
+                          ? std::string()
+                          : base::UTF16ToUTF8(contents->GetTitle()));
   std::string favicon;
   if (content::NavigationEntry* entry =
           contents->GetController().GetLastCommittedEntry()) {
@@ -1240,11 +1475,15 @@ void ShellHandler::Report(content::WebContents* contents) {
   report.Set("muted", contents->IsAudioMuted());
   report.Set("canGoBack", contents->GetController().CanGoBack());
   report.Set("canGoForward", contents->GetController().CanGoForward());
+  report.Set("protected", false);
   Emit("tab:update", base::Value(std::move(report)));
 }
 
 base::Value ShellHandler::HistoryOf(const std::string& id) {
   content::WebContents* contents = Find(id);
+  if (Protected* const page = PageOf(contents)) {
+    return page->History();
+  }
   if (!contents) {
     if (const base::DictValue* kept = stored_.FindDict(id)) {
       return base::Value(kept->Clone());
@@ -1274,7 +1513,8 @@ base::Value ShellHandler::HistoryOf(const std::string& id) {
 void ShellHandler::Load(const std::string& id,
                         const std::string* url,
                         int index,
-                        ui::PageTransition how) {
+                        ui::PageTransition how,
+                        bool may_hand_over) {
   if (Find(id)) {
     return;
   }
@@ -1294,7 +1534,12 @@ void ShellHandler::Load(const std::string& id,
   if (address.empty()) {
     address = "about:blank";
   }
-  const GURL target = Inward(address);
+  const GURL wanted = Inward(address);
+  // Chromium never sets out for a site the other engine draws: its own page
+  // for the tab goes straight to the mark.
+  const bool over =
+      may_hand_over && Listed(wanted) && !host()->GetCompanion();
+  const GURL target = over ? MarkFor(wanted) : wanted;
   NavigateParams params(browser(), target, how);
   params.disposition = ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
   // A tab of a space with its own logins is made in that space's storage,
@@ -1332,6 +1577,9 @@ void ShellHandler::Load(const std::string& id,
       params.navigated_or_inserted_contents->GetController().LoadURLWithParams(
           load);
     }
+    if (over) {
+      Protect(id, wanted, how);
+    }
   }
 }
 
@@ -1346,6 +1594,326 @@ void ShellHandler::Froze(int call,
     }
   }
   Reply(call, image.empty() ? base::Value() : base::Value(image));
+}
+
+void ShellHandler::GotPicture(int call, std::string picture) {
+  Reply(call, picture.empty() ? base::Value() : base::Value(picture));
+}
+
+const std::string* ShellHandler::Listed(const GURL& url) const {
+  if (!Protected::Possible() || !url.SchemeIsHTTPOrHTTPS()) {
+    return nullptr;
+  }
+  const std::string host(url.host());
+  for (const std::string& site : protected_sites_) {
+    if (host == site || base::EndsWith(host, "." + site)) {
+      return &site;
+    }
+  }
+  return nullptr;
+}
+
+const std::string* ShellHandler::HandsOver(content::WebContents* contents,
+                                           const GURL& url) {
+  const std::string id = IdOf(contents);
+  const std::string* const site = id.empty() ? nullptr : Listed(url);
+  // A peek, and either of two pages side by side, are shown by views that
+  // hold Chromium's pages only.
+  if (!site || contents == host()->GetGlance() || host()->GetCompanion()) {
+    return nullptr;
+  }
+  const auto taken = taken_back_.find(id);
+  return taken != taken_back_.end() && taken->second == *site ? nullptr : site;
+}
+
+bool ShellHandler::ProtectInstead(content::WebContents* contents,
+                                  const GURL& url,
+                                  ui::PageTransition how) {
+  const std::string id = IdOf(contents);
+  if (!HandsOver(contents, url)) {
+    return false;
+  }
+  // Not from within the navigation that asked: it is being told to stop.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&ShellHandler::ProtectUnlessDone,
+                                weak_.GetWeakPtr(), id, url, how));
+  return true;
+}
+
+void ShellHandler::ProtectUnlessDone(const std::string& id,
+                                     const GURL& url,
+                                     ui::PageTransition how) {
+  if (!PageOf(Find(id))) {
+    Protect(id, url, how);
+  }
+}
+
+void ShellHandler::Listen(const std::string& id, Protected* page) {
+  page->Tell(base::BindRepeating(&ShellHandler::ProtectedChanged,
+                                 weak_.GetWeakPtr(), id),
+             base::BindRepeating(&ShellHandler::ProtectedOpened,
+                                 weak_.GetWeakPtr(), id),
+             base::BindRepeating(&ShellHandler::ProtectedSaid,
+                                 weak_.GetWeakPtr(), id));
+  page->SetRadius(page_radius_);
+  page->SetLook(look_);
+}
+
+void ShellHandler::ProtectedSaid(const std::string& id, base::Value said) {
+  content::WebContents* const contents = Find(id);
+  DrawnFor* const drawn = DrawnOf(contents);
+  const base::DictValue* const words = said.GetIfDict();
+  if (!drawn || !words) {
+    return;
+  }
+  if (const base::Value* const media = words->Find("media")) {
+    drawn->media = media->Clone();
+    MediaChanged(id);
+  }
+  // The site's mark, as a small picture, or word that it has none.
+  if (const std::string* const icon = words->FindString("icon");
+      icon && *icon != drawn->icon && icon->size() < 200000 &&
+      (icon->empty() || base::StartsWith(*icon, "data:image/png;base64,"))) {
+    drawn->icon = *icon;
+    if (!icon->empty()) {
+      const std::string* const from = words->FindString("from");
+      KeepIcon(browser()->GetProfile(), drawn->page->See().url,
+               from ? *from : std::string(), *icon);
+    }
+    Report(contents);
+  }
+}
+
+// The engine does not say which of the places it shows. They are gone through
+// in order, round and round, so it is counted here.
+void ShellHandler::ProtectedFound(const std::string& id,
+                                  const std::string& sought,
+                                  bool forward,
+                                  int often) {
+  DrawnFor* const drawn = DrawnOf(Find(id));
+  if (!drawn) {
+    return;
+  }
+  if (!often) {
+    drawn->found_at = 0;
+  } else if (drawn->sought != sought || !drawn->found_at) {
+    drawn->found_at = 1;
+  } else {
+    drawn->found_at =
+        (drawn->found_at - 1 + (forward ? 1 : often - 1)) % often + 1;
+  }
+  drawn->sought = sought;
+  base::DictValue result;
+  result.Set("id", id);
+  result.Set("matches", often);
+  result.Set("active", drawn->found_at);
+  Emit("find:result", base::Value(std::move(result)));
+}
+
+// A page of the other engine's is drawn as large as its site is kept in
+// Chromium's own book of that, which outlasts the run.
+void ShellHandler::SizeProtected(content::WebContents* contents) {
+  DrawnFor* const drawn = DrawnOf(contents);
+  const GURL at = drawn ? drawn->page->See().url : GURL();
+  if (!at.SchemeIsHTTPOrHTTPS()) {
+    return;
+  }
+  drawn->sized_for = at.GetHost();
+  drawn->page->SetZoom(blink::ZoomLevelToZoomFactor(
+      content::HostZoomMap::GetDefaultForBrowserContext(
+          browser()->GetProfile())
+          ->GetZoomLevelForHostAndScheme(at.GetScheme(), at.GetHost())));
+}
+
+bool ShellHandler::ZoomFront(int way) {
+  BrowserWindowInterface* const window = browser();
+  content::WebContents* const front =
+      window ? window->GetTabStripModel()->GetActiveWebContents() : nullptr;
+  DrawnFor* const drawn = DrawnOf(front);
+  const GURL at = drawn ? drawn->page->See().url : GURL();
+  if (!at.SchemeIsHTTPOrHTTPS()) {
+    return false;
+  }
+  content::HostZoomMap* const sizes =
+      content::HostZoomMap::GetDefaultForBrowserContext(window->GetProfile());
+  const double now =
+      sizes->GetZoomLevelForHostAndScheme(at.GetScheme(), at.GetHost());
+  double next = 0;
+  if (way) {
+    // The steps Chromium takes, with the size it has now among them.
+    const std::vector<double> steps = zoom::PageZoom::PresetZoomLevels(now);
+    next = now;
+    for (size_t i = 0; i < steps.size(); ++i) {
+      if (blink::ZoomValuesEqual(steps[i], now)) {
+        const size_t to = way > 0 ? i + 1 : i - 1;
+        next = to < steps.size() ? steps[to] : now;
+        break;
+      }
+    }
+  }
+  sizes->SetZoomLevelForHost(at.GetHost(), next);
+  // Told here: the change is not always one, and then nobody else says it.
+  SizeProtected(front);
+  Emit("note",
+       base::Value(base::NumberToString(static_cast<int>(
+                       blink::ZoomLevelToZoomFactor(next) * 100 + 0.5)) +
+                   "%"));
+  return true;
+}
+
+// What the program in the page could not do from where it stands, it gave
+// back as a few words for the page's own side, where the site's player is.
+void ShellHandler::ProtectedActed(const std::string& id, base::Value said) {
+  Protected* const page = PageOf(Find(id));
+  if (page && said.is_string() && !said.GetString().empty()) {
+    page->RunWherePosted(said.GetString(), false, base::DoNothing());
+  }
+}
+
+bool ShellHandler::Protect(const std::string& id,
+                           const GURL& url,
+                           ui::PageTransition how) {
+  content::WebContents* const contents = Find(id);
+  if (!contents || !Protected::Possible() || !url.SchemeIsHTTPOrHTTPS() ||
+      contents == host()->GetGlance() || host()->GetCompanion()) {
+    return false;
+  }
+  DrawnFor* drawn = DrawnOf(contents);
+  if (!drawn) {
+    auto made = std::make_unique<DrawnFor>();
+    const auto space = partitions_.find(id);
+    made->page = Protected::Make(
+        browser()->GetProfile()->GetPath(),
+        space == partitions_.end() ? std::string() : space->second,
+        PageProgram());
+    drawn = made.get();
+    contents->SetUserData(kDrawnKey, std::move(made));
+    Listen(id, drawn->page.get());
+    // Whatever Chromium's page was playing is no longer this tab's.
+    MediaChanged(id);
+  }
+  drawn->how = how;
+  drawn->page->Load(url);
+  taken_back_.erase(id);
+  // Chromium's own page for the tab goes to the mark, unless it stands there.
+  content::NavigationController& behind = contents->GetController();
+  content::NavigationEntry* const stands =
+      behind.GetPendingEntry() ? behind.GetPendingEntry()
+                               : behind.GetLastCommittedEntry();
+  const bool typing = contents->GetRenderWidgetHostView() &&
+                      contents->GetRenderWidgetHostView()->HasFocus();
+  if (!stands || !MarkedBy(stands->GetURL()).is_valid()) {
+    behind.LoadURL(MarkFor(url), content::Referrer(),
+                   ui::PAGE_TRANSITION_AUTO_TOPLEVEL, std::string());
+  }
+  ShowFront();
+  // The keyboard goes with the page, if the page had it.
+  if (shown_ == id && typing) {
+    drawn->page->Focus();
+  }
+  Report(contents);
+  return true;
+}
+
+void ShellHandler::Unprotect(const std::string& id) {
+  content::WebContents* const contents = Find(id);
+  if (!DrawnOf(contents)) {
+    return;
+  }
+  const bool front = shown_ == id;
+  if (front) {
+    shown_.clear();
+    host()->SetProtected(gfx::NativeView());
+  }
+  // Chromium's page may still stand at the mark, when the tab is taken back
+  // by the person's word and not by its going elsewhere. That is not to be
+  // read as coming to it.
+  if (content::NavigationEntry* const stands =
+          contents->GetController().GetLastCommittedEntry();
+      stands && MarkedBy(stands->GetURL()).is_valid()) {
+    left_marks_[id] = stands->GetUniqueID();
+  }
+  contents->RemoveUserData(kDrawnKey);
+  if (front) {
+    contents->Focus();
+  }
+  MediaChanged(id);
+  Report(contents);
+}
+
+void ShellHandler::GiveBack(const std::string& id) {
+  content::WebContents* const contents = Find(id);
+  Protected* const page = PageOf(contents);
+  if (!page) {
+    return;
+  }
+  const GURL at = page->See().url;
+  Unprotect(id);
+  if (at.is_valid()) {
+    contents->GetController().LoadURL(at, content::Referrer(),
+                                      ui::PAGE_TRANSITION_LINK, std::string());
+  }
+}
+
+void ShellHandler::Reconsider() {
+  std::vector<std::string> open;
+  for (const auto& [id, contents] : tabs_) {
+    open.push_back(id);
+  }
+  for (const std::string& id : open) {
+    content::WebContents* const contents = Find(id);
+    if (!contents) {
+      continue;
+    }
+    if (DrawnFor* const drawn = DrawnOf(contents)) {
+      const GURL at = drawn->page->See().url;
+      if (!drawn->by_hand && at.is_valid() && !Listed(at)) {
+        GiveBack(id);
+      }
+    } else if (HandsOver(contents, contents->GetLastCommittedURL())) {
+      Protect(id, contents->GetLastCommittedURL());
+    }
+  }
+}
+
+void ShellHandler::ReconsiderSoon() {
+  // Soon and not now: what stops being a peek is often closed in the same
+  // breath, and is not worth a page of the other engine's first.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(&ShellHandler::Reconsider, weak_.GetWeakPtr()),
+      base::Milliseconds(300));
+}
+
+void ShellHandler::ProtectedChanged(const std::string& id) {
+  if (content::WebContents* const contents = Find(id)) {
+    Report(contents);
+  }
+}
+
+// The page asked for a window of its own: it gets a tab, of which the shell
+// hears as of any tab a page opens.
+void ShellHandler::ProtectedOpened(const std::string& id, const GURL& url) {
+  BrowserWindowInterface* const window = browser();
+  if (!window || !url.SchemeIsHTTPOrHTTPS()) {
+    return;
+  }
+  NavigateParams params(window, url, ui::PAGE_TRANSITION_LINK);
+  params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
+  Navigate(&params);
+}
+
+void ShellHandler::ShowFront() {
+  ShellHost* const window = host();
+  BrowserWindowInterface* const where = browser();
+  if (!window || !where) {
+    return;
+  }
+  content::WebContents* const front =
+      where->GetTabStripModel()->GetActiveWebContents();
+  Protected* const page = PageOf(front);
+  shown_ = page ? IdOf(front) : std::string();
+  window->SetProtected(shown_.empty() ? gfx::NativeView() : page->View());
 }
 
 base::Value ShellHandler::Handle(const std::string& channel,
@@ -1365,6 +1933,10 @@ base::Value ShellHandler::Handle(const std::string& channel,
     // "reload": the shell's page can be loaded anew, and has its tabs again.
     base::ListValue can;
     can.Append("reload");
+    // "protected": a tab's page can be drawn by the computer's own engine.
+    if (Protected::Possible()) {
+      can.Append("protected");
+    }
     return base::Value(std::move(can));
   }
 
@@ -1388,6 +1960,7 @@ base::Value ShellHandler::Handle(const std::string& channel,
       // How it had them laid out went with it.
       host()->SetCompanion(nullptr, gfx::Rect());
       host()->SetGlance(nullptr, gfx::Rect());
+      ShowFront();
     }
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
@@ -1517,8 +2090,20 @@ base::Value ShellHandler::Handle(const std::string& channel,
     // A page a link led to was not asked for by name, and does not count
     // towards the sites gone to most.
     const bool link = dict && dict->FindBool("link").value_or(false);
+    // Which engine draws it is the list's to say, unless the shell says: yes
+    // for a tab the person gave to the computer's own engine, whatever its
+    // site, and no for one that is to float as a peek.
+    const std::optional<bool> said =
+        dict ? dict->FindBool("protected") : std::nullopt;
     Load(text("id"), url, -1,
-         link ? ui::PAGE_TRANSITION_LINK : ui::PAGE_TRANSITION_TYPED);
+         link ? ui::PAGE_TRANSITION_LINK : ui::PAGE_TRANSITION_TYPED,
+         said.value_or(true));
+    if (said.value_or(false)) {
+      content::WebContents* const made = Find(text("id"));
+      if (made && Protect(text("id"), made->GetVisibleURL())) {
+        DrawnOf(made)->by_hand = true;
+      }
+    }
     return base::Value();
   }
 
@@ -1536,9 +2121,14 @@ base::Value ShellHandler::Handle(const std::string& channel,
       strip->ActivateTabAt(index);
       creating_ = false;
     }
+    ShowFront();
     if (contents) {
       Report(contents);
-      contents->Focus();
+      if (Protected* const page = PageOf(contents)) {
+        page->Focus();
+      } else {
+        contents->Focus();
+      }
     }
     return base::Value();
   }
@@ -1602,6 +2192,17 @@ base::Value ShellHandler::Handle(const std::string& channel,
       return base::Value();
     }
     if (content::WebContents* contents = Find(id)) {
+      if (Protected* const page = PageOf(contents)) {
+        // On to another site that engine draws, the tab stays with it. Any
+        // other is Chromium's again.
+        if (Listed(target)) {
+          DrawnOf(contents)->how = how;
+          page->Load(target);
+          page->Focus();
+          return base::Value();
+        }
+        Unprotect(id);
+      }
       content::NavigationController::LoadURLParams load(target);
       load.transition_type = how;
       contents->GetController().LoadURLWithParams(load);
@@ -1620,6 +2221,23 @@ base::Value ShellHandler::Handle(const std::string& channel,
       return base::Value();
     }
     content::NavigationController& controller = contents->GetController();
+    if (Protected* const page = PageOf(contents)) {
+      const Protected::Seen seen = page->See();
+      // At either end of what that engine went through, the tab's history
+      // goes on in Chromium's.
+      if (command == "back" && !seen.can_go_back) {
+        if (controller.CanGoBack()) {
+          controller.GoBack();
+        }
+      } else if (command == "forward" && !seen.can_go_forward) {
+        if (controller.CanGoForward()) {
+          controller.GoForward();
+        }
+      } else {
+        page->Command(command);
+      }
+      return base::Value();
+    }
     if (command == "back" && controller.CanGoBack()) {
       controller.GoBack();
     } else if (command == "forward" && controller.CanGoForward()) {
@@ -1655,6 +2273,19 @@ base::Value ShellHandler::Handle(const std::string& channel,
   }
 
   if (channel == "media:act" && dict) {
+    if (Protected* const page = PageOf(Find(text("id")))) {
+      // Aer's program in the page does it, where something plays.
+      const std::optional<double> seconds = dict->FindDouble("seconds");
+      page->RunWherePosted(
+          "return globalThis.aerAct ? aerAct(" +
+              base::WriteJson(base::Value(text("action"))).value_or("\"\"") +
+              ", " + (seconds ? base::NumberToString(*seconds) : "undefined") +
+              ") : null",
+          true,
+          base::BindOnce(&ShellHandler::ProtectedActed, weak_.GetWeakPtr(),
+                         text("id")));
+      return base::Value();
+    }
     auto playing = media_.find(text("id"));
     if (playing != media_.end()) {
       playing->second->Act(text("action"), dict->FindDouble("seconds"));
@@ -1670,6 +2301,10 @@ base::Value ShellHandler::Handle(const std::string& channel,
     const std::string id = text("id");
     const int index = dict ? dict->FindInt("index").value_or(-1) : -1;
     if (content::WebContents* contents = Find(id)) {
+      if (Protected* const page = PageOf(contents)) {
+        page->GoToIndex(index);
+        return base::Value();
+      }
       if (index >= 0 && index < contents->GetController().GetEntryCount()) {
         contents->GetController().GoToIndex(index);
       }
@@ -1713,6 +2348,21 @@ base::Value ShellHandler::Handle(const std::string& channel,
   if (channel == "settings:set" && dict) {
     peeks_ = dict->FindBool("glance").value_or(true);
     blocking_ = dict->FindBool("block").value_or(true);
+    // The sites whose pages the computer's own engine draws. A shell from
+    // before there was such a thing names none.
+    std::vector<std::string> named;
+    if (const base::ListValue* sites = dict->FindList("protected")) {
+      for (const base::Value& site : *sites) {
+        if (site.is_string() && !site.GetString().empty()) {
+          named.push_back(base::ToLowerASCII(site.GetString()));
+        }
+      }
+    }
+    if (named != protected_sites_) {
+      protected_sites_ = std::move(named);
+      // The tabs that are open follow the list at once, either way.
+      Reconsider();
+    }
     ApplyBlocking();
     if (const std::string* side = dict->FindString("side")) {
       host()->SetSidebarRight(*side == "right");
@@ -1734,6 +2384,8 @@ base::Value ShellHandler::Handle(const std::string& channel,
     const base::DictValue* box = dict ? dict->FindDict("bounds") : nullptr;
     if (!peek || !box || peek == strip->GetActiveWebContents()) {
       host()->SetGlance(nullptr, gfx::Rect());
+      // What was a peek may be a tab now, and go over if its site says so.
+      ReconsiderSoon();
       return base::Value();
     }
     host()->SetGlance(
@@ -1742,6 +2394,8 @@ base::Value ShellHandler::Handle(const std::string& channel,
                   static_cast<int>(box->FindDouble("y").value_or(0) + 0.5),
                   static_cast<int>(box->FindDouble("width").value_or(0) + 0.5),
                   static_cast<int>(box->FindDouble("height").value_or(0) + 0.5)));
+    // The view a peek floats in holds a page of Chromium's and no other.
+    GiveBack(text("id"));
     return base::Value();
   }
 
@@ -1750,7 +2404,11 @@ base::Value ShellHandler::Handle(const std::string& channel,
     const base::DictValue* box = dict ? dict->FindDict("bounds") : nullptr;
     // The active tab already has its place; it cannot also be the second.
     if (!beside || !box || beside == strip->GetActiveWebContents()) {
+      const bool were_two = host()->GetCompanion() != nullptr;
       host()->SetCompanion(nullptr, gfx::Rect());
+      if (were_two) {
+        ReconsiderSoon();
+      }
       return base::Value();
     }
     host()->SetCompanion(
@@ -1759,6 +2417,10 @@ base::Value ShellHandler::Handle(const std::string& channel,
                   static_cast<int>(box->FindDouble("y").value_or(0) + 0.5),
                   static_cast<int>(box->FindDouble("width").value_or(0) + 0.5),
                   static_cast<int>(box->FindDouble("height").value_or(0) + 0.5)));
+    // Two pages side by side are both Chromium's: either may come to stand
+    // in the view that holds the second, which holds no other engine's.
+    GiveBack(text("id"));
+    GiveBack(IdOf(strip->GetActiveWebContents()));
     return base::Value();
   }
 
@@ -1771,6 +2433,12 @@ base::Value ShellHandler::Handle(const std::string& channel,
         contents ? contents->GetRenderWidgetHostView() : nullptr;
     if (front) {
       web_ui()->GetWebContents()->Focus();
+      if (Protected* const page = PageOf(contents)) {
+        *later = true;
+        page->Picture(base::BindOnce(&ShellHandler::GotPicture,
+                                     weak_.GetWeakPtr(), call));
+        return base::Value();
+      }
     }
     if (!view) {
       return base::Value();
@@ -1786,6 +2454,10 @@ base::Value ShellHandler::Handle(const std::string& channel,
     // Whether it is the shell's now, or that of the page in front.
     content::WebContents* const page = strip->GetActiveWebContents();
     const bool shells = payload.GetIfBool().value_or(true) || !page;
+    if (Protected* const drawn = shells ? nullptr : PageOf(page)) {
+      drawn->Focus();
+      return base::Value();
+    }
     (shells ? web_ui()->GetWebContents() : page)->Focus();
     return base::Value();
   }
@@ -1801,8 +2473,69 @@ base::Value ShellHandler::Handle(const std::string& channel,
     content::WebContents* const contents = strip->GetActiveWebContents();
     if (contents && !IdOf(contents).empty()) {
       host()->SetPageHidden(false);
-      contents->Focus();
+      if (Protected* const page = PageOf(contents)) {
+        page->Focus();
+      } else {
+        contents->Focus();
+      }
     }
+    return base::Value();
+  }
+
+  // The person's own word on which engine draws a tab: the computer's, for a
+  // site that is not on the list, or Chromium's after all for one that is.
+  if (channel == "tab:protect" && dict) {
+    const std::string id = text("id");
+    content::WebContents* const contents = Find(id);
+    if (!contents) {
+      return base::Value(false);
+    }
+    if (dict->FindBool("on").value_or(true)) {
+      // Where it stands, or is on its way to; or where the shell says.
+      GURL at = contents->GetVisibleURL();
+      if (const GURL marked = MarkedBy(at); marked.is_valid()) {
+        at = marked;
+      }
+      const std::string asked = text("url");
+      const bool done = Protect(id, asked.empty() ? at : GURL(asked));
+      if (DrawnFor* const drawn = done ? DrawnOf(contents) : nullptr) {
+        drawn->by_hand = true;
+      }
+      return base::Value(done);
+    }
+    if (Protected* const page = PageOf(contents)) {
+      // While it stays on that site, the tab stays Chromium's.
+      if (const std::string* const site = Listed(page->See().url)) {
+        taken_back_[id] = *site;
+      }
+      GiveBack(id);
+    }
+    return base::Value(true);
+  }
+
+  // The program that goes into every page that engine draws.
+  if (channel == "protected:program" && payload.is_string()) {
+    if (PageProgram() != payload.GetString()) {
+      PageProgram() = payload.GetString();
+      for (const auto& [id, contents] : tabs_) {
+        if (Protected* const page = PageOf(contents)) {
+          page->Install(PageProgram());
+        }
+      }
+    }
+    return base::Value();
+  }
+
+  // A small program run in a page that engine draws, for the cards and the
+  // sites' own frontends, which reach Chromium's pages another way.
+  if (channel == "protected:run" && dict) {
+    Protected* const page = PageOf(Find(text("id")));
+    if (!page) {
+      return base::Value();
+    }
+    *later = true;
+    page->Run(text("script"), dict->FindBool("apart").value_or(false),
+              base::BindOnce(&ShellHandler::Reply, weak_.GetWeakPtr(), call));
     return base::Value();
   }
 
@@ -1832,6 +2565,13 @@ base::Value ShellHandler::Handle(const std::string& channel,
 
   if (channel == "theme:set" && payload.is_string()) {
     const std::string& theme = payload.GetString();
+    // The other engine's pages are told light or dark as Chromium's are.
+    look_ = theme == "black" ? "dark" : theme;
+    for (const auto& [id, contents] : tabs_) {
+      if (Protected* const page = PageOf(contents)) {
+        page->SetLook(look_);
+      }
+    }
     ThemeServiceFactory::GetForProfile(window->GetProfile())
         ->SetBrowserColorScheme(
             theme == "light"
@@ -1844,6 +2584,20 @@ base::Value ShellHandler::Handle(const std::string& channel,
 
   if (channel == "find") {
     content::WebContents* contents = Find(text("id"));
+    if (DrawnFor* const drawn = DrawnOf(contents)) {
+      const std::string query = text("text");
+      if (query.empty()) {
+        drawn->sought.clear();
+        drawn->page->StopFinding(true);
+      } else {
+        const bool forward = dict->FindBool("forward").value_or(true);
+        drawn->page->Find(query, forward,
+                          base::BindOnce(&ShellHandler::ProtectedFound,
+                                         weak_.GetWeakPtr(), text("id"), query,
+                                         forward));
+      }
+      return base::Value();
+    }
     auto* finder = contents
                        ? find_in_page::FindTabHelper::FromWebContents(contents)
                        : nullptr;
@@ -1862,6 +2616,12 @@ base::Value ShellHandler::Handle(const std::string& channel,
   }
 
   if (channel == "find:stop" && payload.is_string()) {
+    if (DrawnFor* const drawn = DrawnOf(Find(payload.GetString()))) {
+      drawn->sought.clear();
+      drawn->page->StopFinding(false);
+      drawn->page->Focus();
+      return base::Value();
+    }
     if (content::WebContents* contents = Find(payload.GetString())) {
       if (auto* finder =
               find_in_page::FindTabHelper::FromWebContents(contents)) {
@@ -2052,7 +2812,13 @@ base::Value ShellHandler::Handle(const std::string& channel,
     // How the shell frames the page. It is told how round the window itself
     // is, so that the margin it leaves can be as wide there as at the sides.
     const base::DictValue& frame = payload.GetDict();
-    host()->SetPageRadius(frame.FindInt("radius").value_or(12));
+    page_radius_ = frame.FindInt("radius").value_or(12);
+    host()->SetPageRadius(page_radius_);
+    for (const auto& [id, contents] : tabs_) {
+      if (Protected* const page = PageOf(contents)) {
+        page->SetRadius(page_radius_);
+      }
+    }
     host()->ShowWindowButtons(frame.FindBool("buttons").value_or(true));
     base::DictValue said;
     said.Set("corner", host()->GetWindowCorner());
@@ -2113,6 +2879,15 @@ void ShellHandler::OnTabStripModelChanged(
       made.Set("url", Outward(added.contents->GetVisibleURL()));
       made.Set("active", model->GetActiveWebContents() == added.contents);
       Emit("tab:adopted", base::Value(std::move(made)));
+      // It set out before it was one of the shell's tabs, so nobody stopped
+      // it on its way to a site the other engine draws.
+      const GURL to = added.contents->GetVisibleURL();
+      if (HandsOver(added.contents, to)) {
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE,
+            base::BindOnce(&ShellHandler::ProtectUnlessDone,
+                           weak_.GetWeakPtr(), id, to, ui::PAGE_TRANSITION_LINK));
+      }
     }
   } else if (change.type() == TabStripModelChange::kRemoved) {
     for (const auto& gone : change.GetRemove()->contents) {
@@ -2149,6 +2924,7 @@ void ShellHandler::OnTabStripModelChanged(
   if (selection.active_tab_changed()) {
     // What an extension's button shows can differ from tab to tab.
     ActionsChanged();
+    ShowFront();
   }
 }
 

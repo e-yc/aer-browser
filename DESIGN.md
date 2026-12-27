@@ -94,6 +94,8 @@ shoulder, from one direction for everything.
   row has no room for.
 - A tab's own page speaks through a panel under its row and a word at the
   row's end.
+- What kind of tab it is, where that changes what the person can expect of
+  it, is a small mark before its address and nothing more: a protected tab.
 - The page a new tab opens on is for setting off: the time, a greeting, the
   field, what was left unfinished, the sites gone to most.
 - Settings take the page's place and are gathered by what they are about, each

@@ -136,7 +136,7 @@ bool ShellView::IsPositionInWindowCaption(const gfx::Point& point) const {
       WholePage() != Whole::kNone) {
     return false;
   }
-  return place_.hidden || !place_.bounds.Contains(point);
+  return page_hidden_ || !place_.bounds.Contains(point);
 }
 
 BrowserWindowInterface* ShellView::GetAerBrowser() {
@@ -148,6 +148,7 @@ void ShellView::SetPageBounds(const gfx::Rect& bounds) {
     return;
   }
   place_.bounds = bounds;
+  PlaceProtected();
   browser_view_->InvalidateLayout();
 }
 
@@ -156,11 +157,44 @@ gfx::Rect ShellView::GetPageBounds() {
 }
 
 void ShellView::SetPageHidden(bool hidden) {
-  if (place_.hidden == hidden) {
+  if (page_hidden_ == hidden) {
     return;
   }
-  place_.hidden = hidden;
+  page_hidden_ = hidden;
+  place_.hidden = hidden || (protected_ && protected_->native_view());
+  PlaceProtected();
   browser_view_->InvalidateLayout();
+}
+
+void ShellView::SetProtected(gfx::NativeView view) {
+  if (!protected_) {
+    if (!view) {
+      return;
+    }
+    auto holder = std::make_unique<views::NativeViewHost>();
+    holder->SetVisible(false);
+    protected_ = AddChildView(std::move(holder));
+  }
+  if (protected_->native_view() != view) {
+    if (protected_->native_view()) {
+      protected_->Detach();
+    }
+    if (view) {
+      protected_->Attach(view);
+    }
+  }
+  place_.hidden = page_hidden_ || view;
+  PlaceProtected();
+  browser_view_->InvalidateLayout();
+}
+
+void ShellView::PlaceProtected() {
+  if (!protected_) {
+    return;
+  }
+  protected_->SetBoundsRect(place_.bounds);
+  protected_->SetVisible(protected_->native_view() && !page_hidden_ &&
+                         !place_.bounds.IsEmpty());
 }
 
 void ShellView::SetPageRadius(int radius) {
@@ -335,7 +369,7 @@ void ShellView::SetSidebarRight(bool right) {
 // side calls a tucked-away sidebar out, and going back to the page puts a
 // peeking one away.
 void ShellView::PointerMoved() {
-  if (place_.hidden || sidebar_ == "shown" || place_.bounds.IsEmpty() ||
+  if (page_hidden_ || sidebar_ == "shown" || place_.bounds.IsEmpty() ||
       WholePage() != Whole::kNone) {
     return;
   }
