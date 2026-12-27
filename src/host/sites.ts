@@ -7,6 +7,7 @@
 // the person has used that site in Aer, and only for what the site would show
 // them itself.
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Script } from "node:vm";
@@ -16,7 +17,8 @@ import type { Post } from "../sites/mail";
 import { accountOf, bare, cut, day, gist } from "../sites/kit";
 import { eventsOf } from "./calendar";
 
-type Page = { target: string; session: string; url: string; title: string };
+/** `drawn` is the shell's name for the tab, when its page is drawn by the computer's own web engine and not by Chromium. */
+type Page = { target: string; session: string; url: string; title: string; drawn?: string };
 /** Since when a page has said by itself what it says, whether what it says now is that, and when it came to its address. */
 type Weight = { since: number; own: boolean; came: number };
 type Said = { turn: number; report: Report | null; trouble?: string } & Weight;
@@ -59,6 +61,8 @@ type Around = {
   data: string;
   /** The program for the pages, built from src/sites. */
   program: string;
+  /** Runs something in a page the computer's own web engine draws, by the tab's name: only the shell can reach in there. */
+  inDrawn: (tab: string, expression: string) => Promise<unknown>;
 };
 
 const WORLD = "aer";
@@ -150,7 +154,16 @@ export function flawIn(site: string, code: string): string {
   }
 }
 
-export function siteLayer({ cdp, listeners, pages, front, beside, attend, tell, surroundings, data, program }: Around) {
+export function siteLayer({ cdp, listeners, pages: chromiums, front, beside, attend, tell, surroundings, data, program, inDrawn }: Around) {
+  // A protected tab is a tab of Chromium's with an empty page, in whose place the computer's own engine shows the
+  // site. Here it is a page like any other, under the same name, that stands at the site's address and is read
+  // through the shell. Everything below takes it for the tab's page while it lasts.
+  const drawn = new Map<string, Page>();
+  const pages = {
+    get: (target: string) => drawn.get(target) ?? chromiums.get(target),
+    has: (target: string) => chromiums.has(target),
+    values: () => [...chromiums.values()].map(page => drawn.get(page.target) ?? page),
+  };
   let settings: Settings = {};
   const reports = new Map<string, Report>(); // by target
   const turns = new Map<string, number>(); // the document each page is at, counted
@@ -172,11 +185,34 @@ export function siteLayer({ cdp, listeners, pages, front, beside, attend, tell, 
     }
     return found;
   };
-  const whole = () => program + "\n;" + made().map(({ site, code }) => `try { globalThis.aerCards && ((card) => card && aerCards.add(${JSON.stringify(site)}, card))(${asSite(site, code)}); } catch (error) { console.debug("Aer card:", String(error)); }`).join("\n");
+  // A page that asks the browser for protected playback does so on its own side, where Aer's program is not.
+  // These lines stand there and knock when an ask is granted or refused, under a word made for this run, which
+  // Aer's program is told and no page knows. The key anyone may make is no protection, and is not counted.
+  const word = "aer" + randomBytes(8).toString("hex");
+  const KNOCKS = `(() => {
+  const real = Navigator.prototype.requestMediaKeySystemAccess;
+  if (!real) return;
+  const knock = how => document.dispatchEvent(new Event(${JSON.stringify(word)} + how));
+  Navigator.prototype.requestMediaKeySystemAccess = new Proxy(real, {
+    apply(target, self, args) {
+      const asked = Reflect.apply(target, self, args);
+      if (!/clearkey/i.test(String(args[0]))) asked.then(() => knock("g"), () => knock("r"));
+      return asked;
+    },
+  });
+})()`;
+  // Only where a tab can be handed to the computer's own engine is there anything to offer. Elsewhere no page is
+  // touched for it.
+  let knocking = false;
+  const knock = (page: Page) => void cdp("Page.addScriptToEvaluateOnNewDocument", { source: KNOCKS, runImmediately: true }, page.session).catch(() => {});
+  // The pages of the computer's own engine get the same program, handed to the browser by the shell.
+  const programForDrawn = () => tell("site:program", whole());
+  const whole = () => `globalThis.aerWord = ${JSON.stringify(word)};\n` + program + "\n;" + made().map(({ site, code }) => `try { globalThis.aerCards && ((card) => card && aerCards.add(${JSON.stringify(site)}, card))(${asSite(site, code)}); } catch (error) { console.debug("Aer card:", String(error)); }`).join("\n");
 
   // ---- one page after another
 
   const inWorld = async (page: Page, expression: string, more: object = {}) => {
+    if (page.drawn) return inDrawn(page.drawn, expression);
     const frameId = frames.get(page.target);
     if (!frameId) throw new Error("the page is not ready");
     const { executionContextId } = await cdp("Page.createIsolatedWorld", { frameId, worldName: WORLD }, page.session);
@@ -193,6 +229,7 @@ export function siteLayer({ cdp, listeners, pages, front, beside, attend, tell, 
         cdp("Page.addScriptToEvaluateOnNewDocument", { source: whole(), worldName: WORLD, runImmediately: true }, page.session),
         cdp("Page.getFrameTree", {}, page.session),
       ]);
+      if (knocking) knock(page);
       scripts.set(page.session, identifier);
       // It has gone on meanwhile and said so, and is being followed from there.
       if (frames.has(page.target)) return;
@@ -213,6 +250,12 @@ export function siteLayer({ cdp, listeners, pages, front, beside, attend, tell, 
     const still = () => turns.get(page.target) === mine && pages.get(page.target) === page;
     // What the last page said holds until this one has spoken, but not for long.
     const late = setTimeout(() => still() && put(page, null), 2500);
+    // Should it be refused protected playback it asked for, the shell is told, and may offer the other engine.
+    if (knocking && !page.drawn && /^https?:/.test(page.url))
+      void inWorld(page, "globalThis.aerRefused?.()").then(
+        refused => refused === true && still() && tell("site:refused", { target: page.target, url: page.url }),
+        () => {},
+      );
     try {
       for (let turn = 0, missed = 0; still(); ) {
         const said = (await inWorld(page, `globalThis.aerCards?.next(${turn})`)) as Said | undefined;
@@ -238,16 +281,18 @@ export function siteLayer({ cdp, listeners, pages, front, beside, attend, tell, 
 
   listeners.add((method, params, session) => {
     if (method === "Page.frameNavigated" && !params.frame.parentId) {
-      const page = [...pages.values()].find(p => p.session === session);
+      const page = [...chromiums.values()].find(p => p.session === session);
       if (!page) return;
+      // Of a protected tab this is Chromium's empty page moving: the page that is read is not that one.
+      if (drawn.has(page.target)) return void frames.set(page.target, params.frame.id);
       frames.set(page.target, params.frame.id);
       page.url = params.frame.url;
       seen(page.url);
       void follow(page);
     }
     if (method === "Page.navigatedWithinDocument") {
-      const page = [...pages.values()].find(p => p.session === session);
-      if (page && frames.get(page.target) === params.frameId) seen(params.url);
+      const page = [...chromiums.values()].find(p => p.session === session);
+      if (page && !drawn.has(page.target) && frames.get(page.target) === params.frameId) seen(params.url);
     }
     if (method === "Page.screencastFrame" && watched && session === watched.session) {
       tell("card:picture", { target: watched.target, image: "data:image/jpeg;base64," + params.data });
@@ -335,7 +380,8 @@ export function siteLayer({ cdp, listeners, pages, front, beside, attend, tell, 
       watched = null;
     }
     const page = target && target !== front() ? pages.get(target) : undefined;
-    if (!page || watched) return;
+    // Chromium can film its own pages only.
+    if (!page || page.drawn || watched) return;
     watched = page;
     void attend(page, "card", true)
       .then(() => watched === page && cdp("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: 520, maxHeight: 320 }, page.session))
@@ -694,6 +740,8 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
   const renew = (put: (page: Page) => unknown) =>
     Promise.all(
       [...pages.values()].map(async page => {
+        // To a page of the other engine the shell gives the program, and it is run there at once.
+        if (page.drawn) return void (await put(page));
         const old = scripts.get(page.session);
         if (!old) return;
         await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: old }, page.session).catch(() => {});
@@ -702,7 +750,7 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
         await put(page);
       }),
     );
-  const renewCard = (site: string) => renew(page => under(hostOf(page.url), site) && putCard(page, site));
+  const renewCard = (site: string) => (programForDrawn(), renew(page => under(hostOf(page.url), site) && putCard(page, site)));
   // A card on trial works in the one page it is tried on, until the person has
   // answered, or no more is heard of it for a while.
   const trials = new Map<string, { site: string; timer: NodeJS.Timeout }>(); // by target
@@ -717,7 +765,37 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
 
   return {
     begin,
+    /** The browser can hand a tab to the computer's own engine: from now on a page that is refused protected playback is noticed. */
+    noticing() {
+      if (knocking) return;
+      knocking = true;
+      for (const page of chromiums.values()) {
+        if (/^(chrome|devtools)/.test(page.url)) continue;
+        knock(page);
+        if (frames.has(page.target)) void follow(page);
+      }
+    },
+    /** A tab's page is drawn by the computer's own engine now, at this address; or, with no address, by Chromium again. Told again when the page there has come. */
+    drawnAt(target: string, tab: string, url: string | null) {
+      const behind = chromiums.get(target);
+      const was = drawn.get(target);
+      if (!behind || (!url && !was)) return;
+      if (!url) {
+        drawn.delete(target);
+        turns.set(target, (turns.get(target) ?? 0) + 1);
+        if (reports.delete(target)) tell("site:update", { target, report: null });
+        // Chromium's own page is the tab's again, and is read from where it stands.
+        if (frames.has(target)) void follow(behind);
+        return;
+      }
+      const page: Page = was ?? { ...behind, drawn: tab };
+      Object.assign(page, { url, drawn: tab });
+      drawn.set(target, page);
+      seen(url);
+      void follow(page);
+    },
     gone(target: string) {
+      drawn.delete(target);
       turns.delete(target);
       frames.delete(target);
       weight.delete(target);
@@ -730,6 +808,7 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
     },
     /** Everything known, for a shell that has just come up. */
     all() {
+      programForDrawn();
       for (const [target, report] of reports) say(target, report);
       for (const name of Object.keys(lists) as Name[]) if (lists[name]) tell("list:" + name, lists[name]);
       tell("list:watching", watchedList());
@@ -835,9 +914,13 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
       await renew(async page => {
         // A card on trial is seen to its end first.
         if (trials.has(page.target) || !/^https?:/.test(page.url)) return;
+        // In a page of the other engine the old one is ended here. The new one comes with the program the shell hands on.
+        if (page.drawn) return void (await inWorld(page, "(globalThis.aerCards?.end?.(), delete globalThis.aerCards, 0)").catch(() => {}));
         await inWorld(page, `globalThis.aerCards?.end?.(); delete globalThis.aerCards; ${whole()}\n;0`).catch(() => {});
         void follow(page);
       });
+      programForDrawn();
+      for (const page of drawn.values()) void follow(page);
     },
   };
 }

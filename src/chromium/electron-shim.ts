@@ -38,6 +38,19 @@ const tellHost = (channel: string, payload: unknown) => {
 };
 // What sites said of tabs the browser has not yet named to the shell.
 const unnamed = new Map<string, any>();
+// The tabs the computer's own web engine draws, and how each stands: where it is, and whether its page has
+// come. The host cannot reach such a page as it reaches Chromium's. It reads it through the shell, and is told
+// here which tabs those are.
+const drawn = new Map<string, string>();
+const tellDrawn = (id: string, url: string | null) => {
+  const target = targetOf.get(id);
+  if (target) tellHost("host:drawn", { target, id, url });
+};
+// The program for those pages has two parts: what the shell carries, which says what plays, and the sites'
+// own readers, which the host has. The browser is given both as one, whenever either is new.
+let carried: string | null = null;
+let fromHost = "";
+const giveProgram = () => carried !== null && chrome.send("aer", [0, "protected:program", JSON.stringify(carried + "\n;" + fromHost)]);
 
 // What happens before the shell has its tabs waits until it does, in its order. A
 // tab a page opened then would be lost, and a shortcut would find nothing to act on.
@@ -62,8 +75,10 @@ function catchUp() {
   },
   /** The host is there, and is told what it missed. */
   hosted() {
+    unheard.delete("host:drawn");
     for (const [channel, payload] of unheard) tellHost(channel, payload);
     unheard.clear();
+    for (const [id, stands] of drawn) tellDrawn(id, stands.split("\n")[0]);
   },
   // For the host, when a newer build is to take this one's place: whether the
   // browser is up to it, and what the shell has that is kept nowhere else.
@@ -85,6 +100,25 @@ function catchUp() {
       const said = unnamed.get(payload.target);
       if (said) queueMicrotask(() => deliver("site:update", { id: tabOf.get(said.target), report: said.report }));
       unnamed.delete(payload.target);
+    }
+    if (channel === "tab:update" && payload) {
+      // Told again when its page has come, and not only when it goes elsewhere: until then there is nothing to read.
+      const stands = payload.url + "\n" + (payload.loading ? "coming" : "there");
+      if (payload.protected && payload.url && drawn.get(payload.id) !== stands) {
+        drawn.set(payload.id, stands);
+        tellDrawn(payload.id, payload.url);
+      } else if (payload.protected === false && drawn.delete(payload.id)) tellDrawn(payload.id, null);
+    }
+    if (channel === "tab:remove") drawn.delete(payload);
+    if (channel === "site:program") {
+      fromHost = String(payload ?? "");
+      return void giveProgram();
+    }
+    if (channel === "site:refused") {
+      // Told by the host, by target; the shell knows the tab by its own id.
+      const id = tabOf.get(payload?.target);
+      if (!id) return;
+      payload = { id, url: payload.url };
     }
     if (channel === "media:update") {
       const target = targetOf.get(payload.id);
@@ -132,6 +166,10 @@ const post = (id: number, channel: string, payload: unknown) => {
   if (channel === "tab:activate") nowInSight("host:active", (payload as string | null) ?? null);
   if (channel === "page:companion") nowInSight("host:beside", (payload as { id?: string } | null)?.id ?? null);
   if (channel === "settings:set") tellHost("host:settings", payload);
+  if (channel === "protected:program") {
+    carried = String(payload ?? "");
+    return void giveProgram();
+  }
   if (channel === "history:clear") tellHost("host:forget", null);
   chrome.send("aer", [id, channel, JSON.stringify(payload === undefined ? null : payload)]);
 };

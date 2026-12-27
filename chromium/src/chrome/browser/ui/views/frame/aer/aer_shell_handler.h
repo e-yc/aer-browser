@@ -207,7 +207,11 @@ class ShellHandler : public content::WebUIMessageHandler,
   // Has that engine's page tell this shell, of the tab by that id.
   void Listen(const std::string& id, Protected* page);
   void ProtectedChanged(const std::string& id);
-  void ProtectedOpened(const std::string& id, const GURL& url);
+  bool ProtectedOpened(const std::string& id,
+                       const GURL& url,
+                       std::unique_ptr<Protected> made);
+  void ProtectedClosed(const std::string& id);
+  void LeaveProtected(const std::string& id, bool forward, int tries);
   void ProtectedSaid(const std::string& id, base::Value said);
   void ProtectedActed(const std::string& id, base::Value said);
   void ProtectedFound(const std::string& id,

@@ -10,6 +10,9 @@ import { build } from "esbuild";
 const { outputFiles } = await build({ entryPoints: ["src/shell/protected.ts"], bundle: true, write: false, format: "esm", platform: "node", logLevel: "error" });
 const { KNOWN, listed, siteOf, sitesFor, withSite } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
 
+const refused = await build({ entryPoints: ["src/sites/refused.ts"], bundle: true, write: false, format: "esm", platform: "node", logLevel: "error" });
+const { watchedAt } = await import("data:text/javascript;base64," + Buffer.from(refused.outputFiles[0].text).toString("base64"));
+
 const fresh = { protect: true, protectMore: [], protectLess: [] };
 
 test("with nothing settled, the known services open in protected tabs", () => {
@@ -68,4 +71,9 @@ test("a site the person added and took off again is simply gone", () => {
 test("taking off a site that was never on changes nothing, and neither does what is no site", () => {
   assert.deepEqual(withSite(fresh, "https://elsewhere.example/", false), fresh);
   assert.deepEqual(withSite(fresh, "aer://terminal/", true), fresh);
+});
+
+test("an address reads like a page to watch on by the words sites use for that, and not by letters that happen to be in it", () => {
+  for (const path of ["/watch/the-long-way-home", "/us/watch/live-tv/", "/video/12", "/tv/films/7", "/play", "/title/tt0111161/", "/Movies/heat", "/live", "/shows/x/episode-3"]) assert.equal(watchedAt(path), true, path);
+  for (const path of ["/", "/news/world", "/display/settings", "/playground", "/olive-oil", "/subtitles", "/filmset/x", "/delivery"]) assert.equal(watchedAt(path), false, path);
 });

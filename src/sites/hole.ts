@@ -78,7 +78,12 @@ const EDGE = 10;
 const PLACES = [0, 0.22, -0.22, 0.34, -0.34];
 const PRESSED = 'button, a[href], input, select, [role="button"], [role="link"], [role="slider"], [role="menuitem"]';
 
-if (!globalThis.aerHole) {
+// In a page that the computer's own engine draws (a protected tab) this program runs too, for the cards. A video
+// there is sent out by the system's own means, and no host could see to a hole: that engine tells of itself by
+// the way it gives this program to speak.
+const elsewhere = typeof (globalThis as { webkit?: { messageHandlers?: { aer?: unknown } } }).webkit?.messageHandlers?.aer === "object";
+
+if (!globalThis.aerHole && !elsewhere) {
   let paper: Paper = { ground: "#eceeed", dark: false, corner: true };
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(drawn(paper));

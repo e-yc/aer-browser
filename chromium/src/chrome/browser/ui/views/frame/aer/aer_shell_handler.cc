@@ -1649,9 +1649,17 @@ void ShellHandler::ProtectUnlessDone(const std::string& id,
 }
 
 void ShellHandler::Listen(const std::string& id, Protected* page) {
+  // A bound call that finds its handler gone answers nothing, and "false"
+  // has to be said: so the answer is given by a call that needs no handler.
   page->Tell(base::BindRepeating(&ShellHandler::ProtectedChanged,
                                  weak_.GetWeakPtr(), id),
-             base::BindRepeating(&ShellHandler::ProtectedOpened,
+             base::BindRepeating(
+                 [](base::WeakPtr<ShellHandler> self, const std::string& id,
+                    const GURL& url, std::unique_ptr<Protected> made) {
+                   return self && self->ProtectedOpened(id, url, std::move(made));
+                 },
+                 weak_.GetWeakPtr(), id),
+             base::BindRepeating(&ShellHandler::ProtectedClosed,
                                  weak_.GetWeakPtr(), id),
              base::BindRepeating(&ShellHandler::ProtectedSaid,
                                  weak_.GetWeakPtr(), id));
@@ -1876,6 +1884,37 @@ void ShellHandler::Reconsider() {
   }
 }
 
+// Back or on in the tab's own history, out of what the other engine went
+// through. That history is Chromium's, and is gone through from the mark the
+// tab was handed over at. Chromium's page may still be on its way there, when
+// the person is quick: then it is waited for, or the step would be taken from
+// where the page stood before.
+void ShellHandler::LeaveProtected(const std::string& id,
+                                  bool forward,
+                                  int tries) {
+  content::WebContents* const contents = Find(id);
+  DrawnFor* const drawn = DrawnOf(contents);
+  if (!drawn) {
+    return;
+  }
+  content::NavigationController& behind = contents->GetController();
+  if (!drawn->marked || behind.GetPendingEntry()) {
+    if (tries > 0) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE,
+          base::BindOnce(&ShellHandler::LeaveProtected, weak_.GetWeakPtr(), id,
+                         forward, tries - 1),
+          base::Milliseconds(100));
+    }
+    return;
+  }
+  if (forward && behind.CanGoForward()) {
+    behind.GoForward();
+  } else if (!forward && behind.CanGoBack()) {
+    behind.GoBack();
+  }
+}
+
 void ShellHandler::ReconsiderSoon() {
   // Soon and not now: what stops being a peek is often closed in the same
   // breath, and is not worth a page of the other engine's first.
@@ -1892,15 +1931,63 @@ void ShellHandler::ProtectedChanged(const std::string& id) {
 }
 
 // The page asked for a window of its own: it gets a tab, of which the shell
-// hears as of any tab a page opens.
-void ShellHandler::ProtectedOpened(const std::string& id, const GURL& url) {
+// hears as of any tab a page opens. A link that was followed comes with no
+// page, and its tab is like any other. A window the page's own program opened
+// comes with the page the engine made for it, tied to the one that asked: its
+// tab stands at the mark from the start, with that page in its place.
+bool ShellHandler::ProtectedOpened(const std::string& id,
+                                   const GURL& url,
+                                   std::unique_ptr<Protected> made) {
   BrowserWindowInterface* const window = browser();
-  if (!window || !url.SchemeIsHTTPOrHTTPS()) {
-    return;
+  if (!window || (!made && !url.SchemeIsHTTPOrHTTPS())) {
+    return false;
   }
-  NavigateParams params(window, url, ui::PAGE_TRANSITION_LINK);
+  // One that opens with nothing in it is written into by the page that asked.
+  const GURL address = url.SchemeIsHTTPOrHTTPS() ? url : GURL("about:blank");
+  NavigateParams params(window, made ? MarkFor(address) : address,
+                        ui::PAGE_TRANSITION_LINK);
   params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
   Navigate(&params);
+  if (!made) {
+    return true;
+  }
+  content::WebContents* const tab = params.navigated_or_inserted_contents.get();
+  const std::string tab_id = tab ? IdOf(tab) : std::string();
+  if (tab_id.empty()) {
+    return false;
+  }
+  auto drawn = std::make_unique<DrawnFor>();
+  drawn->page = std::move(made);
+  Protected* const page = drawn->page.get();
+  tab->SetUserData(kDrawnKey, std::move(drawn));
+  Listen(tab_id, page);
+  MediaChanged(tab_id);
+  ShowFront();
+  Report(tab);
+  return true;
+}
+
+// The page asked to be closed, as a window that a page opened may: its tab
+// goes, and the shell hears of that as of any tab that closes. Not from
+// within the page's own call, which this would pull away under it.
+void ShellHandler::ProtectedClosed(const std::string& id) {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<ShellHandler> self, const std::string& id) {
+                       content::WebContents* const tab =
+                           self ? self->Find(id) : nullptr;
+                       BrowserWindowInterface* const window =
+                           tab ? self->browser() : nullptr;
+                       if (!window) {
+                         return;
+                       }
+                       TabStripModel* const strip = window->GetTabStripModel();
+                       const int at = strip->GetIndexOfWebContents(tab);
+                       if (at != TabStripModel::kNoTab) {
+                         strip->CloseWebContentsAt(at, TabCloseTypes::CLOSE_NONE);
+                       }
+                     },
+                     weak_.GetWeakPtr(), id));
 }
 
 void ShellHandler::ShowFront() {
@@ -2226,13 +2313,9 @@ base::Value ShellHandler::Handle(const std::string& channel,
       // At either end of what that engine went through, the tab's history
       // goes on in Chromium's.
       if (command == "back" && !seen.can_go_back) {
-        if (controller.CanGoBack()) {
-          controller.GoBack();
-        }
+        LeaveProtected(text("id"), false, 30);
       } else if (command == "forward" && !seen.can_go_forward) {
-        if (controller.CanGoForward()) {
-          controller.GoForward();
-        }
+        LeaveProtected(text("id"), true, 30);
       } else {
         page->Command(command);
       }

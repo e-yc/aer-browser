@@ -144,13 +144,11 @@ using Shared = scoped_refptr<base::RefCountedData<base::OnceCallback<What>>>;
 
 class ProtectedMac : public Protected {
  public:
-  ProtectedMac(const base::FilePath& store,
-               const std::string& space,
-               const std::string& program) {
+  // What a page of its own is set up with: where it keeps what is signed in
+  // to, and the name it goes by.
+  static WKWebViewConfiguration* Setup(const base::FilePath& store,
+                                       const std::string& space) {
     WKWebViewConfiguration* const setup = [[WKWebViewConfiguration alloc] init];
-    if (!program.empty()) {
-      [setup.userContentController addUserScript:ProgramOf(program)];
-    }
     setup.websiteDataStore = StoreFor(store, space);
     setup.applicationNameForUserAgent = SafariName();
     setup.preferences.elementFullscreenEnabled = YES;
@@ -161,6 +159,19 @@ class ProtectedMac : public Protected {
           setup.preferences, floats, YES);
     }
     setup.allowsAirPlayForMediaPlayback = YES;
+    return setup;
+  }
+
+  // `setup` is the above, or what the engine hands over for a window that a
+  // page of this kind has asked for: the same in all that matters, and tied
+  // to that page. Each page has its own place for Aer's program and its own
+  // ear for what the program posts.
+  ProtectedMac(WKWebViewConfiguration* setup, const std::string& program)
+      : program_(program) {
+    setup.userContentController = [[WKUserContentController alloc] init];
+    if (!program.empty()) {
+      [setup.userContentController addUserScript:ProgramOf(program)];
+    }
     view_ = [[AerProtectedView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)
                                       configuration:setup];
     const SEL draws = NSSelectorFromString(kSetDraws);
@@ -225,9 +236,26 @@ class ProtectedMac : public Protected {
       changed_.Run();
     }
   }
-  void Opened(const GURL& url) {
+  // A link followed into a window of its own: a tab that owes this page
+  // nothing.
+  void Followed(const GURL& url) {
     if (opened_) {
-      opened_.Run(url);
+      opened_.Run(url, nullptr);
+    }
+  }
+  // A window the page's own program asked for. The engine wants its view at
+  // once, made of what it hands over; the tab for it is the browser's to make.
+  WKWebView* AskedFor(WKWebViewConfiguration* setup, const GURL& url) {
+    if (!opened_) {
+      return nil;
+    }
+    auto page = std::make_unique<ProtectedMac>(setup, program_);
+    WKWebView* const view = page->view_;
+    return opened_.Run(url, std::move(page)) ? view : nil;
+  }
+  void Closed() {
+    if (closed_) {
+      closed_.Run();
     }
   }
   void Posted(base::Value what, WKFrameInfo* from) {
@@ -264,10 +292,12 @@ class ProtectedMac : public Protected {
 
   // Protected:
   void Tell(base::RepeatingClosure changed,
-            base::RepeatingCallback<void(const GURL&)> opened,
+            Protected::Opened opened,
+            base::RepeatingClosure closed,
             base::RepeatingCallback<void(base::Value)> said) override {
     changed_ = std::move(changed);
     opened_ = std::move(opened);
+    closed_ = std::move(closed);
     said_ = std::move(said);
   }
 
@@ -275,6 +305,7 @@ class ProtectedMac : public Protected {
     WKUserContentController* const pages =
         view_.configuration.userContentController;
     [pages removeAllUserScripts];
+    program_ = program;
     if (program.empty()) {
       return;
     }
@@ -544,8 +575,11 @@ class ProtectedMac : public Protected {
   bool silent_ = false;
   // The frame Aer's program last posted from.
   WKFrameInfo* __strong posted_from_;
+  // Aer's program for the pages, which a window opened from here gets too.
+  std::string program_;
   base::RepeatingClosure changed_;
-  base::RepeatingCallback<void(const GURL&)> opened_;
+  Protected::Opened opened_;
+  base::RepeatingClosure closed_;
   base::RepeatingCallback<void(base::Value)> said_;
 };
 
@@ -556,7 +590,8 @@ bool Protected::Possible() {
 std::unique_ptr<Protected> Protected::Make(const base::FilePath& store,
                                            const std::string& space,
                                            const std::string& program) {
-  return std::make_unique<ProtectedMac>(store, space, program);
+  return std::make_unique<ProtectedMac>(ProtectedMac::Setup(store, space),
+                                        program);
 }
 
 }  // namespace aer
@@ -644,14 +679,31 @@ std::unique_ptr<Protected> Protected::Make(const base::FilePath& store,
 }
 
 // A page that asks for a window of its own gets a tab, which is Aer's to make.
+// A link followed there is a tab like any other, whose site says which engine
+// draws it. A window the page's program opens, as for signing in, is drawn by
+// this engine and stays tied to the page, or the two could not speak.
 - (WKWebView*)webView:(WKWebView*)webView
     createWebViewWithConfiguration:(WKWebViewConfiguration*)configuration
                forNavigationAction:(WKNavigationAction*)action
                     windowFeatures:(WKWindowFeatures*)features {
-  if (_owner && action.request.URL) {
-    _owner->Opened(net::GURLWithNSURL(action.request.URL));
+  if (!_owner) {
+    return nil;
   }
-  return nil;
+  const GURL url =
+      action.request.URL ? net::GURLWithNSURL(action.request.URL) : GURL();
+  if (action.navigationType == WKNavigationTypeLinkActivated &&
+      url.SchemeIsHTTPOrHTTPS()) {
+    _owner->Followed(url);
+    return nil;
+  }
+  return _owner->AskedFor(configuration, url);
+}
+
+// A window the page opened has closed itself.
+- (void)webViewDidClose:(WKWebView*)webView {
+  if (_owner) {
+    _owner->Closed();
+  }
 }
 
 - (void)webView:(WKWebView*)webView

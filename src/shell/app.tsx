@@ -147,6 +147,8 @@ declare const aer: {
   setProtectedProgram(script: string): void;
   /** One tab to that engine, or back to Chromium, whatever the list of sites says. */
   protectTab(id: string, on: boolean, url?: string): Promise<boolean>;
+  /** A tab's page was refused the protected playback it asked for, the person having just pressed something there, and plays nothing. */
+  onRefused(handler: (refused: { id: string; url: string }) => void): () => void;
   setGlance(glance: { id: string; bounds: { x: number; y: number; width: number; height: number } } | null): void;
   onGlance(handler: (link: { url: string; parentId: string }) => void): () => void;
   setPinned(ids: string[]): void;
@@ -1116,6 +1118,27 @@ function App() {
   useEffect(() => {
     if (canProtect) aer.setProtectedProgram(__AER_PROTECTED__);
   }, [canProtect]);
+  // A site that is not on the list tried to play something protected and could not: the person is asked, once
+  // for each site while Aer runs, whether to open it in a protected tab.
+  const [refusal, setRefusal] = useState<{ id: string; url: string } | null>(null);
+  const refusalAsked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!canProtect) return;
+    return aer.onRefused(refused => {
+      const now = settingsRef.current;
+      const site = siteOf(refused.url);
+      const tab = state.current.tabs.find(t => t.id === refused.id);
+      if (!now.protect || !site || !tab || tab.protected || listed(refused.url, sitesFor(now)) || refusalAsked.current.has(site)) return;
+      refusalAsked.current.add(site);
+      setRefusal(refused);
+    });
+  }, [canProtect]);
+  // It is a question about the page in front, and goes when the tab does or moves on to another site.
+  const refusedHere = refusal && refusal.id === activeId && siteOf(tabs.find(t => t.id === refusal.id)?.url ?? "") === siteOf(refusal.url) ? refusal : null;
+  const answerRefusal = (over: boolean) => {
+    if (over && refusal) set(withSite(settingsRef.current, refusal.url, true));
+    setRefusal(null);
+  };
   // The ground the pages lie on, which shows where a video has been lifted out
   // of one. The window's own may still be on its way from one colour to another.
   const sky = skyOf(space);
@@ -2591,6 +2614,12 @@ function App() {
         </span>
         <button onClick={() => answer(true)}>Allow</button>
         <button onClick={() => answer(false)}>Block</button>
+      </div>
+    ) : refusedHere ? (
+      <div class="ask" role="alertdialog" aria-label="Protected video">
+        <span class="ask-text">This video needs a protected tab</span>
+        <button onClick={() => answerRefusal(true)}>Open it there</button>
+        <button onClick={() => answerRefusal(false)}>Not now</button>
       </div>
     ) : find ? (
       <div class="find" role="search">

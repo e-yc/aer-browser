@@ -52,12 +52,22 @@ class Protected {
 
   virtual ~Protected() = default;
 
+  // What a page asks for when it wants a window of its own: the address, and
+  // the page the engine has made for it, which stays tied to the one that
+  // asked, as a sign-in window has to. With no page it is a link that was
+  // followed, and the tab it gets owes that page nothing. False is answered
+  // when there is to be no window.
+  using Opened =
+      base::RepeatingCallback<bool(const GURL&, std::unique_ptr<Protected>)>;
+
   // Whom it tells: `changed` runs when See() would say something new, `opened`
-  // when the page asks for a window of its own, with the address it wants
-  // there, and `said` with what the program in the page posts. The page
-  // outlasts the shell, so these are given anew by the next.
+  // when the page asks for a window of its own, `closed` when it asks to be
+  // closed, as a window that a page opened may, and `said` with what the
+  // program in the page posts. The page outlasts the shell, so these are
+  // given anew by the next.
   virtual void Tell(base::RepeatingClosure changed,
-                    base::RepeatingCallback<void(const GURL&)> opened,
+                    Opened opened,
+                    base::RepeatingClosure closed,
                     base::RepeatingCallback<void(base::Value)> said) = 0;
   // Another program in place of the one it was made with: for the pages to
   // come, and run in the one that is there.

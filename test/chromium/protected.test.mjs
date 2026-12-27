@@ -10,6 +10,8 @@
 // build of the fork there. The tests go on from one another.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { Hosted, STAND_IN, closeAll, sleep, startSite, until } from "./harness.mjs";
 
 const skip = (STAND_IN || process.platform !== "darwin") && "only the fork's own build on a Mac can hand a tab to the computer's engine";
@@ -55,6 +57,19 @@ before(async () => {
   other = site.origin.replace("127.0.0.1", "localhost");
   // Started as an installed Aer is, by its host: the packaged app can be tried this way as well.
   aer = new Hosted();
+  // A reader of the person's own for these pages, as an agent writes one for a site: it says what the heading is,
+  // and has a button that renames the page.
+  mkdirSync(join(aer.profile, "aer-host", "cards"), { recursive: true });
+  writeFileSync(
+    join(aer.profile, "aer-host", "cards", "127.0.0.1.js"),
+    `{
+  read() {
+    const head = $("h1");
+    return head ? { site: "Tester", lines: [["It says", words(head, 40)]], acts: [{ id: "press", name: "Press it" }] } : null;
+  },
+  acts: { press: () => void (document.title = "Aer test pressed by its card") },
+}`,
+  );
   await aer.start([], FORGETS, ALONE);
 });
 
@@ -158,6 +173,17 @@ test("a site the person asks for opens in protected tabs: the tabs that are open
   assert.deepEqual(await chromiums().then(all => all.filter(url => url.startsWith(site.origin))), []);
   assert.equal(await menuHas(second, "Open in an ordinary tab"), true);
   assert.equal(await menuHas(second, "Open in a protected tab"), false);
+});
+
+test("what its site has to say reaches the sidebar from there too, and its buttons press the page", { skip }, async () => {
+  const said = await until("what the site says of the tab", async () => (now => (now?.lines?.[0]?.[1] === "Three" ? now : null))(await aer.shell.eval(`__t.sites[${quoted(second)}] ?? null`)));
+  assert.equal(said.site, "Tester");
+  assert.deepEqual(said.acts.map(act => act.name), ["Press it"]);
+  await aer.shell.eval(`aer.siteAct(${quoted(second)}, "press")`);
+  await drawnBy(second, "the computer's", "Aer test pressed by its card");
+  // It says so anew when the tab goes on to another page.
+  await inPage(second, `location.href = "/two"; return true`);
+  await until("what the site says of the next page", async () => (await aer.shell.eval(`__t.sites[${quoted(second)}]?.lines?.[0]?.[1] ?? null`)) === "Two");
 });
 
 let third;
@@ -294,6 +320,47 @@ test("a page that asks for a window of its own gets a tab, drawn as its site is"
   await aer.shell.eval(`aer.closeTab(${quoted(opened.id)})`);
 });
 
+test("a window its own program opens is a tab tied to it: the two speak across, and it closes itself", { skip }, async () => {
+  const before = (await aer.tabs()).map(t => t.id);
+  assert.equal(await inPage(third, `window.small = window.open("/two"); return !!window.small`), true);
+  const opened = await until("the tab it opened", async () => (await aer.tabs()).find(t => !before.includes(t.id)));
+  await drawnBy(opened.id, "the computer's", "Aer test two");
+  // The page that asked can read the one it opened, and that one knows who opened it: signing in by such a window depends on it.
+  assert.equal(await inPage(third, `return window.small.document.title`), "Aer test two");
+  assert.equal(await inPage(opened.id, `return window.opener ? window.opener.document.title : "nobody"`), "Aer test opener");
+  await inPage(opened.id, `setTimeout(() => window.close(), 50); return true`);
+  await until("its tab to go with it", async () => !(await aer.tabs()).some(t => t.id === opened.id));
+});
+
+test("a page of another site that is refused protected playback is offered a protected tab, if the person had pressed something", { skip }, async () => {
+  await aer.visit(other + "/tall");
+  const asking = await until("the new tab", async () => (id => (id && ![first, second, third].includes(id) ? id : null))(await front()));
+  await drawnBy(asking, "Chromium's", "Aer test tall");
+  const page = await aer.page(other.replace("http://", "") + "/tall");
+  // What a player does before it plays something protected: it asks the browser for the means, and here is told no.
+  const ask = `navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{ initDataTypes: ["cenc"], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }] }]).then(() => "granted", () => "refused")`;
+  const offered = () => aer.shell.eval(`document.querySelector('.ask[aria-label="Protected video"]')?.innerText.replace(/\\s+/g, " ") ?? null`);
+  // Asked with nobody having pressed anything, on a page whose address says nothing of watching: it is only looking what the browser can do.
+  assert.equal(await page.eval(ask), "refused");
+  await sleep(7500);
+  assert.equal(await offered(), null);
+  // Asked after a press: the person wanted to play, and nothing does.
+  await page.click(30, 30);
+  assert.equal(await page.eval(ask), "refused");
+  const said = await until("the offer", offered, 12000);
+  assert.match(said, /This video needs a protected tab/);
+  await aer.shell.eval(`[...document.querySelectorAll('.ask[aria-label="Protected video"] button')].find(b => b.innerText === "Open it there").click()`);
+  await drawnBy(asking, "the computer's", "Aer test tall");
+  assert.equal(await offered(), null);
+  // The site is on the list from now on, where it can be taken off again.
+  assert.equal(await menuHas(asking, "Open in an ordinary tab"), true);
+  await choose(asking, "Open in an ordinary tab");
+  await drawnBy(asking, "Chromium's", "Aer test tall");
+  // Closed as the person closes a tab, so that the shell goes on to another one.
+  await aer.shell.eval(`aerBridge.emit("shortcut", "close-tab")`);
+  await until("the tab to go, and another to be in front", async () => (now => now && now !== asking)(await front()));
+});
+
 test("after a restart the tabs come back to the engine they had", { skip }, async () => {
   await sleep(2500); // the shell saves a moment after a change
   await aer.quit();
@@ -312,6 +379,7 @@ test("settings name the sites, and one taken off there is Chromium's again in ev
   await aer.shell.eval(`document.querySelector('[aria-label="Open 127.0.0.1 in ordinary tabs"]').click()`);
   await until("it to go from the list", async () => !(await sitesShown()).includes("127.0.0.1"));
   await aer.shell.eval(`document.querySelector(".settings-done").click()`);
+  await until("the settings to go", () => aer.shell.eval(`!document.querySelector(".settings")`));
   const back = await front();
   await drawnBy(back, "Chromium's");
   assert.ok((await chromiums()).some(url => url.startsWith(site.origin)));
@@ -323,6 +391,8 @@ test("with protected video not played, no site is handed over and nothing is sai
   await aer.shell.eval(`[...document.querySelectorAll('[aria-label="Protected video, as on Netflix"] button')].find(b => b.innerText === "Not played").click()`);
   await until("the sites to go", async () => (await sitesShown()).length === 0);
   await aer.shell.eval(`document.querySelector(".settings-done").click()`);
+  // A menu opened while the settings are still going would go with them.
+  await until("the settings to go", () => aer.shell.eval(`!document.querySelector(".settings")`));
   const id = await front();
   assert.equal(await menuHas(id, "Open in a protected tab"), false);
   assert.equal(await menuHas(id, "Open in an ordinary tab"), false);

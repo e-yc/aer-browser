@@ -165,4 +165,6 @@ contextBridge.exposeInMainWorld("aer", {
   runProtected: (id: string, script: string, apart = false) => ipcRenderer.invoke("protected:run", { id, script, apart }),
   // The program that goes into every page that engine draws, to say what plays there and work it.
   setProtectedProgram: (script: string) => ipcRenderer.send("protected:program", script),
+  // A page was refused the protected playback it asked for, the person having just pressed something there.
+  onRefused: on("site:refused"),
 });

@@ -273,6 +273,8 @@ async function adoptShell(page: Page) {
   // What the shell had to say before there was anyone to hear it.
   await evaluate(page, "window.aerBridge?.hosted?.()").catch(() => {});
   sites.all();
+  // Where a tab can be drawn by the computer's own engine, a page that is refused protected playback is worth noticing.
+  void evaluate(page, "window.aerBridge?.can?.()").then(can => Array.isArray(can) && can.includes("protected") && sites.noticing(), () => {});
   beFound();
 }
 // What a shell that has only just come up cannot know: the browser tells it of the
@@ -297,7 +299,12 @@ function hold(on: boolean) {
 
 const frontends = path.join(__dirname, "sites.js");
 const program = fs.existsSync(frontends) ? fs.readFileSync(frontends, "utf8") : "";
-const sites = siteLayer({ cdp, listeners, pages, front: () => front, beside: () => beside, attend, tell: tellShell, surroundings, data, program });
+// A page the computer's own web engine draws is out of this program's reach. The shell can have the browser run something there.
+const inDrawn = (tab: string, expression: string) => {
+  if (!shell) return Promise.reject(new Error("there is no shell to ask through"));
+  return evaluate(shell, `aer.runProtected(${JSON.stringify(tab)}, ${JSON.stringify("return " + expression)}, true)`);
+};
+const sites = siteLayer({ cdp, listeners, pages, front: () => front, beside: () => beside, attend, tell: tellShell, surroundings, data, program, inDrawn });
 const holes = holeLayer({ cdp, listeners, pages, program });
 const goingOn = goOnLayer({ cdp, pages, same: (a, b) => addressOf(a) === addressOf(b) });
 
@@ -767,6 +774,7 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   }
   if (channel === "hole:paper") return void holes.paper({ ground: String(payload?.ground), dark: payload?.dark === true, corner: payload?.corner !== false });
   if (channel === "host:forget") return void sites.forget();
+  if (channel === "host:drawn") return void sites.drawnAt(String(payload?.target), String(payload?.id), typeof payload?.url === "string" ? payload.url : null);
   if (channel === "site:list") return void sites.all();
   if (channel === "site:act") return sites.act(String(payload.target), String(payload.act), String(payload.value ?? ""));
   if (channel === "site:look") return void sites.look(typeof payload === "string" ? payload : null);
