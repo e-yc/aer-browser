@@ -202,6 +202,21 @@ test("on the right, the sidebar that comes out has the window's three buttons in
   assert.deepEqual(said, ["close", "minimise", "fullscreen"]);
 });
 
+test("what is there to be pressed does not move the window instead: in the sidebar, in the settings, on a new tab's page", async () => {
+  assert.deepEqual(await aer.dragsInstead(), [], "with a page in front");
+  // The settings lie where the page does, and are the shell's own.
+  await aer.shell.eval(`aerBridge.emit("shortcut", "settings")`);
+  await until("the settings", () => aer.shell.eval(`document.querySelectorAll(".settings button").length > 10`));
+  assert.deepEqual(await aer.dragsInstead(), [], "in the settings");
+  await aer.shell.eval(`document.querySelector(".settings-done").click()`);
+  await until("the settings to go", () => aer.shell.eval(`!document.querySelector(".settings")`));
+  // So is the page a new tab opens on.
+  await aer.shell.eval(`aerBridge.emit("shortcut", "new-tab")`);
+  await aer.newTab();
+  assert.deepEqual(await aer.dragsInstead(), [], "on a new tab's page");
+  await aer.leaveNewTab();
+});
+
 test("the browser's log holds no fatal error", async () => {
   await sleep(300);
   assert.equal(aer.fatal(), null);

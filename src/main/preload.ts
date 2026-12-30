@@ -162,7 +162,11 @@ contextBridge.exposeInMainWorld("aer", {
   can: () => ipcRenderer.invoke("engine:can").then((can: unknown) => (Array.isArray(can) ? can : []), () => []),
   // Which engine draws a tab's page, by the person's own word; and a small program run in a page the computer's draws.
   protectTab: (id: string, on: boolean, url?: string) => ipcRenderer.invoke("tab:protect", { id, on, url }),
-  runProtected: (id: string, script: string, apart = false) => ipcRenderer.invoke("protected:run", { id, script, apart }),
+  // `telling` has it answer { value } or { error }, for whoever needs to know why nothing came of it.
+  runProtected: (id: string, script: string, apart = false, telling = false) => ipcRenderer.invoke("protected:run", { id, script, apart, telling }),
+  // What something other than a person does in such a page, as an agent in a tab of its own: that it is at work
+  // there, a press, a key, typed text, another address, a picture of the page. It answers whether that could be done.
+  driveProtected: (id: string, what: Record<string, unknown>) => ipcRenderer.invoke("protected:drive", { ...what, id }),
   // The program that goes into every page that engine draws, to say what plays there and work it.
   setProtectedProgram: (script: string) => ipcRenderer.send("protected:program", script),
   // A page was refused the protected playback it asked for, the person having just pressed something there.

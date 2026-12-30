@@ -126,8 +126,11 @@ test("another photograph is one press away, and comes in over the one before", a
   await choose("Another photograph");
   await until("another to be asked for", () => photos.asked.length === 2);
   assert.notEqual(photos.asked[1].id, photos.asked[0].id);
-  await until("the other photograph alone", async () => (shown => shown.pictures === 1 && shown.loaded && shown.pale === (Number(photos.asked[1].id) % 2 === 1) && shown)(await behind()));
-  assert.deepEqual(await inShell("__layers"), [2, 1], "the one before did not lie under it as it came");
+  // It comes in over the one before, which goes once the new one is all there. Two days' photographs can be alike
+  // to look at, both dark or both pale, so it is the coming and going that says the other one is there.
+  await until("the other photograph to come in over the one before, and that one to go", async () => (await inShell("__layers")).join() === "2,1");
+  const shown = await behind();
+  assert.deepEqual([shown.pictures, shown.loaded, shown.pale], [1, true, Number(photos.asked[1].id) % 2 === 1]);
   assert.match((await behind()).credit, /^Photograph by \S.+/);
   assert.equal((await behind()).size > 0 && (await behind()).kind, before.kind);
 });

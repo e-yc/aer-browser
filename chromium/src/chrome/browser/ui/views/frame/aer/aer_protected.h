@@ -11,6 +11,7 @@
 #include "base/functional/callback.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/gfx/native_ui_types.h"
 #include "url/gurl.h"
 
@@ -97,11 +98,20 @@ class Protected {
   // Ends the looking; `clear` lets go of what was found last.
   virtual void StopFinding(bool clear) = 0;
   // A still picture of the page as data, or nothing. Protected video is not
-  // in it: the system leaves that out of every picture.
-  virtual void Picture(base::OnceCallback<void(std::string)> done) = 0;
+  // in it: the system leaves that out of every picture. `exact` is for what
+  // works in the page by what it sees there: one point of the page is then
+  // one point of the picture, nothing is lost in the packing, and it may
+  // take longer.
+  virtual void Picture(bool exact,
+                       base::OnceCallback<void(std::string)> done) = 0;
   // Runs the body of a function in the page and gives what it returned.
   // `apart` runs it where the page's own programs cannot see or change it.
   virtual void Run(const std::string& script,
+                   bool apart,
+                   base::OnceCallback<void(base::Value)> done) = 0;
+  // The same, and says how it went: what it returned under "value", or why
+  // there is nothing to return under "error".
+  virtual void Ask(const std::string& script,
                    bool apart,
                    base::OnceCallback<void(base::Value)> done) = 0;
   // The same in the frame the program last posted from, which is where
@@ -109,6 +119,30 @@ class Protected {
   virtual void RunWherePosted(const std::string& script,
                               bool apart,
                               base::OnceCallback<void(base::Value)> done) = 0;
+
+  // What follows is for something other than a person at work in the page,
+  // as an agent is in a tab of its own.
+
+  // It is at work there, or is done. While it works and the browser's window
+  // shows another page, this one stands in a window of its own that nobody
+  // sees, `size` large, and goes on as it would in front: it draws, and it
+  // takes a press and a key.
+  virtual void Attend(bool on, const gfx::Size& size) = 0;
+  // Whether a page that asks if something other than a person is at the
+  // wheel is told yes.
+  virtual void SetDriven(bool driven) = 0;
+  // The pointer's button pressed and let go at a place in the page, counted
+  // from its top left corner in the page's own measure, `clicks` times over.
+  virtual void Press(double x, double y, int clicks) = 0;
+  // A key pressed and let go: the keyboard's number for it, what it types
+  // with what is held, what it types with nothing held but Shift, and what
+  // is held, as the system counts that.
+  virtual void Key(int code,
+                   const std::string& types,
+                   const std::string& plain,
+                   int held) = 0;
+  // Text put where the page's cursor is, as if it had been typed.
+  virtual void Type(const std::string& text) = 0;
 };
 
 #if !BUILDFLAG(IS_MAC)

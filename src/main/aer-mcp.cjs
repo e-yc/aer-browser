@@ -31,9 +31,14 @@ const id = { type: "string", description: "The id of a page, terminal or program
 const tool = (name, description, properties, required) => ({ name, description, inputSchema: { type: "object", properties, required: required ?? Object.keys(properties), additionalProperties: false } });
 const TOOLS = [
   tool("aer_list", "List everything in Aer you can work with: web pages you opened, terminals, and other programs attached to a tab. Each has an id and a kind (page, terminal or app).", {}),
-  tool("aer_open_page", "Open a web address in a new background tab in Aer and wait for it to load. Returns the page's id.", { url: { type: "string", description: "An address, or words to search for." } }),
+  tool(
+    "aer_open_page",
+    "Open a web address in a new background tab in Aer and wait for it to load. Returns the page's id. On a Mac the sites known to send video under protection (Netflix and the like) open in a protected tab by themselves, and say so with protected: true.",
+    { url: { type: "string", description: "An address, or words to search for." }, protected: { type: "boolean", description: "Mac only: open it in a protected tab whatever its site, for a site whose video would not play otherwise." } },
+    ["url"],
+  ),
   tool("aer_read", "Read a page's visible text, or a terminal's recent output. For an attached program, use aer_screenshot instead.", { id }),
-  tool("aer_screenshot", "Take a picture of a page, a terminal or an attached program. For a program, positions in the picture are the positions aer_click expects.", { id }),
+  tool("aer_screenshot", "Take a picture of a page, a terminal or an attached program. For a program, and for a page in a protected tab, positions in the picture are the positions aer_click expects. Video under protection is left out of every picture by the system: its place is black or empty.", { id }),
   tool("aer_click", "Click. On a page, give a CSS selector, or x and y in the page. On an attached program, give x and y as seen in its screenshot.", { id, selector: { type: "string", description: "Pages only: a CSS selector for the element to click." }, x: { type: "number" }, y: { type: "number" }, double: { type: "boolean", description: "Double-click." } }, ["id"]),
   tool("aer_type", "Type text. On a page, into the element matching selector, or wherever the cursor is if none is given. In a terminal, at the prompt (this does not press Enter; use aer_key). In an attached program, wherever its cursor is.", { id, text: { type: "string" }, selector: { type: "string", description: "Pages only: the field to fill." } }, ["id", "text"]),
   tool("aer_key", "Press a key or a combination, such as enter, tab, escape, backspace, up, ctrl+c, ctrl+shift+p.", { id, keys: { type: "string" } }),
@@ -61,7 +66,7 @@ if (TASK) {
   );
 }
 const INSTRUCTIONS =
-  "These tools drive Aer, the browser this machine's user works in. You can open web pages and act on them, read and type into Aer's terminal tabs, and see and operate other programs the user has attached to an Aer tab. You can only reach pages you opened yourself; the user's own tabs are out of reach, and so is any program they have not attached. Clicking or typing in an attached program briefly uses the real mouse and keyboard.";
+  "These tools drive Aer, the browser this machine's user works in. You can open web pages and act on them, read and type into Aer's terminal tabs, and see and operate other programs the user has attached to an Aer tab. You can only reach pages you opened yourself; the user's own tabs are out of reach, and so is any program they have not attached. Clicking or typing in an attached program briefly uses the real mouse and keyboard. On a Mac a page marked protected: true is drawn by the Mac's own web engine so that video under protection plays there: the same tools work in it, what the user is signed in to there is kept apart from their other tabs, and whether such a video plays is to be asked of the video with aer_eval, not judged from a picture.";
 
 const send = message => process.stdout.write(JSON.stringify(message) + "\n");
 async function handle(message) {

@@ -50,8 +50,10 @@ before(async () => {
   writeFileSync(join(aer.profile, ".zshrc"), "");
   await aer.start([], web.flags, { AER_GH: "aer-test-has-no-gh", AER_LAUNCHER: launcher, AER_AGENT_URL: claude.url, AER_AGENT_KEY: "test-key", ZDOTDIR: aer.profile, HISTFILE: join(aer.profile, "history") });
   await aer.newTab();
-  // Its small programs are started from beside it.
-  const told = readFileSync(join(aer.profile, "aer-host", WINDOWS ? "aer-mcp.cmd" : "aer-mcp"), "utf8");
+  // Its small programs are started from beside it. The host says where a moment after its shell is up.
+  const beside = join(aer.profile, "aer-host", WINDOWS ? "aer-mcp.cmd" : "aer-mcp");
+  await until("the host to say where its programs are", () => existsSync(beside));
+  const told = readFileSync(beside, "utf8");
   home = dirname(resolve(told.match(/[^"\n]*aer-mcp\.cjs/)[0]));
   number = JSON.parse(readFileSync(join(home, "build.json"), "utf8")).number;
 });

@@ -6,7 +6,12 @@
 
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#import <objc/runtime.h>
 
+#include <dlfcn.h>
+
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -34,10 +39,23 @@ class ProtectedMac;
     : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 - (instancetype)initWithOwner:(aer::ProtectedMac*)owner;
 - (void)forget;
+// A key that was made here for the page has come back from it unused.
+- (void)unused:(NSEvent*)key;
 @end
 
 // The engine's view, with its own menu cut down to what has a place in Aer.
+// It says when it has been put into a window or taken out of one.
 @interface AerProtectedView : WKWebView
+@property(nonatomic, copy) void (^moved)(void);
+@end
+
+// A window nobody sees, for a page that something other than a person is at
+// work in while the browser's window shows another. To the engine it is a
+// window in front, so its page draws, runs and is written in as it would be
+// there. To the person and to the system it is nothing: it has no colour at
+// all, lies under the desktop's picture, takes no press and is in no list of
+// windows, and it never has the keyboard.
+@interface AerProtectedRoom : NSWindow
 @end
 
 namespace aer {
@@ -140,6 +158,132 @@ WKUserScript* ProgramOf(const std::string& program) {
 template <typename What>
 using Shared = scoped_refptr<base::RefCountedData<base::OnceCallback<What>>>;
 
+// A still picture packed small, for the shell to show in the page's place.
+std::string Packed(NSImage* image) {
+  CGImageRef const drawn = [image CGImageForProposedRect:nullptr
+                                                 context:nil
+                                                   hints:nil];
+  if (!drawn) {
+    return std::string();
+  }
+  NSData* const jpeg =
+      [[[NSBitmapImageRep alloc] initWithCGImage:drawn]
+          representationUsingType:NSBitmapImageFileTypeJPEG
+                       properties:@{NSImageCompressionFactor : @0.92}];
+  return jpeg.length ? "data:image/jpeg;base64," +
+                           TextOf([jpeg base64EncodedStringWithOptions:0])
+                     : std::string();
+}
+
+// The same picture with one point of it for each point of the page, and
+// nothing lost in the packing: what is seen at a place in it is what a press
+// at that place meets. The ground a page stands on when it names none is the
+// engine's to draw, and is left undrawn here, so it is drawn for the
+// picture: white, or dark for a page that says it is made for the dark.
+std::string Exactly(NSImage* image, WKWebView* view, bool dark) {
+  const double zoom = view.pageZoom > 0 ? view.pageZoom : 1;
+  // As the page itself counts them: a part of a point at the edge is none.
+  const NSInteger wide = std::floor(view.bounds.size.width / zoom);
+  const NSInteger high = std::floor(view.bounds.size.height / zoom);
+  if (!image || wide <= 0 || high <= 0) {
+    return std::string();
+  }
+  NSBitmapImageRep* const drawn =
+      [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                              pixelsWide:wide
+                                              pixelsHigh:high
+                                           bitsPerSample:8
+                                         samplesPerPixel:4
+                                                hasAlpha:YES
+                                                isPlanar:NO
+                                          colorSpaceName:NSDeviceRGBColorSpace
+                                             bytesPerRow:0
+                                            bitsPerPixel:0];
+  drawn.size = NSMakeSize(wide, high);
+  NSGraphicsContext* const on =
+      [NSGraphicsContext graphicsContextWithBitmapImageRep:drawn];
+  if (!on) {
+    return std::string();
+  }
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = on;
+  on.imageInterpolation = NSImageInterpolationHigh;
+  [(dark ? [NSColor colorWithSRGBRed:30 / 255.0
+                               green:30 / 255.0
+                                blue:30 / 255.0
+                               alpha:1]
+         : NSColor.whiteColor) setFill];
+  NSRectFill(NSMakeRect(0, 0, wide, high));
+  [image drawInRect:NSMakeRect(0, 0, wide, high)
+           fromRect:NSZeroRect
+          operation:NSCompositingOperationSourceOver
+           fraction:1];
+  [NSGraphicsContext restoreGraphicsState];
+  NSData* const png = [drawn representationUsingType:NSBitmapImageFileTypePNG
+                                          properties:@{}];
+  return png.length ? "data:image/png;base64," +
+                          TextOf([png base64EncodedStringWithOptions:0])
+                    : std::string();
+}
+
+// Whether a page is made for the dark and shown in it: asked of the page,
+// as the body of a function.
+constexpr char kMadeForDark[] =
+    "const named = (document.querySelector('meta[name=\"color-scheme\" i]')"
+    "?.content || '') + ' ' + (getComputedStyle(document.documentElement)"
+    ".colorScheme || ''); return /\\bdark\\b/.test(named) && "
+    "(!/\\blight\\b/.test(named) || "
+    "matchMedia('(prefers-color-scheme: dark)').matches);";
+
+// The pointer's button, or its coming to a place, as the system would tell a
+// window of it.
+NSEvent* MouseAt(NSEventType type, NSWindow* in, NSPoint at, NSInteger clicks) {
+  static NSInteger number = 0;
+  return [NSEvent mouseEventWithType:type
+                            location:at
+                       modifierFlags:0
+                           timestamp:NSProcessInfo.processInfo.systemUptime
+                        windowNumber:in.windowNumber
+                             context:nil
+                         eventNumber:++number
+                          clickCount:clicks
+                            pressure:type == NSEventTypeLeftMouseDown ? 1 : 0];
+}
+
+// Kept with every key that is made here: the watcher of the page it is for.
+const char kMadeFor = 0;
+
+// The engine sends a key that its page did not take on to the whole program,
+// as a key the person pressed would be. One that was made here must not get
+// there: it would act on whatever the person has in front, close their tab
+// at Command+W or be typed into their field. It stops here, and the page it
+// was for is told that it went unused.
+void GuardKeys() {
+  static id guard = [NSEvent
+      addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskKeyUp
+                                   handler:^NSEvent*(NSEvent* key) {
+                                     AerProtectedWatcher* const whose =
+                                         objc_getAssociatedObject(key,
+                                                                  &kMadeFor);
+                                     if (!whose) {
+                                       return key;
+                                     }
+                                     [whose unused:key];
+                                     return nil;
+                                   }];
+  (void)guard;
+}
+
+// What a page is given at its start, in its own sight, while something other
+// than a person is at the wheel; and the same taken back.
+NSString* Wheel(bool driven) {
+  return [NSString
+      stringWithFormat:@"Object.defineProperty(Navigator.prototype, "
+                       @"'webdriver', { get: () => %@, configurable: true, "
+                       @"enumerable: true });",
+                       driven ? @"true" : @"false"];
+}
+
 }  // namespace
 
 class ProtectedMac : public Protected {
@@ -184,6 +328,12 @@ class ProtectedMac : public Protected {
     view_.allowsMagnification = YES;
     view_.wantsLayer = YES;
     view_.layer.masksToBounds = YES;
+    const base::WeakPtr<ProtectedMac> self = weak_.GetWeakPtr();
+    static_cast<AerProtectedView*>(view_).moved = ^{
+      // Not from within the move: the windows are still being changed.
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&ProtectedMac::Settle, self));
+    };
     watcher_ = [[AerProtectedWatcher alloc] initWithOwner:this];
     [view_.configuration.userContentController
         addScriptMessageHandler:watcher_
@@ -198,12 +348,8 @@ class ProtectedMac : public Protected {
         base::CommandLine::ForCurrentProcess();
     silent_ = told->HasSwitch(kSilent);
     Silence();
-    const SEL looks = NSSelectorFromString(kSetLooks);
-    if (told->HasSwitch(kSeenBehind) && [view_ respondsToSelector:looks]) {
-      using Takes = void (*)(id, SEL, BOOL);
-      reinterpret_cast<Takes>([view_ methodForSelector:looks])(view_, looks,
-                                                               NO);
-    }
+    seen_behind_ = told->HasSwitch(kSeenBehind);
+    Looks();
     sounding_ = [view_ respondsToSelector:NSSelectorFromString(kSounding)];
     if (sounding_) {
       [view_ addObserver:watcher_
@@ -226,8 +372,12 @@ class ProtectedMac : public Protected {
                              contentWorld:Apart()];
     view_.navigationDelegate = nil;
     view_.UIDelegate = nil;
+    // A video of its that is out in the system's small window goes with it.
+    [view_ closeAllMediaPresentationsWithCompletionHandler:nil];
     [view_ stopLoading];
+    static_cast<AerProtectedView*>(view_).moved = nil;
     [view_ removeFromSuperview];
+    [room_ close];
   }
 
   // From the watcher.
@@ -259,9 +409,46 @@ class ProtectedMac : public Protected {
     }
   }
   void Posted(base::Value what, WKFrameInfo* from) {
-    posted_from_ = from;
+    // What a card's button asks is done where something plays: in the frame
+    // that last had something playing to tell of, not in one that only sent
+    // the site's mark or said that it has nothing.
+    const base::DictValue* const words = what.GetIfDict();
+    const base::Value* const media = words ? words->Find("media") : nullptr;
+    if (!posted_from_ || (media && media->is_dict())) {
+      posted_from_ = from;
+    }
     if (said_) {
       said_.Run(std::move(what));
+    }
+  }
+  // The person pressed "back to its tab" on the system's small video window.
+  // The engine says so before the video lands, so the tab can be brought to
+  // the front for it to land in. Said in the words Aer's program would use.
+  void Returns() {
+    if (said_) {
+      base::DictValue word;
+      word.Set("front", true);
+      said_.Run(base::Value(std::move(word)));
+    }
+  }
+  // A key made here came back from the page unused. What the menu bar would
+  // have made of it for a page in front is done for this page alone: all of
+  // its text chosen, the last change taken back or made again. Nothing else
+  // comes of it.
+  void Unused(NSEvent* key) {
+    if (key.type != NSEventTypeKeyDown ||
+        !(key.modifierFlags & NSEventModifierFlagCommand)) {
+      return;
+    }
+    NSString* const which = key.charactersIgnoringModifiers.lowercaseString;
+    if ([which isEqualToString:@"a"]) {
+      [view_ selectAll:nil];
+    } else if ([which isEqualToString:@"z"]) {
+      if (key.modifierFlags & NSEventModifierFlagShift) {
+        [view_.undoManager redo];
+      } else {
+        [view_.undoManager undo];
+      }
     }
   }
   void Failed(NSError* error) {
@@ -302,14 +489,11 @@ class ProtectedMac : public Protected {
   }
 
   void Install(const std::string& program) override {
-    WKUserContentController* const pages =
-        view_.configuration.userContentController;
-    [pages removeAllUserScripts];
     program_ = program;
+    Scripts();
     if (program.empty()) {
       return;
     }
-    [pages addUserScript:ProgramOf(program)];
     [view_ evaluateJavaScript:base::SysUTF8ToNSString(program)
                       inFrame:nil
                inContentWorld:Apart()
@@ -459,65 +643,234 @@ class ProtectedMac : public Protected {
 
   void Focus() override { [view_.window makeFirstResponder:view_]; }
 
-  void Picture(base::OnceCallback<void(std::string)> done) override {
+  void Picture(bool exact,
+               base::OnceCallback<void(std::string)> done) override {
     const Shared<void(std::string)> once =
         base::MakeRefCounted<base::RefCountedData<
             base::OnceCallback<void(std::string)>>>(std::move(done));
-    // The engine may take its time over a page it is not drawing; the shell
-    // is not kept waiting for it.
+    // The engine may take its time over a page it is not drawing; nobody is
+    // kept waiting for it for long.
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, base::BindOnce(
-                       [](Shared<void(std::string)> late) {
-                         if (late->data) {
-                           std::move(late->data).Run(std::string());
-                         }
-                       },
-                       once),
-        base::Milliseconds(500));
-    [view_ takeSnapshotWithConfiguration:nil
-                       completionHandler:^(NSImage* image, NSError* error) {
-                         if (!once->data) {
-                           return;
-                         }
-                         std::string data;
-                         CGImageRef const drawn =
-                             [image CGImageForProposedRect:nullptr
-                                                   context:nil
-                                                     hints:nil];
-                         if (drawn) {
-                           NSData* const jpeg = [[[NSBitmapImageRep alloc]
-                               initWithCGImage:drawn]
-                               representationUsingType:
-                                   NSBitmapImageFileTypeJPEG
-                                            properties:@{
-                                              NSImageCompressionFactor : @0.92
-                                            }];
-                           if (jpeg.length) {
-                             data = "data:image/jpeg;base64," +
-                                    TextOf([jpeg
-                                        base64EncodedStringWithOptions:0]);
-                           }
-                         }
-                         std::move(once->data).Run(std::move(data));
-                       }];
+        FROM_HERE,
+        base::BindOnce(
+            [](Shared<void(std::string)> late) {
+              if (late->data) {
+                std::move(late->data).Run(std::string());
+              }
+            },
+            once),
+        exact ? base::Seconds(5) : base::Milliseconds(500));
+    if (!exact) {
+      Snap(false, false, once);
+      return;
+    }
+    RunIn(nil, kMadeForDark, true, false,
+          base::BindOnce(&ProtectedMac::Grounded, weak_.GetWeakPtr(), once));
   }
 
   void Run(const std::string& script,
            bool apart,
            base::OnceCallback<void(base::Value)> done) override {
-    RunIn(nil, script, apart, std::move(done));
+    RunIn(nil, script, apart, false, std::move(done));
+  }
+
+  void Ask(const std::string& script,
+           bool apart,
+           base::OnceCallback<void(base::Value)> done) override {
+    RunIn(nil, script, apart, true, std::move(done));
   }
 
   void RunWherePosted(const std::string& script,
                       bool apart,
                       base::OnceCallback<void(base::Value)> done) override {
-    RunIn(posted_from_, script, apart, std::move(done));
+    RunIn(posted_from_, script, apart, false, std::move(done));
+  }
+
+  void Attend(bool on, const gfx::Size& size) override {
+    attended_ = on;
+    if (!size.IsEmpty()) {
+      room_size_ = size;
+    }
+    Settle();
+  }
+
+  void SetDriven(bool driven) override {
+    if (driven == driven_) {
+      return;
+    }
+    driven_ = driven;
+    Scripts();
+    [view_ evaluateJavaScript:Wheel(driven)
+                      inFrame:nil
+               inContentWorld:WKContentWorld.pageWorld
+            completionHandler:nil];
+  }
+
+  void Press(double x, double y, int clicks) override {
+    NSWindow* const in = view_.window;
+    if (!in) {
+      return;
+    }
+    // The page's measure is the view's, but for how large the page is drawn.
+    const double zoom = view_.pageZoom > 0 ? view_.pageZoom : 1;
+    const NSPoint at = [view_ convertPoint:NSMakePoint(x * zoom, y * zoom)
+                                    toView:nil];
+    [view_ mouseMoved:MouseAt(NSEventTypeMouseMoved, in, at, 0)];
+    for (int click = 1; click <= std::clamp(clicks, 1, 3); ++click) {
+      [view_ mouseDown:MouseAt(NSEventTypeLeftMouseDown, in, at, click)];
+      [view_ mouseUp:MouseAt(NSEventTypeLeftMouseUp, in, at, click)];
+    }
+  }
+
+  void Key(int code,
+           const std::string& types,
+           const std::string& plain,
+           int held) override {
+    NSWindow* const in = view_.window;
+    if (!in) {
+      return;
+    }
+    GuardKeys();
+    for (const NSEventType type : {NSEventTypeKeyDown, NSEventTypeKeyUp}) {
+      NSEvent* const key =
+          [NSEvent keyEventWithType:type
+                             location:NSZeroPoint
+                        modifierFlags:static_cast<NSEventModifierFlags>(held)
+                            timestamp:NSProcessInfo.processInfo.systemUptime
+                         windowNumber:in.windowNumber
+                              context:nil
+                           characters:base::SysUTF8ToNSString(types)
+          charactersIgnoringModifiers:base::SysUTF8ToNSString(plain)
+                            isARepeat:NO
+                              keyCode:static_cast<unsigned short>(code)];
+      objc_setAssociatedObject(key, &kMadeFor, watcher_,
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      if (type == NSEventTypeKeyDown) {
+        [view_ keyDown:key];
+      } else {
+        [view_ keyUp:key];
+      }
+    }
+  }
+
+  void Type(const std::string& text) override {
+    if (!view_.window || text.empty() ||
+        ![view_ respondsToSelector:@selector(insertText:replacementRange:)]) {
+      return;
+    }
+    // As a way of writing that is not the keyboard's hands text to a page.
+    [static_cast<id>(view_) insertText:base::SysUTF8ToNSString(text)
+                      replacementRange:NSMakeRange(NSNotFound, 0)];
   }
 
  private:
+  // What the page said of its ground, on the way to an exact picture of it.
+  void Grounded(Shared<void(std::string)> once, base::Value dark) {
+    Snap(true, dark.GetIfBool().value_or(false), once);
+  }
+
+  void Snap(bool exact, bool dark, Shared<void(std::string)> once) {
+    WKSnapshotConfiguration* how = nil;
+    if (exact) {
+      how = [[WKSnapshotConfiguration alloc] init];
+      // A page that no window shows is drawn for the picture alone: there is
+      // no next time it is shown to wait for.
+      how.afterScreenUpdates = view_.window != nil;
+    }
+    WKWebView* const view = view_;
+    [view_ takeSnapshotWithConfiguration:how
+                       completionHandler:^(NSImage* image, NSError* error) {
+                         if (once->data) {
+                           std::move(once->data)
+                               .Run(exact ? Exactly(image, view, dark)
+                                          : Packed(image));
+                         }
+                       }];
+  }
+
+  // Where the page stands while the browser's window is not showing it: in
+  // the room while something works in it, and nowhere otherwise.
+  void Settle() {
+    NSWindow* const in = view_.window;
+    if (attended_ && !in) {
+      if (!room_) {
+        room_ = [[AerProtectedRoom alloc]
+            initWithContentRect:NSMakeRect(0, 0, 1280, 800)
+                      styleMask:NSWindowStyleMaskBorderless
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        room_.releasedWhenClosed = NO;
+        room_.alphaValue = 0;
+        room_.ignoresMouseEvents = YES;
+        room_.hasShadow = NO;
+        room_.excludedFromWindowsMenu = YES;
+        room_.collectionBehavior =
+            NSWindowCollectionBehaviorTransient |
+            NSWindowCollectionBehaviorIgnoresCycle |
+            NSWindowCollectionBehaviorFullScreenNone |
+            NSWindowCollectionBehaviorStationary |
+            NSWindowCollectionBehaviorCanJoinAllSpaces;
+        room_.level = CGWindowLevelForKey(kCGDesktopWindowLevelKey) - 1;
+      }
+      [room_ setContentSize:room_size_.IsEmpty()
+                                ? NSMakeSize(1280, 800)
+                                : NSMakeSize(room_size_.width(),
+                                             room_size_.height())];
+      [room_ setFrameOrigin:NSScreen.screens.firstObject.frame.origin];
+      [room_ orderBack:nil];
+      view_.hidden = NO;
+      view_.frame = room_.contentView.bounds;
+      [room_.contentView addSubview:view_];
+      [room_ makeFirstResponder:view_];
+    } else if (!attended_ && InRoom()) {
+      [view_ removeFromSuperview];
+    }
+    if (room_ && !InRoom()) {
+      [room_ orderOut:nil];
+    }
+    Looks();
+    // A page nobody sees is not to take the whole screen.
+    view_.configuration.preferences.elementFullscreenEnabled = !InRoom();
+  }
+
+  bool InRoom() { return room_ && view_.window == room_; }
+
+  // Tells the engine whether to look if its window can be seen. It is not to
+  // look while its page stands in the room, which nobody can see, nor at all
+  // where the command line says so.
+  void Looks() {
+    const SEL looks = NSSelectorFromString(kSetLooks);
+    if ([view_ respondsToSelector:looks]) {
+      using Takes = void (*)(id, SEL, BOOL);
+      reinterpret_cast<Takes>([view_ methodForSelector:looks])(
+          view_, looks, !(seen_behind_ || InRoom()));
+    }
+  }
+
+  // The programs every page to come is given: Aer's own, and while something
+  // other than a person is at the wheel, the line that says so to a page
+  // that asks.
+  void Scripts() {
+    WKUserContentController* const pages =
+        view_.configuration.userContentController;
+    [pages removeAllUserScripts];
+    if (!program_.empty()) {
+      [pages addUserScript:ProgramOf(program_)];
+    }
+    if (driven_) {
+      [pages addUserScript:[[WKUserScript alloc]
+                                 initWithSource:Wheel(true)
+                                  injectionTime:
+                                      WKUserScriptInjectionTimeAtDocumentStart
+                               forMainFrameOnly:NO
+                                 inContentWorld:WKContentWorld.pageWorld]];
+    }
+  }
+
   void RunIn(WKFrameInfo* frame,
              const std::string& script,
              bool apart,
+             bool telling,
              base::OnceCallback<void(base::Value)> done) {
     const Shared<void(base::Value)> once =
         base::MakeRefCounted<
@@ -540,9 +893,24 @@ class ProtectedMac : public Protected {
                    value = std::move(*read);
                  }
                }
-               if (once->data) {
-                 std::move(once->data).Run(std::move(value));
+               if (!once->data) {
+                 return;
                }
+               if (!telling) {
+                 std::move(once->data).Run(std::move(value));
+                 return;
+               }
+               base::DictValue said;
+               if (error) {
+                 NSString* const why =
+                     error.userInfo[@"WKJavaScriptExceptionMessage"];
+                 said.Set("error", TextOf(why.length
+                                              ? why
+                                              : error.localizedDescription));
+               } else {
+                 said.Set("value", std::move(value));
+               }
+               std::move(once->data).Run(base::Value(std::move(said)));
              }];
   }
 
@@ -569,6 +937,15 @@ class ProtectedMac : public Protected {
 
   WKWebView* __strong view_;
   AerProtectedWatcher* __strong watcher_;
+  // The window nobody sees, once the page has stood in it; whether something
+  // other than a person is at work in the page, and at its wheel; and how
+  // large the page is to stand there.
+  AerProtectedRoom* __strong room_;
+  bool attended_ = false;
+  bool driven_ = false;
+  gfx::Size room_size_;
+  // The command line has it that a window behind others counts as seen.
+  bool seen_behind_ = false;
   bool sounding_ = false;
   // Silenced by the person, and by the command line.
   bool muted_ = false;
@@ -581,6 +958,7 @@ class ProtectedMac : public Protected {
   Protected::Opened opened_;
   base::RepeatingClosure closed_;
   base::RepeatingCallback<void(base::Value)> said_;
+  base::WeakPtrFactory<ProtectedMac> weak_{this};
 };
 
 bool Protected::Possible() {
@@ -596,7 +974,49 @@ std::unique_ptr<Protected> Protected::Make(const base::FilePath& store,
 
 }  // namespace aer
 
+@implementation AerProtectedRoom
+
+// Only the web engine is told that this window has the keyboard, so that its
+// page takes itself for the one that is written in. Whoever else asks hears
+// the truth, which is that it never has it.
+- (BOOL)isKeyWindow {
+  Dl_info from;
+  return dladdr(__builtin_return_address(0), &from) && from.dli_fname &&
+         [@(from.dli_fname) containsString:@"/WebKit.framework/"];
+}
+
+- (BOOL)canBecomeKeyWindow {
+  return NO;
+}
+
+- (BOOL)canBecomeMainWindow {
+  return NO;
+}
+
+@end
+
 @implementation AerProtectedView
+
+@synthesize moved = _moved;
+
+// The engine puts the keyboard under the system's lock while a password is
+// written in its page, and lifts the lock when it gives the keyboard up. A
+// view that is taken out of its window is not asked to give it up, and the
+// lock would stay for as long as Aer runs: so it gives it up first.
+- (void)viewWillMoveToWindow:(NSWindow*)window {
+  NSWindow* const from = self.window;
+  if (from && from != window && from.firstResponder == self) {
+    [from makeFirstResponder:nil];
+  }
+  [super viewWillMoveToWindow:window];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  if (self.moved) {
+    self.moved();
+  }
+}
 
 // Out of the menu the engine opens under the pointer go the things Aer has no
 // place for yet: keeping a file, which nothing here would show, and what
@@ -641,6 +1061,18 @@ std::unique_ptr<Protected> Protected::Make(const base::FilePath& store,
 
 - (void)forget {
   _owner = nullptr;
+}
+
+- (void)unused:(NSEvent*)key {
+  if (_owner) {
+    _owner->Unused(key);
+  }
+}
+
+// A page in the window nobody sees has nobody to put a question to.
+- (BOOL)unseen:(WKWebView*)webView {
+  return !webView.window ||
+         [webView.window isKindOfClass:[AerProtectedRoom class]];
 }
 
 - (void)observeValueForKeyPath:(NSString*)keyPath
@@ -706,6 +1138,17 @@ std::unique_ptr<Protected> Protected::Make(const base::FilePath& store,
   }
 }
 
+// A video of the page's is out in the system's small window, and the person
+// pressed the button there that sends it back to its tab. The engine asks
+// this of whoever shows its pages, without a name of its own in the public
+// headers; it is not asked when the window is closed or the page itself
+// calls the video home.
+- (void)_webViewFullscreenMayReturnToInline:(WKWebView*)webView {
+  if (_owner) {
+    _owner->Returns();
+  }
+}
+
 - (void)webView:(WKWebView*)webView
     runJavaScriptAlertPanelWithMessage:(NSString*)message
                       initiatedByFrame:(WKFrameInfo*)frame
@@ -713,7 +1156,7 @@ std::unique_ptr<Protected> Protected::Make(const base::FilePath& store,
   NSAlert* const alert = [[NSAlert alloc] init];
   alert.messageText = frame.request.URL.host ?: @"";
   alert.informativeText = message;
-  if (!webView.window) {
+  if ([self unseen:webView]) {
     completionHandler();
     return;
   }
@@ -732,7 +1175,7 @@ std::unique_ptr<Protected> Protected::Make(const base::FilePath& store,
   alert.informativeText = message;
   [alert addButtonWithTitle:@"OK"];
   [alert addButtonWithTitle:@"Cancel"];
-  if (!webView.window) {
+  if ([self unseen:webView]) {
     completionHandler(NO);
     return;
   }
@@ -750,7 +1193,7 @@ std::unique_ptr<Protected> Protected::Make(const base::FilePath& store,
   NSOpenPanel* const panel = [NSOpenPanel openPanel];
   panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
   panel.canChooseDirectories = parameters.allowsDirectories;
-  if (!webView.window) {
+  if ([self unseen:webView]) {
     completionHandler(nil);
     return;
   }

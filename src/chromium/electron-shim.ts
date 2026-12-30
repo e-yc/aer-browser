@@ -42,9 +42,9 @@ const unnamed = new Map<string, any>();
 // come. The host cannot reach such a page as it reaches Chromium's. It reads it through the shell, and is told
 // here which tabs those are.
 const drawn = new Map<string, string>();
-const tellDrawn = (id: string, url: string | null) => {
+const tellDrawn = (id: string, stands: string | null) => {
   const target = targetOf.get(id);
-  if (target) tellHost("host:drawn", { target, id, url });
+  if (target) tellHost("host:drawn", { target, id, url: stands === null ? null : stands.split("\n")[0], there: stands !== null && stands.endsWith("\nthere") });
 };
 // The program for those pages has two parts: what the shell carries, which says what plays, and the sites'
 // own readers, which the host has. The browser is given both as one, whenever either is new.
@@ -78,7 +78,7 @@ function catchUp() {
     unheard.delete("host:drawn");
     for (const [channel, payload] of unheard) tellHost(channel, payload);
     unheard.clear();
-    for (const [id, stands] of drawn) tellDrawn(id, stands.split("\n")[0]);
+    for (const [id, stands] of drawn) tellDrawn(id, stands);
   },
   // For the host, when a newer build is to take this one's place: whether the
   // browser is up to it, and what the shell has that is kept nowhere else.
@@ -106,7 +106,7 @@ function catchUp() {
       const stands = payload.url + "\n" + (payload.loading ? "coming" : "there");
       if (payload.protected && payload.url && drawn.get(payload.id) !== stands) {
         drawn.set(payload.id, stands);
-        tellDrawn(payload.id, payload.url);
+        tellDrawn(payload.id, stands);
       } else if (payload.protected === false && drawn.delete(payload.id)) tellDrawn(payload.id, null);
     }
     if (channel === "tab:remove") drawn.delete(payload);

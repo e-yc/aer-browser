@@ -10,7 +10,7 @@
 // build of the fork there. The tests go on from one another.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hosted, STAND_IN, closeAll, sleep, startSite, until } from "./harness.mjs";
 
@@ -49,6 +49,26 @@ const menuHas = async (id, label) => {
   await until("the menu to go", () => aer.shell.eval(`!document.querySelector(".menu-layer")`));
   return labels.includes(label);
 };
+// What an agent asks of Aer, as its tools do: at the door the host keeps on this machine for them.
+async function ask(command, args) {
+  const { address, token } = JSON.parse(readFileSync(join(aer.profile, "aer-host", "agent.json"), "utf8"));
+  const got = await (await fetch(address, { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: quoted({ command, args }) })).json();
+  if (got.error) throw new Error(got.error);
+  return got.result;
+}
+// How large a picture is, and the colour at one place in it, as the shell's own page makes them out.
+const pictured = (png, x, y) =>
+  aer.shell.eval(`new Promise(done => {
+    const image = new Image();
+    image.onload = () => {
+      const on = Object.assign(document.createElement("canvas"), { width: image.naturalWidth, height: image.naturalHeight });
+      const pen = on.getContext("2d");
+      pen.drawImage(image, 0, 0);
+      done({ size: [image.naturalWidth, image.naturalHeight], at: [...pen.getImageData(${x}, ${y}, 1, 1).data] });
+    };
+    image.onerror = () => done(null);
+    image.src = "data:image/png;base64," + ${quoted(png)};
+  })`);
 const sitesShown = () => aer.shell.eval(`[...document.querySelectorAll('[aria-label="Sites in protected tabs"] .extension span')].map(s => s.innerText)`);
 
 before(async () => {
@@ -237,6 +257,117 @@ test("what plays there is told as it is for any tab, and the card's buttons work
   await aer.shell.eval(`aer.closeTab(${quoted(song)})`);
 });
 
+// The system's small video window is the system's own, on the person's screen whatever the browser's windows are.
+// So the video here only notes what it is asked and says it did it: that a film under protection really goes out
+// there and comes home, from a tab in front and from one that is away, was tried once by hand with a public film.
+const SMALL_WINDOW = `
+  const v = document.querySelector("#v");
+  let mode = "inline";
+  const turn = to => to !== mode && ((mode = to), v.dispatchEvent(new Event("webkitpresentationmodechanged", { bubbles: true })));
+  v.asked = [];
+  Object.defineProperty(v, "webkitPresentationMode", { get: () => mode, configurable: true });
+  v.webkitSupportsPresentationMode = () => true;
+  v.webkitSetPresentationMode = to => (v.asked.push(to === "inline" ? "home" : "out"), turn(to));
+  // The person presses the cross on the small window.
+  v.closedByHand = () => turn("inline");
+  return true`;
+
+test("a film that plays there follows the person out of its tab and comes home with them", { skip }, async () => {
+  await aer.visit(site.origin + "/film");
+  const film = await until("the new tab", async () => (id => (id && ![first, second, third].includes(id) ? id : null))(await front()));
+  await drawnBy(film, "the computer's", "Aer test film");
+  // In the room of Aer's own program in the page, where the video is the same one.
+  const apart = script => aer.shell.eval(`aer.runProtected(${quoted(film)}, ${quoted(script)}, true)`);
+  const asked = () => apart(`return document.querySelector("#v").asked`);
+  const playing = () => aer.shell.eval(`__t.media[${quoted(film)}] ?? null`);
+  const goTo = async id => {
+    await aer.pressTab(id);
+    await until("that tab in front", async () => (await front()) === id);
+  };
+  await apart(SMALL_WINDOW);
+  await inPage(film, `document.querySelector("#start").click(); return true`);
+  let media = await until("the film to be told as playing", async () => (now => (now?.playing && now.video ? now : null))(await playing()));
+  assert.equal(media.floating, false);
+  assert.ok(media.can.includes("enter-picture-in-picture"));
+
+  // The person goes to another tab: the film goes out by itself, and the card says where it is.
+  await goTo(third);
+  await until("the film to be sent out", async () => (await asked()).join() === "out");
+  media = await until("it to be told as out", async () => (now => (now?.floating ? now : null))(await playing()));
+  assert.ok(media.can.includes("exit-picture-in-picture") && media.playing);
+  // Back in its tab, it is called home.
+  await goTo(film);
+  await until("the film to be called home", async () => (await asked()).join() === "out,home");
+  await until("it to be told as home", async () => (await playing())?.floating === false);
+
+  // Gone again at once: the system would take the window back while the last one is still on its way home, so it is
+  // not asked for yet. It is asked for a moment later.
+  await goTo(third);
+  await sleep(900);
+  assert.equal((await asked()).join(), "out,home");
+  await until("the film to be sent out once that has passed", async () => (await asked()).join() === "out,home,out", 6000);
+  // The person closes the small window: the film stays in its tab however long they are away, whoever asks.
+  await apart(`document.querySelector("#v").closedByHand(); return true`);
+  await sleep(2600);
+  await aer.shell.eval(`aer.mediaAct(${quoted(film)}, "leave")`);
+  await sleep(600);
+  assert.equal((await asked()).join(), "out,home,out");
+  await goTo(film);
+  await sleep(400);
+  assert.equal((await asked()).join(), "out,home,out");
+
+  // Lifted out by the person's own press on the card, it is theirs: it stays out when they leave and when they are back.
+  await aer.shell.eval(`aer.mediaAct(${quoted(film)}, "enter-picture-in-picture")`);
+  await until("the film to be out by hand", async () => (await asked()).join() === "out,home,out,out");
+  await goTo(third);
+  await sleep(3000);
+  await goTo(film);
+  await sleep(500);
+  assert.equal((await asked()).join(), "out,home,out,out");
+  await aer.shell.eval(`aer.mediaAct(${quoted(film)}, "exit-picture-in-picture")`);
+  await until("the film to be put back", async () => (await asked()).join() === "out,home,out,out,home");
+});
+
+test("the button on the small window that sends a film back brings its tab to the front", { skip }, async () => {
+  const film = await front();
+  const apart = script => aer.shell.eval(`aer.runProtected(${quoted(film)}, ${quoted(script)}, true)`);
+  const asked = () => apart(`return document.querySelector("#v").asked.slice(5)`);
+  await sleep(2300);
+  await aer.pressTab(third);
+  await until("another tab in front", async () => (await front()) === third);
+  await until("the film to be sent out", async () => (await asked()).join() === "out");
+  // The engine tells the browser of that press before the film lands; told so, the browser brings the tab forward, and
+  // the film is called home as for any tab the person comes back to.
+  await apart(`webkit.messageHandlers.aer.postMessage(JSON.stringify({ front: true })); return true`);
+  await until("the film's tab in front", async () => (await front()) === film);
+  await until("the film to be called home", async () => (await asked()).join() === "out,home");
+});
+
+test("with video not following, a film stays in its tab", { skip }, async () => {
+  const film = await front();
+  const apart = script => aer.shell.eval(`aer.runProtected(${quoted(film)}, ${quoted(script)}, true)`);
+  const asked = () => apart(`return document.querySelector("#v").asked.slice(7)`);
+  const follows = async word => {
+    await aer.shell.eval(`aerBridge.emit("shortcut", "settings")`);
+    await until("the choice", () => aer.shell.eval(`!!document.querySelector('[aria-label="Video follows you out of its tab"]')`));
+    await aer.shell.eval(`[...document.querySelectorAll('[aria-label="Video follows you out of its tab"] button')].find(b => b.innerText === ${quoted(word)}).click()`);
+    await aer.shell.eval(`document.querySelector(".settings-done").click()`);
+    await until("the settings to go", () => aer.shell.eval(`!document.querySelector(".settings")`));
+  };
+  await follows("Off");
+  await sleep(2300);
+  await aer.pressTab(third);
+  await until("another tab in front", async () => (await front()) === third);
+  await sleep(3200);
+  assert.deepEqual(await asked(), []);
+  assert.equal((await aer.shell.eval(`__t.media[${quoted(film)}] ?? null`))?.playing, true);
+  await aer.pressTab(film);
+  await until("the film's tab in front", async () => (await front()) === film);
+  await follows("On");
+  await aer.shell.eval(`aerBridge.emit("shortcut", "close-tab")`);
+  await until("the film's tab to be gone", async () => !(await aer.tabs()).some(t => t.id === film));
+});
+
 test("words are looked for in it, counted, and gone through in turn", { skip }, async () => {
   await aer.pressTab(third);
   await until("the tab in front", async () => (await front()) === third);
@@ -330,6 +461,109 @@ test("a window its own program opens is a tab tied to it: the two speak across, 
   assert.equal(await inPage(opened.id, `return window.opener ? window.opener.document.title : "nobody"`), "Aer test opener");
   await inPage(opened.id, `setTimeout(() => window.close(), 50); return true`);
   await until("its tab to go with it", async () => !(await aer.tabs()).some(t => t.id === opened.id));
+});
+
+// An agent's tab: one it opened itself, out of sight, which only it works in.
+let desk;
+let ownTabs;
+
+test("an agent's tab at such a site is drawn by that engine too, and what it reads, presses and types there reaches the page", { skip }, async () => {
+  const here = await front();
+  ownTabs = (await aer.tabs()).map(t => t.id).sort();
+  const opened = await ask("aer_open_page", { url: site.origin + "/desk" });
+  desk = opened.id;
+  assert.deepEqual([opened.protected, opened.title, opened.url], [true, "Aer test desk", site.origin + "/desk"]);
+  assert.equal(await front(), here, "the person's own tab stays in front");
+  assert.match(await ask("aer_read", { id: desk }), /Press/);
+  // Out of sight it goes on as it would in front, as large as the page there, and says to a page that asks that
+  // something other than a person is at the wheel.
+  const stands = await ask("aer_eval", { id: desk, code: `({ seen: document.visibilityState, written: document.hasFocus(), driven: navigator.webdriver, size: [innerWidth, innerHeight], frames })` });
+  assert.deepEqual([stands.seen, stands.written, stands.driven], ["visible", true, true]);
+  assert.deepEqual(stands.size, await inPage(third, `return [innerWidth, innerHeight]`));
+  await until("it to be drawn again and again", async () => (await ask("aer_eval", { id: desk, code: "frames" })) > stands.frames + 5);
+  // A press by its place comes as from the pointer, and what is typed as from the keyboard.
+  await ask("aer_click", { id: desk, x: 140, y: 70 });
+  await until("the press", async () => (await ask("aer_eval", { id: desk, code: "b.textContent" })) === "pressed");
+  const field = () => ask("aer_eval", { id: desk, code: "it.value" });
+  await ask("aer_type", { id: desk, selector: "#it", text: "hello" });
+  for (const keys of ["left", "backspace"]) await ask("aer_key", { id: desk, keys });
+  await until("a letter to be taken back", async () => (await field()) === "helo");
+  // Some of it is taken back, all of it typed over, and then the form is sent.
+  await ask("aer_key", { id: desk, keys: "ctrl+a" });
+  await ask("aer_key", { id: desk, keys: "shift+x" });
+  await until("all of it to be typed over", async () => (await field()) === "X");
+  await ask("aer_key", { id: desk, keys: "enter" });
+  await until("the form to be sent", async () => (await ask("aer_eval", { id: desk, code: "document.title" })) === "sent X");
+  const got = await ask("aer_eval", { id: desk, code: "got" });
+  for (const one of ["click true", "keydown Enter true", "beforeinput insertText true"]) assert.ok(got.includes(one), one + " is not among: " + got.join(", "));
+  assert.deepEqual(got.filter(each => !each.endsWith(" true")), [], "all of it came as from a person's hands");
+});
+
+test("a key such a page does not take goes no further: not to the person's tab, nor to the menu bar", { skip }, async () => {
+  const here = await front();
+  await ask("aer_eval", { id: desk, code: "document.activeElement.blur(), got.splice(0).length" });
+  // Close this tab, open another, write an address, quit: as the menu bar would take them from the person.
+  for (const keys of ["q", "cmd+w", "cmd+t", "cmd+l", "cmd+q", "escape"]) await ask("aer_key", { id: desk, keys });
+  await until("the keys in the page", async () => (await ask("aer_eval", { id: desk, code: "got.length" })) >= 6);
+  await sleep(700);
+  assert.ok(aer.alive(), "the browser exited: " + (aer.fatal() ?? "no reason in its log"));
+  assert.deepEqual((await aer.tabs()).length, ownTabs.length + 1);
+  assert.equal(await front(), here);
+  assert.equal(await aer.shell.eval(`!document.querySelector(".newtab")`), true, "no new tab was asked for");
+});
+
+test("an agent's picture of such a page has one point for each point of the page", { skip }, async () => {
+  const size = await ask("aer_eval", { id: desk, code: "[innerWidth, innerHeight]" });
+  const { png } = await ask("aer_screenshot", { id: desk });
+  const patch = await pictured(png, 350, 70);
+  assert.deepEqual(patch.size, size);
+  // What is seen at a place in the picture is what a press at that place meets: the red patch, and the page's ground beside it.
+  assert.ok(patch.at[0] > 150 && patch.at[1] < 90 && patch.at[2] < 90, "at the patch: " + patch.at);
+  const ground = await pictured(png, 500, 70);
+  assert.ok(ground.at.slice(0, 3).every(part => part > 200), "beside it: " + ground.at);
+});
+
+test("a list of choices there is not pressed open, where nobody would see it; it is given the keyboard and named", { skip }, async () => {
+  assert.match(await ask("aer_click", { id: desk, x: 140, y: 270 }), /^not pressed: at that place is a list of choices/);
+  assert.equal(await ask("aer_eval", { id: desk, code: "document.activeElement.id" }), "pick");
+  assert.equal(await ask("aer_eval", { id: desk, code: `(pick.value = "two", pick.value)` }), "two");
+});
+
+test("what an agent runs there gives back its value, awaited, or says why there is none", { skip }, async () => {
+  assert.equal(await ask("aer_eval", { id: desk, code: "new Promise(done => setTimeout(() => done(7), 50))" }), 7);
+  assert.equal(await ask("aer_eval", { id: desk, code: "const a = 20; a + 1" }), 21);
+  await assert.rejects(ask("aer_eval", { id: desk, code: "nothing.here" }), /nothing/);
+});
+
+test("a link an agent follows there into a tab of its own does not take the person's place", { skip }, async () => {
+  const here = await front();
+  const before = (await aer.tabs()).map(t => t.id);
+  await ask("aer_click", { id: desk, x: 60, y: 330 });
+  const opened = await until("the tab it opened", async () => (await aer.tabs()).find(t => !before.includes(t.id)));
+  await drawnBy(opened.id, "the computer's", "Aer test three");
+  assert.equal(await front(), here);
+  // Closed as the browser tells the shell of a tab that has gone.
+  await aer.shell.eval(`aerBridge.emit("tab:remove", ${quoted(opened.id)})`);
+  await until("that tab to go", async () => !(await aer.tabs()).some(t => t.id === opened.id));
+});
+
+test("it goes where the agent sends it, is listed as it stands, and closes at the agent's word", { skip }, async () => {
+  const next = await ask("aer_navigate", { id: desk, url: site.origin + "/two" });
+  assert.deepEqual([next.protected, next.title, next.url], [true, "Aer test two", site.origin + "/two"]);
+  assert.deepEqual((await ask("aer_list", {})).filter(each => each.kind === "page").map(each => [each.id, each.title, each.protected]), [[desk, "Aer test two", true]]);
+  assert.equal(await ask("aer_close", { id: desk }), "closed");
+  await until("its tab to go", async () => (await aer.tabs()).length === ownTabs.length);
+  assert.deepEqual((await aer.tabs()).map(t => t.id).sort(), ownTabs);
+});
+
+test("an agent can ask for a protected tab at a site that is on no list, and the tab stays one wherever it is sent", { skip }, async () => {
+  const opened = await ask("aer_open_page", { url: other + "/one", protected: true });
+  assert.deepEqual([opened.protected, opened.title, opened.url], [true, "Aer test one", other + "/one"]);
+  assert.deepEqual(await chromiums().then(all => all.filter(url => url.startsWith(other))), []);
+  const next = await ask("aer_navigate", { id: opened.id, url: other + "/two" });
+  assert.deepEqual([next.protected, next.title, next.url], [true, "Aer test two", other + "/two"]);
+  await ask("aer_close", { id: opened.id });
+  await until("its tab to go", async () => (await aer.tabs()).length === ownTabs.length);
 });
 
 test("a page of another site that is refused protected playback is offered a protected tab, if the person had pressed something", { skip }, async () => {

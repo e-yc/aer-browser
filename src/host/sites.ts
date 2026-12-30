@@ -794,6 +794,10 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
       seen(url);
       void follow(page);
     },
+    /** The shell's name for the tab whose page the computer's own engine draws, or null where Chromium draws it. */
+    drawnTab: (target: string) => drawn.get(target)?.drawn ?? null,
+    /** And where that page is at. */
+    drawnUrl: (target: string) => drawn.get(target)?.url ?? null,
     gone(target: string) {
       drawn.delete(target);
       turns.delete(target);

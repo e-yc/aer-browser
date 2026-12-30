@@ -36,8 +36,59 @@ if (!globalThis.aerAct) {
   const askNetflix = (seconds: number) =>
     `(() => { const all = netflix.appContext.state.playerApp.getAPI().videoPlayer; const ids = all.getAllPlayerSessionIds(); all.getVideoPlayerBySessionId(ids.find(each => String(each).startsWith("watch")) ?? ids[0]).seek(${Math.round(Math.max(0, seconds) * 1000)}); })()`;
   type Floats = HTMLVideoElement & { webkitSupportsPresentationMode?: (mode: string) => boolean; webkitSetPresentationMode?: (mode: string) => void; webkitPresentationMode?: string };
+  const out = (video: Floats) => video.webkitPresentationMode === "picture-in-picture";
+
+  // A video that plays with its sound on follows the person out of its tab, into the system's small window, and
+  // comes home when they are back. One they lifted out themselves stays out, and one they put back or closed while
+  // away stays in until they have been back.
+  let followed: Floats | null = null;
+  let kept = false;
+  // The system takes a window back when it is asked for while the one before is still on its way home.
+  let cameHome = -Infinity;
+  const SETTLES = 2200;
+  addEventListener(
+    "webkitpresentationmodechanged",
+    event => {
+      const video = event.target as Floats;
+      if (!(video instanceof HTMLVideoElement) || out(video)) return;
+      cameHome = performance.now();
+      if (video === followed) {
+        followed = null;
+        kept = true;
+      }
+    },
+    true,
+  );
+  let away = false;
+  const leave = () => {
+    away = true;
+    if (kept || (followed && out(followed))) return false;
+    followed = null;
+    if (performance.now() - cameHome < SETTLES) return false;
+    const video = loaded()
+      .filter((each): each is Floats => each instanceof HTMLVideoElement && !each.paused && !each.ended && each.readyState > 2 && each.videoWidth > 0 && !each.muted && each.volume > 0)
+      .sort((a, b) => weight(b) - weight(a))[0];
+    if (!video || out(video) || video.webkitSupportsPresentationMode?.("picture-in-picture") !== true) return false;
+    followed = video;
+    video.webkitSetPresentationMode?.("picture-in-picture");
+    return true;
+  };
+  const home = () => {
+    const video = followed;
+    followed = null;
+    kept = false;
+    away = false;
+    if (!video) return false;
+    if (out(video)) video.webkitSetPresentationMode?.("inline");
+    // Sent out an instant before the person was back, it may only now get there.
+    else setTimeout(() => !away && !followed && out(video) && video.webkitSetPresentationMode?.("inline"), 500);
+    return true;
+  };
 
   globalThis.aerAct = (action, seconds) => {
+    // These two are about the tab, whatever plays in it or does not.
+    if (action === "leave") return leave();
+    if (action === "home") return home();
     const one = chief();
     if (!one) return false;
     const to = (place: number) => {

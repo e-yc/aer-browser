@@ -17,6 +17,7 @@ import * as http from "node:http";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { Script } from "node:vm";
 import { AgentTask, makeClient, type AgentEvent, type Effort } from "../main/agent";
 import { ClaudeCodeTask } from "../main/claude-code";
 import { recall, remember } from "../main/memory";
@@ -258,9 +259,46 @@ async function attend(page: Page, who: string, on: boolean) {
   else those.delete(who);
   attending.set(page.session, those);
   if (before === those.size > 0) return;
+  // A page the computer's own engine draws goes on in a window nobody sees, which the browser keeps for it.
+  const tab = drawnOf(page);
+  if (tab && drivesDrawn) void driveDrawn(tab, { what: "attend", on }).catch(() => {});
   await cdp("Emulation.setFocusEmulationEnabled", { enabled: on }, page.session);
   // It hears a press once it has been drawn.
-  if (on) await Promise.race([evaluate(page, "new Promise(drawn => requestAnimationFrame(() => setTimeout(drawn)))").catch(() => {}), new Promise(r => setTimeout(r, 700))]);
+  const drawn = "new Promise(drawn => requestAnimationFrame(() => setTimeout(drawn)))";
+  if (on) await Promise.race([(tab && drivesDrawn ? inDrawnPage(tab, "await " + drawn) : evaluate(page, drawn)).catch(() => {}), sleep(700)]);
+}
+
+// ---- a page the computer's own web engine draws, for something other than a person
+//
+// Chromium's page for such a tab is an empty one that nothing can be read from or pressed in. The browser has
+// that engine's ear: it is asked through the shell, and does there what an agent's tools do in Chromium's pages.
+
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+/** Whether this browser can have something other than a person work in such a page. An older one cannot. */
+let drivesDrawn = false;
+/** Whether the person has any site open in protected tabs. */
+let protects = false;
+/** The tabs of that engine whose page has come, by target. */
+const drawnThere = new Set<string>();
+const TOO_OLD = "this Aer cannot yet work in a protected tab: it needs a newer build of the browser";
+function askShell(expression: string, ms = 30_000): Promise<any> {
+  if (!shell) return Promise.reject(new Error("Aer's window is not there to ask through"));
+  return Promise.race([evaluate(shell, expression), new Promise((_, fail) => setTimeout(() => fail(new Error("the page took too long to answer")), ms).unref())]);
+}
+/** The shell's name for the tab, where the computer's own engine draws this page. */
+const drawnOf = (page: Page) => sites.drawnTab(page.target);
+/** What the browser does there for something other than a person: see Protected, in the browser's own code. */
+async function driveDrawn(tab: string, what: Record<string, unknown>): Promise<unknown> {
+  if (!drivesDrawn) throw new Error(TOO_OLD);
+  return askShell(`aer.driveProtected(${JSON.stringify(tab)}, ${JSON.stringify(what)})`);
+}
+/** Runs the body of a function in such a page, apart from the page's own programs or among them, and gives what it returned. */
+async function inDrawnPage(tab: string, body: string, apart = true): Promise<any> {
+  if (!drivesDrawn) throw new Error(TOO_OLD);
+  const said = await askShell(`aer.runProtected(${JSON.stringify(tab)}, ${JSON.stringify(body)}, ${apart}, true)`);
+  if (!said || typeof said !== "object") throw new Error("the page did not answer");
+  if (typeof said.error === "string") throw new Error(said.error);
+  return said.value;
 }
 
 // ---- the shell's calls
@@ -274,7 +312,15 @@ async function adoptShell(page: Page) {
   await evaluate(page, "window.aerBridge?.hosted?.()").catch(() => {});
   sites.all();
   // Where a tab can be drawn by the computer's own engine, a page that is refused protected playback is worth noticing.
-  void evaluate(page, "window.aerBridge?.can?.()").then(can => Array.isArray(can) && can.includes("protected") && sites.noticing(), () => {});
+  void evaluate(page, "window.aerBridge?.can?.()").then(
+    can => {
+      if (!Array.isArray(can)) return;
+      if (can.includes("protected")) sites.noticing();
+      // And whether something other than a person can work in such a tab.
+      drivesDrawn = can.includes("driven");
+    },
+    () => {},
+  );
   beFound();
 }
 // What a shell that has only just come up cannot know: the browser tells it of the
@@ -493,17 +539,26 @@ async function findAgents() {
 // may only be thinking; in the person's own tabs it is no.
 const driven = new Map<string, NodeJS.Timeout>(); // by session
 const attended = new Map<string, NodeJS.Timeout>();
+// Whether this is the first there is to do in a page for some time. `after` is for when there has been nothing for that long.
+const first = (timers: Map<string, NodeJS.Timeout>, page: Page, ms: number, after: () => Promise<unknown>) => {
+  const running = timers.get(page.session);
+  clearTimeout(running);
+  timers.set(page.session, setTimeout(() => (timers.delete(page.session), void after().catch(() => {})), ms).unref());
+  return !running;
+};
+// For an agent that looks at a page or works in it, the page goes on as it would in front, and for a minute after.
+async function look(page: Page) {
+  if (first(attended, page, 60_000, () => attend(page, "agent", false))) await attend(page, "agent", true).catch(() => {});
+}
 async function drive(page: Page) {
-  // Whether this is the first there is to do for some time. `after` is for when there has been nothing for that long.
-  const first = (timers: Map<string, NodeJS.Timeout>, ms: number, after: () => Promise<unknown>) => {
-    const running = timers.get(page.session);
-    clearTimeout(running);
-    timers.set(page.session, setTimeout(() => (timers.delete(page.session), void after().catch(() => {})), ms).unref());
-    return !running;
+  const tell = (enabled: boolean) => {
+    // A page the computer's own engine draws is told by the browser.
+    const tab = drawnOf(page);
+    if (tab && drivesDrawn) void driveDrawn(tab, { what: "driven", on: enabled }).catch(() => {});
+    return cdp("Emulation.setAutomationOverride", { enabled }, page.session);
   };
-  const tell = (enabled: boolean) => cdp("Emulation.setAutomationOverride", { enabled }, page.session);
-  if (first(driven, 600_000, () => tell(false))) await tell(true).catch(() => {});
-  if (first(attended, 60_000, () => attend(page, "agent", false))) await attend(page, "agent", true).catch(() => {});
+  if (first(driven, page, 600_000, () => tell(false))) await tell(true).catch(() => {});
+  await look(page);
   await sites.touched(page.target);
 }
 const settle = async (page: Page) => {
@@ -518,12 +573,148 @@ const settle = async (page: Page) => {
   }
 };
 const toUrl = (input: string) => (/^[a-z][a-z0-9+.-]*:/i.test(input) ? input : /^[^\s/]+\.[^\s/.]{2,}(\/|$)/.test(input) ? "https://" + input : "https://www.google.com/search?q=" + encodeURIComponent(input));
-const describe = (page: Page) => ({ id: page.target, kind: "page", title: page.title, url: page.url });
+// A tab whose site the computer's own engine draws is handed to it on the way there, and the page is waited for
+// in that engine. Chromium's own page for the tab stands at an empty mark by then; word of the hand-over comes
+// through the shell.
+async function arrive(page: Page) {
+  await settle(page);
+  for (let i = 0; i < 20 && !drawnOf(page) && /^about:blank#/.test(page.url); i++) await sleep(100);
+  const tab = drawnOf(page);
+  if (!tab || !drivesDrawn) return;
+  for (let i = 0; i < 60; i++) {
+    if (drawnThere.has(page.target) && (await inDrawnPage(tab, "return document.readyState").catch(() => "")) === "complete") return;
+    await sleep(250);
+  }
+}
+const describe = async (page: Page) => {
+  const tab = drawnOf(page);
+  if (!tab) return { id: page.target, kind: "page", title: page.title, url: page.url };
+  // What stands in the tab is the other engine's page.
+  const now = drivesDrawn ? await inDrawnPage(tab, "return { title: document.title, url: location.href }").catch(() => null) : null;
+  return { id: page.target, kind: "page", title: String(now?.title ?? ""), url: String(now?.url ?? sites.drawnUrl(page.target) ?? ""), protected: true };
+};
 const KEYS: Record<string, [string, number]> = { enter: ["Enter", 13], tab: ["Tab", 9], escape: ["Escape", 27], backspace: ["Backspace", 8], delete: ["Delete", 46], up: ["ArrowUp", 38], down: ["ArrowDown", 40], left: ["ArrowLeft", 37], right: ["ArrowRight", 39], space: [" ", 32], home: ["Home", 36], end: ["End", 35], pageup: ["PageUp", 33], pagedown: ["PageDown", 34] };
 const MAC_EDITS: Record<"plain" | "command", Record<string, string>> = {
   plain: { backspace: "deleteBackward", delete: "deleteForward", up: "moveUp", down: "moveDown", left: "moveLeft", right: "moveRight", home: "moveToBeginningOfLine", end: "moveToEndOfLine" },
   command: { a: "selectAll", c: "copy", v: "paste", x: "cut", z: "undo" },
 };
+
+// A key as a Mac's keyboard would send it to a page of the Mac's own engine: the keyboard's number for it, what
+// it types, and what the system counts as held with it.
+const HELD = { shift: 1 << 17, ctrl: 1 << 18, alt: 1 << 19, command: 1 << 20, pad: 1 << 21, fn: 1 << 23 };
+const MAC_KEYS: Record<string, [number, string, number]> = {
+  enter: [36, "\r", 0], tab: [48, "\t", 0], escape: [53, "\x1b", 0], backspace: [51, "\x7f", 0], space: [49, " ", 0],
+  delete: [117, "\uf728", HELD.fn], up: [126, "\uf700", HELD.pad | HELD.fn], down: [125, "\uf701", HELD.pad | HELD.fn], left: [123, "\uf702", HELD.pad | HELD.fn], right: [124, "\uf703", HELD.pad | HELD.fn],
+  home: [115, "\uf729", HELD.fn], end: [119, "\uf72b", HELD.fn], pageup: [116, "\uf72c", HELD.fn], pagedown: [121, "\uf72d", HELD.fn],
+};
+// The keys that type something, in the order of their numbers.
+const MAC_ROW = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.";
+function macKey(keys: string) {
+  const parts = keys.toLowerCase().split("+").map(part => part.trim());
+  const name = parts.pop() ?? "";
+  const held = (...names: string[]) => names.some(each => parts.includes(each));
+  const known = MAC_KEYS[name];
+  if (!known && [...name].length !== 1) throw new Error("no key is called " + JSON.stringify(name) + "; use one such as enter, tab, escape, backspace, up, or a letter with ctrl, alt, shift or cmd");
+  // What Ctrl does to text elsewhere, Command does on a Mac.
+  const command = held("cmd", "command", "meta") || (held("ctrl") && name in MAC_EDITS.command);
+  const control = held("ctrl") && !command;
+  const plain = known ? known[1] : held("shift") ? name.toUpperCase() : name;
+  // With Control held a letter types the sign that stands for it.
+  const types = !known && control && /^[a-z]$/.test(name) ? String.fromCharCode(name.charCodeAt(0) - 96) : plain;
+  return { code: known ? known[0] : Math.max(0, MAC_ROW.indexOf(name)), types, plain, held: (held("shift") ? HELD.shift : 0) | (control ? HELD.ctrl : 0) | (held("alt", "option") ? HELD.alt : 0) | (command ? HELD.command : 0) | (known ? known[2] : 0) };
+}
+
+// What stands at a place in a page, when it is something that opens outside the page: a list of choices, or a
+// chooser of the system's own. Looked for as far as Aer can see: through the page's own parts and the frames of
+// its own site. It is given the keyboard, and named.
+const CHOOSER_AT = (x: number, y: number) => `
+  const at = (doc, x, y) => {
+    let el = doc.elementFromPoint(x, y);
+    for (let inner; el && el.shadowRoot && (inner = el.shadowRoot.elementFromPoint(x, y)) && inner !== el; ) el = inner;
+    return el;
+  };
+  let [x, y] = [${x}, ${y}];
+  let el = at(document, x, y);
+  for (let depth = 0; depth < 5 && el && /^I?FRAME$/.test(el.tagName); depth++) {
+    let inner = null;
+    try { inner = el.contentDocument; } catch {}
+    if (!inner) break;
+    const box = el.getBoundingClientRect();
+    x -= box.left + el.clientLeft;
+    y -= box.top + el.clientTop;
+    el = at(inner, x, y);
+  }
+  const CHOOSERS = "select, input[type=file], input[type=color], input[type=date], input[type=datetime-local], input[type=month], input[type=week], input[type=time]";
+  const it = el && el.closest ? el.closest(CHOOSERS) || (control => (control && control.matches(CHOOSERS) ? control : null))((el.closest("label") || {}).control) : null;
+  if (!it) return "";
+  it.focus();
+  return it.tagName === "SELECT" ? "a list of choices" : "a field with a chooser of the system's own";`;
+
+// The same tools in a page the computer's own web engine draws.
+async function drawnTool(command: string, args: Record<string, unknown>, page: Page, tab: string): Promise<unknown> {
+  const text = (name: string) => (typeof args[name] === "string" ? (args[name] as string) : "");
+  // Done once the page has had it: what is asked of the page next comes after.
+  const done = async (what: Record<string, unknown>) => {
+    if ((await driveDrawn(tab, what)) !== true) throw new Error("the page is no longer there");
+    await sleep(15);
+    await inDrawnPage(tab, "return 0").catch(() => {});
+  };
+  const found = async (body: string) => {
+    if (!(await inDrawnPage(tab, `const el = document.querySelector(${JSON.stringify(text("selector"))}); if (!el) return false; el.scrollIntoView({ block: "center" }); ${body} return true;`, false))) throw new Error("nothing on the page matches " + text("selector"));
+  };
+  if (command === "aer_read") return String(await inDrawnPage(tab, "return document.body ? document.body.innerText : ''")).slice(0, 60000);
+  if (command === "aer_screenshot") {
+    // It is drawn for the picture as it would be in front.
+    await look(page);
+    const picture = await driveDrawn(tab, { what: "picture" });
+    if (typeof picture !== "string" || !picture.startsWith("data:image/png;base64,")) throw new Error("the page gave no picture of itself");
+    // The system leaves video under protection out of every picture, and whoever looks should not take that for a fault.
+    const kept = await inDrawnPage(tab, `return [...document.querySelectorAll("video")].some(video => video.mediaKeys || video.webkitKeys)`).catch(() => false);
+    return { png: picture.slice(picture.indexOf(",") + 1), ...(kept ? { note: "A video on this page is under protection, and the system leaves such video out of every picture: its place is black or empty here while it plays. Ask the video itself with aer_eval, for its currentTime, paused, readyState and error." } : {}) };
+  }
+  // Looking on is not driving; all the rest is.
+  await drive(page);
+  if (command === "aer_eval") {
+    // One expression is given back as it stands, awaited. Anything longer is run as a program and its last value
+    // given back; in a page that lets no text be run so, as the body of a function, which gives back what it returns.
+    const code = text("code").trim().replace(/;+$/, "");
+    let expression = true;
+    try {
+      new Script("(async () => (" + code + "\n))");
+    } catch {
+      expression = false;
+    }
+    if (expression) return inDrawnPage(tab, `return (${code}\n);`, false);
+    const ran = await inDrawnPage(tab, `try { return { value: await (0, eval)(${JSON.stringify(text("code"))}) }; } catch (error) { if (error instanceof EvalError) return { refused: true }; throw error; }`, false);
+    return ran?.refused ? inDrawnPage(tab, text("code"), false) : ran?.value;
+  }
+  if (command === "aer_navigate") {
+    const url = toUrl(text("url"));
+    if (!/^https?:/i.test(url)) throw new Error("a protected tab goes to addresses of the web only");
+    await done({ what: "load", url });
+    // Word that it has set off comes through the shell, and may take a moment.
+    for (let i = 0; i < 15 && drawnThere.has(page.target); i++) await sleep(100);
+    await arrive(page);
+    return describe(page);
+  }
+  if (command === "aer_click") {
+    if (text("selector")) return await found("el.click();"), "clicked";
+    const [x, y] = [Number(args.x), Number(args.y)];
+    if (Number.isNaN(x) || Number.isNaN(y)) throw new Error("give a selector, or x and y");
+    // Pressed, such a thing would open on the person's screen with no page to be seen under it.
+    const outside = await inDrawnPage(tab, CHOOSER_AT(x, y)).catch(() => "");
+    if (outside) return `not pressed: at that place is ${outside}, which opens outside the page. It has the keyboard now; set its value with aer_eval.`;
+    await done({ what: "press", x, y, clicks: args.double === true ? 2 : 1 });
+    return "clicked";
+  }
+  if (command === "aer_type") {
+    if (text("selector")) await found(`el.focus(); if ("select" in el) el.select();`);
+    await done({ what: "type", text: text("text") });
+    return "typed";
+  }
+  if (command === "aer_key") return await done({ what: "key", ...macKey(text("keys")) }), "pressed";
+  throw new Error("unknown tool: " + command);
+}
 
 // The same tools, by the same names, as the Electron engine offers.
 async function tool(command: string, args: Record<string, unknown>): Promise<unknown> {
@@ -541,8 +732,10 @@ async function tool(command: string, args: Record<string, unknown>): Promise<unk
     const action = text("action");
     if (action === "help") return GUIDE;
     const page = agentTabs.has(text("id")) ? pages.get(text("id")) : undefined;
-    if (!page || !/^https?:/.test(page.url)) throw new Error("no page you can reach has the id " + text("id") + "; see aer_list");
-    const site = new URL(page.url).hostname.replace(/^www\./, "");
+    // Where the computer's own engine draws the tab, the page is at that engine's address.
+    const at = page ? (sites.drawnUrl(page.target) ?? page.url) : "";
+    if (!page || !/^https?:/.test(at)) throw new Error("no page you can reach has the id " + text("id") + "; see aer_list");
+    const site = new URL(at).hostname.replace(/^www\./, "");
     if (action === "show") return { site, code: sites.codeOf(site), report: sites.reportOf(page.target) };
     if (action === "remove") return (await sites.drop(site)) ? "The card for " + site + " is gone." : "There is no card of yours for " + site + ".";
     if (!text("code").trim()) throw new Error("give the card's code");
@@ -555,19 +748,37 @@ async function tool(command: string, args: Record<string, unknown>): Promise<unk
     const kept = await sites.offer(page.target, site, text("code"));
     return kept ? "The person kept it. It now runs on every page of " + site + "." : kept === null ? "The person has not answered, so it was not kept." : "The person did not keep it.";
   }
-  if (command === "aer_list") return [...[...agentTabs].filter(id => pages.has(id)).map(id => describe(pages.get(id)!)), ...[...shells.keys()].filter(id => pages.has(id)).map(id => ({ id, kind: "terminal", title: pages.get(id)!.title }))];
+  if (command === "aer_list") return [...(await Promise.all([...agentTabs].filter(id => pages.has(id)).map(id => describe(pages.get(id)!)))), ...[...shells.keys()].filter(id => pages.has(id)).map(id => ({ id, kind: "terminal", title: pages.get(id)!.title }))];
   if (command === "aer_open_page") {
-    const { targetId } = await cdp("Target.createTarget", { url: toUrl(text("url")), background: true });
+    const url = toUrl(text("url"));
+    // Asked for in a protected tab, whatever its site: the tab is made empty, and handed over before it goes anywhere.
+    const own = args.protected === true;
+    if (own && !drivesDrawn) throw new Error("this Aer has no protected tabs to open one in");
+    if (own && !protects) throw new Error("protected tabs are switched off in Aer's settings");
+    if (own && !/^https?:/i.test(url)) throw new Error("a protected tab goes to addresses of the web only");
+    const { targetId } = await cdp("Target.createTarget", { url: own ? "about:blank" : url, background: true });
     agentTabs.add(targetId);
-    for (let i = 0; i < 40 && !pages.has(targetId); i++) await new Promise(r => setTimeout(r, 100));
+    for (let i = 0; i < 40 && !pages.has(targetId); i++) await sleep(100);
     const page = pages.get(targetId);
     if (!page) throw new Error("the tab did not open");
     await drive(page);
     // The shell hears of the tab from the browser; this tells it whose it is.
     tellShell("tab:agent", targetId);
-    // A new tab is blank, and "loaded", for a moment before it sets off.
-    for (let i = 0; i < 40 && (await evaluate(page, "location.href").catch(() => "about:blank")) === "about:blank"; i++) await new Promise(r => setTimeout(r, 100));
-    await settle(page);
+    if (own) {
+      // The shell names the tab once the browser has told it of it.
+      let tab: unknown = null;
+      for (let i = 0; i < 40 && !(tab = await askShell(`aerBridge.tabOf(${JSON.stringify(targetId)})`).catch(() => null)); i++) await sleep(100);
+      if (typeof tab !== "string" || (await askShell(`aer.protectTab(${JSON.stringify(tab)}, true, ${JSON.stringify(url)})`).catch(() => false)) !== true) {
+        agentTabs.delete(targetId);
+        void cdp("Target.closeTarget", { targetId }).catch(() => {});
+        throw new Error("the tab could not be handed to the computer's own web engine");
+      }
+      for (let i = 0; i < 40 && !drawnOf(page); i++) await sleep(100);
+    } else {
+      // A new tab is blank, and "loaded", for a moment before it sets off.
+      for (let i = 0; i < 40 && (await evaluate(page, "location.href").catch(() => "about:blank")) === "about:blank"; i++) await sleep(100);
+    }
+    await arrive(page);
     return describe(page);
   }
   const running = shells.get(text("id"));
@@ -585,6 +796,14 @@ async function tool(command: string, args: Record<string, unknown>): Promise<unk
   }
   const page = agentTabs.has(text("id")) || running ? pages.get(text("id")) : undefined;
   if (!page) throw new Error("nothing you can reach has the id " + text("id") + "; see aer_list");
+  if (command === "aer_close") {
+    agentTabs.delete(page.target);
+    await cdp("Target.closeTarget", { targetId: page.target });
+    return "closed";
+  }
+  // A page the computer's own web engine draws is worked in through the browser.
+  const drawnTab = running ? null : drawnOf(page);
+  if (drawnTab) return drawnTool(command, args, page, drawnTab);
   if (command === "aer_read") return String(await evaluate(page, "document.body ? document.body.innerText : ''")).slice(0, 60000);
   // Looking on is not driving; all the rest is.
   if (command !== "aer_screenshot" && !running) await drive(page);
@@ -592,14 +811,10 @@ async function tool(command: string, args: Record<string, unknown>): Promise<unk
   if (command === "aer_screenshot") return { png: (await cdp("Page.captureScreenshot", { format: "png" }, page.session)).data };
   if (command === "aer_navigate") {
     await cdp("Page.navigate", { url: toUrl(text("url")) }, page.session);
-    await new Promise(r => setTimeout(r, 300));
-    await settle(page);
+    await sleep(300);
+    // It may lead to a site the computer's own engine draws.
+    await arrive(page);
     return describe(page);
-  }
-  if (command === "aer_close") {
-    agentTabs.delete(page.target);
-    await cdp("Target.closeTarget", { targetId: page.target });
-    return "closed";
   }
   if (command === "aer_click") {
     if (text("selector")) {
@@ -748,17 +963,33 @@ async function beFound() {
 let front: string | null = null;
 let beside: string | null = null;
 let floats = true;
+// A tab the computer's own engine draws is asked through the shell, the way a card's button asks it: Aer's
+// program in its page sends the video out into the system's small window, and calls it home.
+const askDrawn = (tab: string, what: "leave" | "home") => {
+  if (shell) void evaluate(shell, `aer.mediaAct(${JSON.stringify(tab)}, ${JSON.stringify(what)})`).catch(() => {});
+};
 function nowInFront(target: string | null) {
   const left = front;
   front = target;
   if (left === target) return;
   sites.fronted(target);
   const back = target ? pages.get(target) : undefined;
-  if (back && /^https?:/.test(back.url)) void holes.home(back).catch(() => {});
+  const drawnBack = target ? sites.drawnTab(target) : null;
+  if (drawnBack) askDrawn(drawnBack, "home");
+  else if (back && /^https?:/.test(back.url)) void holes.home(back).catch(() => {});
+  const away = () => !!left && floats && left !== front && left !== beside;
   // A moment, so a tab that only moved to the other half of a split stays put.
   setTimeout(() => {
-    const page = left ? pages.get(left) : undefined;
-    if (page && floats && left !== front && left !== beside && /^https?:/.test(page.url)) void holes.leave(page).catch(() => {});
+    if (!left || !away()) return;
+    const tab = sites.drawnTab(left);
+    if (tab) {
+      askDrawn(tab, "leave");
+      // The system takes its small window back when it is asked for while the one before is still on its way
+      // home. The program there lets that pass, and is asked once more: asked twice, it does it once.
+      return void setTimeout(() => away() && sites.drawnTab(left) === tab && askDrawn(tab, "leave"), 2400);
+    }
+    const page = pages.get(left);
+    if (page && /^https?:/.test(page.url)) void holes.leave(page).catch(() => {});
   }, 150);
 }
 
@@ -767,14 +998,25 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   if (channel === "update:take") return void builds.take();
   if (channel === "host:active") return void nowInFront(typeof payload === "string" ? payload : null);
   if (channel === "host:beside") return void ((beside = typeof payload === "string" ? payload : null), sites.fronted(beside));
-  if (channel === "host:settings") return void (floats = payload?.pip !== false);
+  if (channel === "host:settings") return void ((floats = payload?.pip !== false), (protects = Array.isArray(payload?.protected) && payload.protected.length > 0));
   if (channel === "host:floating") {
     const page = pages.get(String(payload));
     return void (page && holes.out(page).catch(() => {}));
   }
   if (channel === "hole:paper") return void holes.paper({ ground: String(payload?.ground), dark: payload?.dark === true, corner: payload?.corner !== false });
   if (channel === "host:forget") return void sites.forget();
-  if (channel === "host:drawn") return void sites.drawnAt(String(payload?.target), String(payload?.id), typeof payload?.url === "string" ? payload.url : null);
+  if (channel === "host:drawn") {
+    const [target, tab, url] = [String(payload?.target), String(payload?.id), typeof payload?.url === "string" ? payload.url : null];
+    sites.drawnAt(target, tab, url);
+    if (url && payload?.there === true) drawnThere.add(target);
+    else drawnThere.delete(target);
+    // An agent may be at work in the tab already, as in one it has just opened: the page that has now come to the
+    // other engine is told so, however often word of it comes.
+    const page = url && drivesDrawn ? pages.get(target) : undefined;
+    if (page && attending.get(page.session)?.size) void driveDrawn(tab, { what: "attend", on: true }).catch(() => {});
+    if (page && driven.has(page.session)) void driveDrawn(tab, { what: "driven", on: true }).catch(() => {});
+    return;
+  }
   if (channel === "site:list") return void sites.all();
   if (channel === "site:act") return sites.act(String(payload.target), String(payload.act), String(payload.value ?? ""));
   if (channel === "site:look") return void sites.look(typeof payload === "string" ? payload : null);

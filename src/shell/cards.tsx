@@ -60,6 +60,8 @@ type Lists = {
 type Watched = { of: string; url: string; site: string; title: string; now: string; news?: string; unread?: string };
 type Offer = { id: string; site: string; code: string };
 type Heard = Media & { at: number; paused?: number }; // when it was told, and since when it has been paused
+/** How long a card of something playing is kept as it was when its tab has nothing to work any more. Between two songs a site puts its player away and has the next one in it a moment later, about half a second with YouTube Music; one that is over stays this long and then goes. */
+const BETWEEN = 2500;
 
 declare const aer: {
   onMedia(handler: (update: { id: string; media: Media | null }) => void): () => void;
@@ -141,6 +143,8 @@ export function useSites(tabs: Tab[], peek: string | undefined, apart: (tab: Tab
   const changed = () => draw(n => n + 1);
   const latest = useRef({ tabs, callFor, callOff });
   latest.current = { tabs, callFor, callOff };
+  // The tabs whose card is kept as it was for a moment: what each was last told, and the end of the wait.
+  const between = useRef(new Map<string, { told: Media | null; timer: ReturnType<typeof setTimeout> }>()).current;
 
   // Work that ends while no one is looking wants a look, as a terminal's does.
   const ended = (id: string) => latest.current.tabs.some(t => t.id === id && t.loaded) && latest.current.callFor(id);
@@ -158,16 +162,36 @@ export function useSites(tabs: Tab[], peek: string | undefined, apart: (tab: Tab
         changed();
       }),
       aer.onMedia(({ id, media }) => {
-        const before = kept.media.get(id);
-        if (media) {
-          const now = Date.now();
-          kept.media.set(id, { ...media, at: now, paused: media.playing ? undefined : (before?.paused ?? now) });
-          kept.before.delete(id);
-        } else {
-          kept.media.delete(id);
-          if (before?.controllable && before.playing) kept.before.set(id, before);
+        const hear = (media: Media | null) => {
+          const before = kept.media.get(id);
+          if (media) {
+            const now = Date.now();
+            kept.media.set(id, { ...media, at: now, paused: media.playing ? undefined : (before?.paused ?? now) });
+            kept.before.delete(id);
+          } else {
+            kept.media.delete(id);
+            if (before?.controllable && before.playing) kept.before.set(id, before);
+          }
+          changed();
+        };
+        // A card stands for something that can be worked. Told that there is no such thing in the tab any more, it
+        // does not go at once: the next song may be a moment away, and a card that left and came back with every
+        // song would flicker. What is told meanwhile is kept, and holds if nothing to work has come by the end.
+        const waiting = between.get(id);
+        const works = !!media?.controllable || !!media?.capturing.length;
+        if (works || !waiting) {
+          clearTimeout(waiting?.timer);
+          between.delete(id);
+          const shown = kept.media.get(id);
+          if (works || !shown?.controllable || shown.capturing.length) return hear(media);
+          const timer = setTimeout(() => {
+            const last = between.get(id);
+            between.delete(id);
+            if (last) hear(last.told);
+          }, BETWEEN);
+          return void between.set(id, { told: media, timer });
         }
-        changed();
+        waiting.told = media;
       }),
       ...(["pulls", "mail", "calendar", "watching", "cards"] as const).map(name =>
         ({ pulls: aer.onPulls, mail: aer.onMail, calendar: aer.onCalendar, watching: aer.onWatching, cards: aer.onCards })[name]((list: any) => {
@@ -178,7 +202,11 @@ export function useSites(tabs: Tab[], peek: string | undefined, apart: (tab: Tab
     ];
     aer.askMedia();
     aer.askSites();
-    return () => off.forEach(stop => stop());
+    return () => {
+      off.forEach(stop => stop());
+      for (const { timer } of between.values()) clearTimeout(timer);
+      between.clear();
+    };
   }, []);
 
   // What the titles say, and tidying up after tabs that have closed.
@@ -210,6 +238,8 @@ export function useSites(tabs: Tab[], peek: string | undefined, apart: (tab: Tab
     }
     const open = new Set([...tabs.map(t => t.id), peek]);
     for (const map of [kept.reports, kept.media, kept.before, kept.trails, kept.titles, kept.progress, drafts] as Map<string, unknown>[]) for (const id of map.keys()) if (!open.has(id)) map.delete(id);
+    // A tab that has closed is waited for no longer.
+    for (const [id, { timer }] of between) if (!open.has(id)) (clearTimeout(timer), between.delete(id));
     if (news) changed();
   }, [tabs, peek]);
 

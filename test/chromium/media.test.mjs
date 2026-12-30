@@ -200,6 +200,46 @@ test("closing the tab takes the song with it", async () => {
   up();
 });
 
+test("between two songs the card of what plays stays as it is, and goes a moment after the last song has", async () => {
+  await aer.visit(site.origin + "/album");
+  const page = await aer.page("/album");
+  await until("the songs to load", () => page.eval("!!minute"));
+  const album = (await aer.tabNamed("Aer test album")).id;
+  await press(page, "start");
+  await heard("the first song", album, m => m.playing && m.controllable && m.title === "First song");
+  // Another tab in front, so that the song has its card at the foot of the sidebar.
+  await aer.visit(site.origin + "/two");
+  const card = `[...document.querySelectorAll(".live-card")].find(c => /(First|Second) song/.test(c.innerText))`;
+  const there = () => aer.shell.eval(`(card => !!card && !card.classList.contains("gone"))(${card})`);
+  await until("the card", there);
+  // What the shell is told of the tab from here on, and how its card stands at every frame.
+  await aer.shell.eval(`(() => {
+    window.__album = { told: [], cards: [] };
+    aer.onMedia(m => m.id === ${JSON.stringify(album)} && __album.told.push(m.media ? (m.media.controllable ? "works" : "nothing to work") + ": " + m.media.title : "nothing"));
+    let last;
+    (function look() {
+      const card = ${card};
+      const now = !card ? "no card" : (card.classList.contains("gone") ? "going: " : "") + (card.innerText.match(/(First|Second) song/)?.[0] ?? "?");
+      if (now !== last) __album.cards.push((last = now));
+      requestAnimationFrame(look);
+    })();
+  })()`);
+  await act(album, "next-track");
+  await heard("the second song", album, m => m.playing && m.controllable && m.title === "Second song");
+  await sleep(700); // a card that was on its way out would be gone by now
+  const seen = await aer.shell.eval("__album");
+  // The page did put its player away in between, as a music site does: that is what this is about.
+  assert.ok(seen.told.some(each => !each.startsWith("works")), "the tab was never without something to work: " + seen.told.join(" | "));
+  assert.deepEqual(seen.cards, ["First song", "Second song"], "told: " + seen.told.join(" | "));
+  // A song that is over, with no other coming, takes its card with it: not at once, in case one is, and not long after.
+  await act(album, "stop");
+  await until("nothing left to work", async () => !(await told(album))?.controllable);
+  await sleep(900);
+  assert.equal(await there(), true, "the card went at once");
+  await until("the card to go", async () => !(await there()), 6000);
+  up();
+});
+
 test("the browser's log holds no fatal error", async () => {
   await sleep(300);
   assert.equal(aer.fatal(), null);

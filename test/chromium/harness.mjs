@@ -119,6 +119,57 @@ const PAGES = {
     start.onclick = () => (show(songs[0]), sound.play());
     fetch("/minute.wav").then(answer => answer.blob()).then(minute => (sound.src = URL.createObjectURL(minute)));
   </script>`),
+  // Two songs as a music site plays them: going on to the next, it puts its player away, says all the while that
+  // it is playing, and has the next song in the player a moment later.
+  "/album": page("Aer test album", `<h1>Album</h1><button id="start">Play</button><audio id="sound"></audio><script>
+    const session = navigator.mediaSession;
+    const songs = [["First song", "red"], ["Second song", "blue"]];
+    let minute;
+    const show = ([title, colour]) => (session.metadata = new MediaMetadata({ title, artist: "The Testers", album: "Harness", artwork: [{ src: "/" + colour + ".png", sizes: "96x96", type: "image/png" }] }));
+    const play = () => ((sound.src = minute), sound.play());
+    session.setActionHandler("nexttrack", () => {
+      sound.removeAttribute("src");
+      sound.load();
+      setTimeout(() => (show(songs.reverse()[0]), play()), 400);
+    });
+    start.onclick = () => (show(songs[0]), (session.playbackState = "playing"), play());
+    fetch("/minute.wav").then(answer => answer.blob()).then(blob => (minute = URL.createObjectURL(blob)));
+  </script>`),
+  // A film with its sound on: a drawing that changes, shown by a video, and a sound with it that nobody can hear.
+  // A film with no sound at all is stopped by the Mac's own engine when its tab is out of sight.
+  "/film": page("Aer test film", `<h1>Film</h1><button id="start">Play</button><canvas id="c" width="320" height="180"></canvas><video id="v" playsinline style="width:320px;height:180px"></video><script>
+    const pen = c.getContext("2d");
+    let n = 0;
+    setInterval(() => ((pen.fillStyle = "hsl(" + ((n += 20) % 360) + " 80% 50%)"), pen.fillRect(0, 0, 320, 180)), 100);
+    start.onclick = () => {
+      const sound = new AudioContext();
+      const heard = sound.createMediaStreamDestination();
+      const tone = sound.createOscillator();
+      const quiet = sound.createGain();
+      quiet.gain.value = 0;
+      tone.connect(quiet).connect(heard);
+      tone.start();
+      const film = c.captureStream(10);
+      film.addTrack(heard.stream.getAudioTracks()[0]);
+      v.srcObject = film;
+      return v.play();
+    };
+  </script>`),
+  // What an agent works at: a button, a patch of red, a form that is sent, a field for a password, a list of
+  // choices and a link into a tab of its own; and a note of what reaches the page, and whether it came as from a
+  // person's hands.
+  "/desk": page("Aer test desk", `<button id="b" style="position: fixed; left: 40px; top: 40px; width: 200px; height: 60px" onclick="this.textContent = 'pressed'; got.push('click ' + event.isTrusted)">Press</button>
+    <div style="position: fixed; left: 300px; top: 40px; width: 100px; height: 60px; background: rgb(200, 30, 30)"></div>
+    <form onsubmit="document.title = 'sent ' + it.value; return false"><input id="it" style="position: fixed; left: 40px; top: 140px; width: 200px"></form>
+    <input id="pw" type="password" style="position: fixed; left: 40px; top: 200px; width: 200px">
+    <select id="pick" style="position: fixed; left: 40px; top: 260px; width: 200px"><option>one</option><option>two</option></select>
+    <a id="away" href="/three" target="_blank" style="position: fixed; left: 40px; top: 320px">in a tab of its own</a>
+    <script>
+      const got = [];
+      let frames = 0;
+      (function tick() { frames++; requestAnimationFrame(tick); })();
+      for (const type of ["keydown", "beforeinput"]) document.addEventListener(type, event => got.push(type + " " + (event.key ?? event.inputType) + " " + event.isTrusted), true);
+    </script>`),
   // A call with nobody but oneself in it. Hearing the call is what makes it one to Chromium.
   "/call": page("Aer test call", `<h1>Call</h1><button id="join">Join</button><video id="others"></video><script>
     const session = navigator.mediaSession;
@@ -379,6 +430,32 @@ export class Aer {
   }
 
   // A real press on a tab's row in the sidebar.
+  /**
+   * What is there to be pressed and would move the window instead, by name; nothing if all is well. A press is
+   * the window's to take before any page gets it, and a press the shell is sent from here never asks the window.
+   * So this works it out as the browser does: every element of the shell says whether it moves the window or
+   * does not, or says nothing and has it from the one it lies in, and in the document's order the last one to
+   * speak for a place has it.
+   */
+  async dragsInstead() {
+    return this.shell.eval(`(() => {
+      const says = el => (style => style.getPropertyValue("-webkit-app-region") || style.getPropertyValue("app-region"))(getComputedStyle(el));
+      const seen = el => (box => box.width > 0 && box.height > 0 && getComputedStyle(el).visibility === "visible" && box)(el.getBoundingClientRect());
+      const words = [...document.querySelectorAll("*")].map(el => [says(el), seen(el)]).filter(([word, box]) => box && (word === "drag" || word === "no-drag"));
+      const moves = (x, y) => words.reduce((moves, [word, box]) => (x >= box.left && x < box.right && y >= box.top && y < box.bottom ? word === "drag" : moves), false);
+      return [...document.querySelectorAll("button, input, select, textarea, a[href], [role=button], [role=slider]")]
+        .filter(el => {
+          const box = seen(el);
+          if (!box || el.closest("[inert]")) return false;
+          const x = box.left + box.width / 2, y = box.top + box.height / 2;
+          // Only what is on top at its place, within the window, can be pressed at all.
+          const top = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight ? document.elementFromPoint(x, y) : null;
+          return !!top && (el === top || el.contains(top)) && moves(x, y);
+        })
+        .map(el => (el.getAttribute("aria-label") || el.title || el.innerText || el.className || el.tagName).toString().trim().slice(0, 40));
+    })()`);
+  }
+
   async pressTab(id) {
     const at = await this.shell.eval(`(() => { const r = document.querySelector('.tab[data-id="${id}"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     await this.shell.click(at.x, at.y);

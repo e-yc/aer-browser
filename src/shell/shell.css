@@ -3032,6 +3032,9 @@ browser-action-list::part(action):hover {
   display: flex;
   border-radius: var(--radius-page);
   overflow: hidden;
+  /* It lies beside the page's slot, not in it, and would move the window at every press as the window's own
+     ground does: what moves the window is handed down from the window to everything that does not say otherwise. */
+  -webkit-app-region: no-drag;
 }
 
 .settings {

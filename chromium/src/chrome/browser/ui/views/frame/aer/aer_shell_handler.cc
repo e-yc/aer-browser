@@ -1674,6 +1674,21 @@ void ShellHandler::ProtectedSaid(const std::string& id, base::Value said) {
   if (!drawn || !words) {
     return;
   }
+  // The person sent a video back to its tab from the system's small window.
+  // The tab comes to the front as it would at a press on its row, and the
+  // window with it, since that small window floats over every program.
+  if (words->FindBool("front").value_or(false)) {
+    Emit("tab:select", base::Value(id));
+    if (BrowserWindowInterface* const window = browser()) {
+      if (ui::BaseWindow* const frame = window->GetWindow()) {
+        if (frame->IsMinimized()) {
+          frame->Restore();
+        }
+        frame->Activate();
+      }
+    }
+    return;
+  }
   if (const base::Value* const media = words->Find("media")) {
     drawn->media = media->Clone();
     MediaChanged(id);
@@ -1946,7 +1961,12 @@ bool ShellHandler::ProtectedOpened(const std::string& id,
   const GURL address = url.SchemeIsHTTPOrHTTPS() ? url : GURL("about:blank");
   NavigateParams params(window, made ? MarkFor(address) : address,
                         ui::PAGE_TRANSITION_LINK);
-  params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
+  // In front, unless the page that asked is itself out of sight: what an
+  // agent presses there is not to take the person's place.
+  params.disposition =
+      window->GetTabStripModel()->GetActiveWebContents() == Find(id)
+          ? ui::mojom::WindowOpenDisposition::kNewForegroundTab
+          : ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
   Navigate(&params);
   if (!made) {
     return true;
@@ -2021,8 +2041,10 @@ base::Value ShellHandler::Handle(const std::string& channel,
     base::ListValue can;
     can.Append("reload");
     // "protected": a tab's page can be drawn by the computer's own engine.
+    // "driven": and something other than a person can work in such a page.
     if (Protected::Possible()) {
       can.Append("protected");
+      can.Append("driven");
     }
     return base::Value(std::move(can));
   }
@@ -2518,8 +2540,8 @@ base::Value ShellHandler::Handle(const std::string& channel,
       web_ui()->GetWebContents()->Focus();
       if (Protected* const page = PageOf(contents)) {
         *later = true;
-        page->Picture(base::BindOnce(&ShellHandler::GotPicture,
-                                     weak_.GetWeakPtr(), call));
+        page->Picture(false, base::BindOnce(&ShellHandler::GotPicture,
+                                            weak_.GetWeakPtr(), call));
         return base::Value();
       }
     }
@@ -2617,9 +2639,61 @@ base::Value ShellHandler::Handle(const std::string& channel,
       return base::Value();
     }
     *later = true;
-    page->Run(text("script"), dict->FindBool("apart").value_or(false),
-              base::BindOnce(&ShellHandler::Reply, weak_.GetWeakPtr(), call));
+    // `telling` is for whoever needs to know why nothing came of it.
+    if (dict->FindBool("telling").value_or(false)) {
+      page->Ask(text("script"), dict->FindBool("apart").value_or(false),
+                base::BindOnce(&ShellHandler::Reply, weak_.GetWeakPtr(), call));
+    } else {
+      page->Run(text("script"), dict->FindBool("apart").value_or(false),
+                base::BindOnce(&ShellHandler::Reply, weak_.GetWeakPtr(), call));
+    }
     return base::Value();
+  }
+
+  // What something other than a person does in a page that engine draws, as
+  // an agent in a tab of its own: the host's tools for it reach Chromium's
+  // pages another way. Answered with whether it could be done.
+  if (channel == "protected:drive" && dict) {
+    content::WebContents* const contents = Find(text("id"));
+    DrawnFor* const drawn = DrawnOf(contents);
+    if (!drawn) {
+      return base::Value(false);
+    }
+    Protected* const page = drawn->page.get();
+    const std::string what = text("what");
+    if (what == "attend") {
+      // Out of sight it stands as large as it would in front.
+      page->Attend(dict->FindBool("on").value_or(false),
+                   host()->GetPageBounds().size());
+    } else if (what == "driven") {
+      page->SetDriven(dict->FindBool("on").value_or(false));
+    } else if (what == "press") {
+      page->Press(dict->FindDouble("x").value_or(0),
+                  dict->FindDouble("y").value_or(0),
+                  dict->FindInt("clicks").value_or(1));
+    } else if (what == "key") {
+      page->Key(dict->FindInt("code").value_or(0), text("types"),
+                text("plain"), dict->FindInt("held").value_or(0));
+    } else if (what == "type") {
+      page->Type(text("text"));
+    } else if (what == "load") {
+      // Wherever it leads, the tab stays with that engine: it was not the
+      // person who wrote the address. Nor is it a visit of theirs.
+      const GURL to(text("url"));
+      if (!to.SchemeIsHTTPOrHTTPS()) {
+        return base::Value(false);
+      }
+      drawn->how = ui::PAGE_TRANSITION_LINK;
+      page->Load(to);
+    } else if (what == "picture") {
+      *later = true;
+      page->Picture(true, base::BindOnce(&ShellHandler::GotPicture,
+                                         weak_.GetWeakPtr(), call));
+      return base::Value();
+    } else {
+      return base::Value(false);
+    }
+    return base::Value(true);
   }
 
   if (channel == "window:control" && payload.is_string()) {
