@@ -1453,13 +1453,26 @@ void ShellHandler::Report(content::WebContents* contents) {
     // data, never as the site's address.
     const content::FaviconStatus& status = entry->GetFavicon();
     if (status.valid && !status.image.IsEmpty()) {
-      const std::string key = status.url.spec();
+      // Keep the denser frame for favourites and high-DPI displays. A better
+      // frame can arrive later at the same URL as the first one.
+      const auto& frame =
+          status.image.ToImageSkia()->GetRepresentationWithoutRescale(2.0f);
+      const std::string key =
+          base::NumberToString(frame.pixel_width()) + ":" + status.url.spec();
       auto kept = icons_.find(key);
       if (kept == icons_.end()) {
-        scoped_refptr<base::RefCountedMemory> png = status.image.As1xPNGBytes();
         std::string data;
-        if (png && png->size()) {
-          data = "data:image/png;base64," + base::Base64Encode(*png);
+        if (!frame.is_null() && frame.scale() > 1.0f) {
+          if (auto png = gfx::PNGCodec::EncodeBGRASkBitmap(frame.GetBitmap(),
+                                                          false)) {
+            data = "data:image/png;base64," + base::Base64Encode(*png);
+          }
+        }
+        if (data.empty()) {
+          auto png = status.image.As1xPNGBytes();
+          if (png && png->size()) {
+            data = "data:image/png;base64," + base::Base64Encode(*png);
+          }
         }
         if (icons_.size() > 400) {
           icons_.clear();

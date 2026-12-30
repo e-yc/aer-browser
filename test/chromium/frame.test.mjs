@@ -4,7 +4,7 @@
 // page. The places are the shell's own; how large the page is, the page is asked.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { Hosted, STAND_IN, closeAll, sleep, until } from "./harness.mjs";
+import { Hosted, STAND_IN, closeAll, sleep, square, until } from "./harness.mjs";
 import { page, startWeb } from "./web.mjs";
 
 const MAC = process.platform === "darwin";
@@ -135,6 +135,33 @@ test("favourites fill each row equally, up to three across", async () => {
   for (const id of added) {
     await choose(`.fav[data-id="${id}"]`, "Remove from favourites");
     await inShell(`document.querySelector('.tab[data-id="${id}"] .tab-close').click()`);
+  }
+});
+
+test("favourites keep the site's colour and tint their tiles even in the background", async () => {
+  for (const [name, rgb] of [["red", [228, 36, 30]], ["blue", [28, 80, 215]]]) {
+    web.site(name + ".example", url => url.pathname === "/favicon.ico" ? { type: "image/png", body: square(...rgb) } : page(name, ""));
+    const id = await aer.openTab("https://" + name + ".example/", true);
+    const row = `.tab[data-id="${id}"]`, fav = `.fav[data-id="${id}"]`;
+    await choose(row + " .tab-name", "Add to favourites");
+    await until("the site's colour", () => inShell(`document.querySelector('${fav} .fav-icon')?.style.getPropertyValue("--accent")`));
+    const mark = await inShell(`(() => {
+      const img = document.querySelector('${fav}:not(.current) img');
+      const style = getComputedStyle(img);
+      const pen = new OffscreenCanvas(1, 1).getContext("2d");
+      pen.fillStyle = getComputedStyle(img.parentElement).backgroundColor;
+      pen.fillRect(0, 0, 1, 1);
+      return { width: img.width, pixels: img.naturalWidth, scale: devicePixelRatio, filter: style.filter, opacity: style.opacity,
+        tint: [...pen.getImageData(0, 0, 1, 1).data] };
+    })()`);
+    assert.equal(mark.width, 20);
+    if (mark.scale >= 2) assert.ok(mark.pixels >= 32, "the 2x frame was lost");
+    assert.equal(mark.filter, "none");
+    assert.equal(mark.opacity, "1");
+    const [red, , blue, alpha] = mark.tint;
+    assert.ok(alpha > 0 && alpha < 100 && (name === "red" ? red > blue : blue > red), "the tile's colour: " + mark.tint);
+    await choose(fav, "Remove from favourites");
+    await inShell(`document.querySelector('${row} .tab-close').click()`);
   }
 });
 

@@ -324,6 +324,56 @@ function LetterMark({ tab }: { tab: Tab }) {
   );
 }
 
+// Pick a colour the site actually uses. Group similar pixels and give colour
+// more weight than a white background or a black outline.
+function favouriteColour(image: HTMLImageElement) {
+  const pen = new OffscreenCanvas(16, 16).getContext("2d", { willReadFrequently: true });
+  if (!pen) return;
+  pen.drawImage(image, 0, 0, 16, 16);
+  const { data } = pen.getImageData(0, 0, 16, 16);
+  const weights = new Uint32Array(8 * 8 * 8);
+  let best = 0;
+  let pick = -1;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+    if (a < 128) continue;
+    // Eight levels per channel keep slight changes along an edge together.
+    const group = (r >> 5) * 64 + (g >> 5) * 8 + (b >> 5);
+    weights[group] += a * (12 + Math.max(r, g, b) - Math.min(r, g, b));
+    if (weights[group] > best) {
+      best = weights[group];
+      pick = i;
+    }
+  }
+  if (pick < 0) return;
+  const [r, g, b] = data.subarray(pick, pick + 3);
+  const tone = Math.max(r, g, b) < 80 ? "dark" : Math.min(r, g, b) > 205 ? "light" : undefined;
+  return { colour: `rgb(${r} ${g} ${b})`, tone };
+}
+
+function FavouriteIcon({ tab, onError }: { tab: Tab; onError: () => void }) {
+  const [accent, setAccent] = useState<ReturnType<typeof favouriteColour>>();
+  const wash = useRef<HTMLCanvasElement>(null);
+  function loaded(image: HTMLImageElement) {
+    // Electron can supply a remote URL. Draw it into one pixel without
+    // reading cross-origin pixels or requesting the image again.
+    if (wash.current) {
+      const pen = wash.current.getContext("2d");
+      if (!pen) return;
+      pen.imageSmoothingQuality = "high";
+      pen.drawImage(image, 0, 0, 1, 1);
+    } else {
+      setAccent(favouriteColour(image));
+    }
+  }
+  return (
+    <span class="fav-icon" data-tone={accent?.tone} style={{ "--accent": accent?.colour }}>
+      {tab.favicon && !tab.favicon.startsWith("data:") && <canvas ref={wash} width="1" height="1" aria-hidden="true" />}
+      {tab.favicon ? <img src={tab.favicon} alt="" draggable={false} onError={onError} onLoad={e => loaded(e.currentTarget)} /> : <LetterMark tab={tab} />}
+    </span>
+  );
+}
+
 /** How round the window is, and whether the engine can float a note over the page. */
 type Frame = { corner: number; floats?: boolean };
 type Box = { x: number; y: number; width: number; height: number };
@@ -3150,7 +3200,7 @@ function App() {
                 onClick={() => !dragging.current && activate(tab.id)}
                 onContextMenu={() => tabMenu(tab)}
               >
-                {tab.favicon ? <img src={tab.favicon} alt="" width="18" height="18" draggable={false} onError={() => patch(tab.id, { favicon: "" })} /> : <LetterMark tab={tab} />}
+                <FavouriteIcon key={tab.favicon} tab={tab} onError={() => patch(tab.id, { favicon: "" })} />
                 {brief(sites.tagOf(tab, sites.reportOf(tab))) && <span class="fav-tag">{brief(sites.tagOf(tab, sites.reportOf(tab)))}</span>}
                 {stateOf(tab)}
               </button>

@@ -400,10 +400,41 @@ button:disabled {
   border-radius: var(--radius-row);
 }
 
-.fav img {
-  width: 16px;
-  height: 16px;
-  border-radius: 3px;
+.fav > .fav-icon {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: oklch(from var(--accent, var(--ink)) min(l, 0.75) c h / 0.12);
+}
+
+.dark .fav-icon {
+  background: oklch(from var(--accent, var(--ink)) max(l, 0.68) c h / 0.2);
+}
+
+/* Give a pale mark on light paper, or a dark one at night, a stronger backing. */
+:root:not(.dark) .fav-icon[data-tone="light"],
+.dark .fav-icon[data-tone="dark"] {
+  background: color-mix(in srgb, var(--ink) 42%, transparent);
+}
+
+.fav-icon canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  opacity: 0.16;
+}
+
+.fav img,
+.fav .mark.letter {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  border-radius: 4px;
 }
 
 .tabs {
@@ -1901,14 +1932,6 @@ browser-action-list::part(action):hover {
   color: var(--ink);
 }
 
-/* In a favourite's square the tile is the size an icon would be. */
-.fav .mark.letter {
-  width: 18px;
-  height: 18px;
-  font-size: var(--type-mark);
-  border-radius: 5px;
-}
-
 .tab.asleep .mark {
   opacity: 0.45;
 }
@@ -2947,7 +2970,7 @@ browser-action-list::part(action):hover {
 }
 
 .fav .mark.letter {
-  font-size: var(--type-quiet);
+  font-size: var(--type-field);
 }
 
 .rule {
@@ -2955,15 +2978,13 @@ browser-action-list::part(action):hover {
   background: color-mix(in srgb, var(--ink) 12%, transparent);
 }
 
-/* Colour belongs to the page. A site's mark is grey until its page is the one in front. */
-.mark,
-.fav img {
+/* Ordinary tabs recede. Favourites keep the site's colours even at rest. */
+.tab .mark {
   filter: grayscale(1) contrast(0.9);
   opacity: 0.62;
 }
 
-.tab.current .mark,
-.fav.current img {
+.tab.current .mark {
   filter: none;
   opacity: 1;
 }

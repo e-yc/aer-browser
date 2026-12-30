@@ -91,6 +91,8 @@ shoulder, from one direction for everything.
 - The sidebar holds where the person can go: favourites, tabs, spaces.
 - Only named spaces have a heading. Up to three favourites share each row
   equally, including the last row.
+- Favourites keep their 20 px icons in full colour. A touch of each site's
+  colour tints its tile, and the shadow shows which favourite is in front.
 - At its foot stands what is under way: what plays, a call, a download, work
   an agent is doing. One row each; under the hand a card opens into what its
   row has no room for.
