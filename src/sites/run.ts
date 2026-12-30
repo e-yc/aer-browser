@@ -7,7 +7,7 @@ import "./refused";
 import type { Report, Site } from "./types";
 import { PRIVATE, SITES } from "./index";
 import { pulls } from "./github";
-import { letters } from "./mail";
+import { gmail, letters } from "./mail";
 import * as kit from "./kit";
 
 type Said = {
@@ -26,7 +26,7 @@ declare global {
   var aerCards:
     | {
         /** The next report after the one numbered "turn", as soon as there is one. */
-        next: (turn: number) => Promise<Said>;
+        next: (turn: number, readMail?: boolean) => Promise<Said>;
         act: (id: string, value: string) => Promise<Done>;
         /** Told before an agent does something here: what comes of that is not the page's own doing. */
         touch: () => void;
@@ -58,6 +58,9 @@ function enterCode(code: string) {
 if (window === window.top && /^https?:$/.test(location.protocol) && !globalThis.aerCards) {
   let made: Site[] = [];
   let site: Site | null = null;
+  // A page starts before the host asks for a report. Do not start polling the inbox
+  // until it says so, even on a reload or a change of account within the same page.
+  let readMail = false;
   let said: Said = { turn: 0, report: null, since: 0, own: false, came: 0 };
   let last: string | null = null;
   let waiting: ((said: Said) => void)[] = [];
@@ -149,11 +152,19 @@ if (window === window.top && /^https?:$/.test(location.protocol) && !globalThis.
   function settle() {
     const url = new URL(location.href);
     site = PRIVATE(url) ? null : ([...made, ...SITES].find(s => s.at(url)) ?? null);
+    if (site === gmail && !readMail) site = null;
     void look();
   }
 
   globalThis.aerCards = {
-    next: turn => (said.turn > turn ? Promise.resolve(said) : new Promise(done => waiting.push(done))),
+    next(turn, mail = false) {
+      if (mail !== readMail) {
+        readMail = mail;
+        // Choosing the reader anew clears its timer and discards a read still in flight.
+        if (begun && gmail.at(new URL(location.href))) settle();
+      }
+      return said.turn > turn ? Promise.resolve(said) : new Promise(done => waiting.push(done));
+    },
     async act(id, value) {
       const act = id === "aer:code" ? enterCode : site?.acts?.[id];
       if (!act) return { trouble: "This page does not do that any more" };

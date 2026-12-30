@@ -164,7 +164,8 @@ export function siteLayer({ cdp, listeners, pages: chromiums, front, beside, att
     has: (target: string) => chromiums.has(target),
     values: () => [...chromiums.values()].map(page => drawn.get(page.target) ?? page),
   };
-  let settings: Settings = {};
+  // A restored tab can arrive before the shell has sent the person's settings.
+  let settings: Settings = { cards: false };
   const reports = new Map<string, Report>(); // by target
   const turns = new Map<string, number>(); // the document each page is at, counted
   const frames = new Map<string, string>(); // each page's main frame
@@ -248,6 +249,8 @@ export function siteLayer({ cdp, listeners, pages: chromiums, front, beside, att
     const mine = (turns.get(page.target) ?? 0) + 1;
     turns.set(page.target, mine);
     const still = () => turns.get(page.target) === mine && pages.get(page.target) === page;
+    // A change of settings starts a new follow, including for tabs that are already open.
+    const readMail = hostOf(page.url) === "mail.google.com" && !quiet("mail.google.com");
     // What the last page said holds until this one has spoken, but not for long.
     const late = setTimeout(() => still() && put(page, null), 2500);
     // Should it be refused protected playback it asked for, the shell is told, and may offer the other engine.
@@ -258,7 +261,7 @@ export function siteLayer({ cdp, listeners, pages: chromiums, front, beside, att
       );
     try {
       for (let turn = 0, missed = 0; still(); ) {
-        const said = (await inWorld(page, `globalThis.aerCards?.next(${turn})`)) as Said | undefined;
+        const said = (await inWorld(page, `globalThis.aerCards?.next(${turn}, ${readMail})`)) as Said | undefined;
         if (!still()) break;
         if (!said) {
           // Asked in the moment before the program had run in it, or a page it does not run in.
@@ -639,6 +642,8 @@ fragment pull on PullRequest { number title url isDraft updatedAt reviewDecision
       if (wanted.length)
         await hidden("https://mail.google.com", async page => {
           for (const account of wanted) {
+            // The site may have been silenced while the page or another account was loading.
+            if (quiet("mail.google.com")) break;
             // One that does not answer this once still has what it had.
             const got = await listIn<Post>(page, "letters", account).catch(() => null);
             const report = got ? tidy(got.report) : lists.mail?.accounts[account];

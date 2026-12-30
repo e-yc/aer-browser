@@ -743,6 +743,46 @@ test("a code that came by mail is filled in where it is wanted", async () => {
   up();
 });
 
+test("an open Gmail tab stops asking for mail when cards are off or Gmail is quiet", async () => {
+  const inbox = "mail.google.com/mail/u/0/";
+  const requests = () => looksAt(inbox + "feed/atom");
+  const settings = (cards, quietSites = []) => inShell(`aer.setSites({ cards: ${cards}, quietSites: ${quoted(quietSites)}, pulls: true, calendars: [] })`);
+  let count = 2;
+  web.site("mail.google.com", url => {
+    if (url.pathname.endsWith("/feed/atom")) return { type: "application/atom+xml", body: `<feed xmlns="http://purl.org/atom/ns#"><fullcount>${count}</fullcount></feed>` };
+    return page(`Inbox (${count}) - Gmail`, "<p>Letters</p>");
+  });
+  const id = await aer.openTab("https://" + inbox);
+  const tab = await aer.page(inbox);
+  try {
+    await said(id, report => report.tag === "2");
+    for (const cards of [false, true]) {
+      await settings(cards, cards ? ["mail.google.com"] : []);
+      await until("Gmail to be quiet", async () => !(await reportOf(id)));
+      const before = requests();
+      // A change in the unread count asks for mail immediately, even before the regular poll.
+      await tab.eval(`document.title = "Inbox (${++count}) - Gmail"`);
+      await sleep(1500);
+      assert.equal(requests(), before, "Gmail was asked after its title changed");
+      if (cards) {
+        const loaded = await tab.eval("performance.timeOrigin");
+        await tab.send("Page.reload");
+        await until("the inbox to reload", () => tab.eval(`performance.timeOrigin !== ${loaded} && document.readyState === 'complete'`));
+        await sleep(1500);
+      } else {
+        await sleep(21000); // past the 20-second poll
+      }
+      assert.equal(requests(), before, "a quiet inbox still asked for mail");
+      await settings(true);
+      await said(id, report => report.tag === String(count));
+      assert.ok(requests() > before, "Gmail was not asked again when enabled");
+    }
+  } finally {
+    await settings(true);
+    await close(inbox);
+  }
+});
+
 test("a sleeping Gmail tab still tells of its own account, and of none that is to be quiet", async () => {
   let work = 7;
   const feed = (count, from) => ({ type: "application/atom+xml", body: `<?xml version="1.0"?><feed version="0.3" xmlns="http://purl.org/atom/ns#"><title>Gmail</title><fullcount>${count}</fullcount><entry><title>Hello</title><link rel="alternate" href="https://mail.google.com/mail/?message_id=m" type="text/html"/><issued>2026-01-01T00:00:00Z</issued><id>1</id><author><name>${from}</name></author></entry></feed>` });
