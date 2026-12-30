@@ -17,8 +17,8 @@
   --ink-soft: #4a5257;
   --stroke: rgba(22, 25, 27, 0.2);
   --stroke-strong: #16191b;
-  /* Six sizes of letters and no more: a mark or a count, a second line, what is read, a field to write in,
-     a heading, the name of a space. */
+  /* Six sizes of letters and no more: a mark or a count, a second line, what is read, a field or a space's
+     name, a heading, the name on an empty page. */
   --type-mark: 11px;
   --type-quiet: 12px;
   --type: 13px;
@@ -384,16 +384,19 @@ button:disabled {
 .favs {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  padding: 0 1px;
+  gap: 4px;
 }
 
+/* Leave room for the gaps between three tiles. Each row shares its spare width equally. */
 .fav {
-  height: 38px;
+  flex: 1 0 30%;
+  min-width: 0;
+  height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
   font-weight: 500;
+  border: 0;
   border-radius: var(--radius-row);
 }
 
@@ -418,18 +421,25 @@ button:disabled {
   align-items: center;
   gap: 7px;
   flex: none;
-  height: 26px;
+  min-width: 0;
+  height: 24px;
   padding: 0 11px;
   font: inherit;
-  font-size: var(--type-quiet);
-  color: var(--ink-soft);
+  font-size: var(--type-field);
+  font-weight: 500;
+  color: var(--ink);
   background: none;
   border: 1px solid transparent;
   border-radius: var(--radius-row);
 }
 
+.space-name span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 input.space-name {
-  color: var(--ink);
   border-color: var(--stroke);
   user-select: text;
 }
@@ -462,7 +472,7 @@ input.space-name {
 }
 
 .favs .slot {
-  grid-column: 1 / -1;
+  width: 100%;
 }
 
 .target > .slot {
@@ -1843,19 +1853,8 @@ browser-action-list::part(action):hover {
 /*
  * Quieter rows. A tab is its site's mark and its name; only the one in front
  * is in full ink, the rest sit back until pointed at, and a tab that is
- * asleep shows it by its mark alone. Favourites are small squares, not bars.
+ * asleep shows it by its mark alone.
  */
-.fav {
-  width: 34px;
-  height: 34px;
-  flex: none;
-  border-radius: var(--radius-row);
-}
-
-.favs .slot {
-  width: 100%;
-}
-
 .tab-title {
   display: flex;
   align-items: center;
@@ -2775,12 +2774,13 @@ browser-action-list::part(action):hover {
   .favs {
     flex: none;
     flex-wrap: nowrap;
-    margin-top: 0;
+    gap: 2px;
+    padding: 0 4px;
   }
 
   .fav {
+    flex: none;
     width: 30px;
-    height: 30px;
   }
 
   /* The row of tabs fills what is left; the day's tabs narrow first and then scroll. */
@@ -2921,13 +2921,7 @@ browser-action-list::part(action):hover {
   border-color: var(--stroke);
 }
 
-/* A favourite is a small tile. The one in front stands up from the paper, and one that is pointed at begins to. */
-.fav {
-  width: 30px;
-  height: 30px;
-  border: 0;
-}
-
+/* The favourite in front stands up from the paper, and one that is pointed at begins to. */
 .fav:hover {
   background: color-mix(in srgb, var(--tile) 55%, transparent);
   box-shadow: var(--rising);
@@ -2946,12 +2940,6 @@ browser-action-list::part(action):hover {
   box-shadow: 4px 0 0 -2px var(--ink);
 }
 
-.favs {
-  gap: 2px;
-  padding: 0 4px;
-  margin-top: -4px;
-}
-
 .mark.letter {
   font-size: var(--type-mark);
   font-weight: 600;
@@ -2965,15 +2953,6 @@ browser-action-list::part(action):hover {
 .rule {
   margin: 8px 12px;
   background: color-mix(in srgb, var(--ink) 12%, transparent);
-}
-
-/* The space is the sidebar's title: the one large thing in the chrome. */
-.space-name {
-  height: 44px;
-  font-size: var(--type-head);
-  font-weight: 400;
-  letter-spacing: -0.025em;
-  color: var(--ink);
 }
 
 /* Colour belongs to the page. A site's mark is grey until its page is the one in front. */

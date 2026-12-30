@@ -372,7 +372,7 @@ function useWholeScreen() {
 
 function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
-  const [spaces, setSpaces] = useState<Space[]>([{ id: "home", name: "Home", tint: 0 }]);
+  const [spaces, setSpaces] = useState<Space[]>([{ id: "home", name: "", tint: 0 }]);
   const [spaceId, setSpaceId] = useState("home");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -860,6 +860,8 @@ function App() {
 
   const active = tabs.find(t => t.id === activeId) ?? null;
   const space = spaces.find(s => s.id === spaceId) ?? spaces[0];
+  // Unnamed spaces still need distinct destinations in menus and for screen readers.
+  const spaceLabel = (s: Space) => s.name || "Space " + (spaces.indexOf(s) + 1);
   const favs = tabs.filter(t => t.kind === "fav");
   const pins = tabs.filter(t => t.kind === "pin" && t.spaceId === spaceId);
   const today = tabs.filter(t => t.kind === "tab" && t.spaceId === spaceId);
@@ -908,7 +910,7 @@ function App() {
     const choice = await heldMenu([
       { id: "close", label: "Close " + picked.length + " tabs" },
       loose ? { id: "pin", label: "Pin " + picked.length + " tabs" } : { id: "unpin", label: "Unpin " + picked.length + " tabs" },
-      ...(state.current.spaces.length > 1 ? [{ separator: true }, ...state.current.spaces.filter(s => s.id !== state.current.spaceId).map(s => ({ id: "space:" + s.id, label: "Move to " + s.name }))] : []),
+      ...(state.current.spaces.length > 1 ? [{ separator: true }, ...state.current.spaces.filter(s => s.id !== state.current.spaceId).map(s => ({ id: "space:" + s.id, label: "Move to " + spaceLabel(s) }))] : []),
     ]);
     if (!choice) return;
     if (choice === "close") picked.forEach(t => closeTab(t.id));
@@ -1538,6 +1540,8 @@ function App() {
 
   function switchSpace(id: string) {
     if (id === state.current.spaceId) return;
+    // A swipe leaves the field focused. Save its draft while it still belongs to this space.
+    asideRef.current?.querySelector<HTMLInputElement>("input.space-name")?.blur();
     state.current.spaceId = id;
     setSpaceId(id);
     setHover(null);
@@ -1549,7 +1553,7 @@ function App() {
   }
 
   function addSpace() {
-    const made: Space = { id: newId(), name: "New space", tint: state.current.spaces.length % TINTS.length };
+    const made: Space = { id: newId(), name: "", tint: state.current.spaces.length % TINTS.length };
     setSpaces(list => [...list, made]);
     switchSpace(made.id);
     setRenaming(true);
@@ -1573,7 +1577,7 @@ function App() {
       const folder = await aer.pickFolder();
       if (folder) {
         setSpaces(list => list.map(s => (s.id === target.id ? { ...s, folder } : s)));
-        say("Terminals in " + target.name + " open in " + folder.split(/[\\/]/).pop());
+        say("Terminals in " + spaceLabel(target) + " open in " + folder.split(/[\\/]/).pop());
       }
     }
     if (choice === "no-folder") setSpaces(list => list.map(s => (s.id === target.id ? { ...s, folder: undefined } : s)));
@@ -1585,7 +1589,7 @@ function App() {
       setSpaces(list => list.map(s => (s.id === target.id ? { ...s, profile: !s.profile } : s)));
       const current = state.current.activeId;
       if (current && own.some(o => o.id === current)) setTimeout(() => activate(current), 80);
-      say(target.profile ? target.name + " now shares logins" : target.name + " now keeps its own logins");
+      say(spaceLabel(target) + (target.profile ? " now shares logins" : " now keeps its own logins"));
     }
     if (choice === "delete") {
       const rest = state.current.spaces.filter(s => s.id !== target.id);
@@ -1634,7 +1638,7 @@ function App() {
       ...(strayed(tab) ? [{ id: "home", label: "Back to pinned page" }, { id: "rehome", label: "Pin this page instead" }] : []),
       { id: "duplicate", label: "Duplicate" },
       { id: "copy", label: "Copy link" },
-      ...(tab.kind !== "fav" ? state.current.spaces.filter(s => s.id !== tab.spaceId).map(s => ({ id: "space:" + s.id, label: "Move to " + s.name })) : []),
+      ...(tab.kind !== "fav" ? state.current.spaces.filter(s => s.id !== tab.spaceId).map(s => ({ id: "space:" + s.id, label: "Move to " + spaceLabel(s) })) : []),
       { separator: true },
       { id: "close", label: tab.kind === "tab" ? "Close" : "Put to sleep" },
     ]);
@@ -3109,7 +3113,7 @@ function App() {
           <input
             class="space-name"
             aria-label="Space name"
-            value={space.name}
+            defaultValue={space.name}
             ref={el => {
               if (el && document.activeElement !== el) {
                 el.focus();
@@ -3117,16 +3121,19 @@ function App() {
               }
             }}
             onBlur={e => {
-              const name = (e.target as HTMLInputElement).value.trim() || space.name;
+              const name = e.currentTarget.value.trim();
               setSpaces(list => list.map(s => (s.id === space.id ? { ...s, name } : s)));
               setRenaming(false);
             }}
-            onKeyDown={e => (e.key === "Enter" || e.key === "Escape") && (e.target as HTMLInputElement).blur()}
+            onKeyDown={e => {
+              if (e.key === "Escape") e.currentTarget.value = space.name;
+              if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+            }}
           />
-        ) : (
+        ) : space.name && (
           <button class="space-name" onDblClick={() => setRenaming(true)} onContextMenu={() => spaceMenu(space)}>
             {space.icon && <Glyph name={space.icon} />}
-            {space.name}
+            <span>{space.name}</span>
           </button>
         )}
         {(favs.length > 0 || drag) && (
@@ -3252,7 +3259,7 @@ function App() {
 
         <div class="spaces">
           {spaces.map(s => (
-            <button key={s.id} class={"space-dot" + (s.id === spaceId ? " current" : "")} title={s.name} aria-label={"Space: " + s.name} onClick={() => switchSpace(s.id)} onContextMenu={() => spaceMenu(s)}>
+            <button key={s.id} class={"space-dot" + (s.id === spaceId ? " current" : "")} title={spaceLabel(s)} aria-label={s.name ? "Space: " + s.name : spaceLabel(s)} onClick={() => switchSpace(s.id)} onContextMenu={() => spaceMenu(s)}>
               {s.icon && ICONS[s.icon] ? <Glyph name={s.icon} /> : <span style={{ background: skyOf(s) }} />}
             </button>
           ))}

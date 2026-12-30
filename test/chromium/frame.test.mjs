@@ -36,6 +36,13 @@ async function setting(label, value) {
   await inShell(`document.querySelector(".settings").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
   await until("the settings to go", () => inShell(`!document.querySelector(".settings")`));
 }
+async function choose(selector, label) {
+  const at = await aer.hover(selector);
+  await aer.shell.click(at.x, at.y, "right");
+  await until("the menu", () => inShell(`!!document.querySelector(".menu-layer button")`));
+  await inShell(`[...document.querySelectorAll(".menu-layer button")].find(b => b.innerText === ${quoted(label)}).click()`);
+  await until("the menu to close", () => inShell(`!document.querySelector(".menu-layer")`));
+}
 async function callOut() {
   await inShell(`document.querySelector(".edge").dispatchEvent(new MouseEvent("mouseenter"))`);
   await until("the sidebar over the page", () => is("peek"));
@@ -79,12 +86,61 @@ test("of a long name the end stays in sight, which is the part that says whose i
   assert.ok(Math.abs(name.right - room.right) <= 1, `it ends ${name.right - room.right} past what can be seen`);
 });
 
+test("a space takes no room for a name until given one, and can be cleared again", async () => {
+  assert.equal(await box(".space-name"), undefined);
+  const rename = async (name, key = "Enter") => {
+    await choose(".space-dot.current", "Rename");
+    await until("the name to have the keyboard", () => inShell(`document.activeElement.matches("input.space-name")`));
+    await inShell(`document.activeElement.value = ${quoted(name)}`);
+    await aer.shell.key(key, key, key === "Enter" ? 13 : 27);
+    await until("editing to end", () => inShell(`!document.querySelector("input.space-name")`));
+  };
+  await rename("  Home  ");
+  assert.ok((await box("button.space-name")).height <= 26);
+  await until("the name to be saved", async () => (await inShell("aer.loadSession()"))?.spaces[0].name === "Home");
+  await rename("", "Escape");
+  assert.equal(await inShell(`document.querySelector(".space-name").textContent`), "Home");
+  await rename("   ");
+  assert.equal(await box(".space-name"), undefined);
+  await until("the name to be saved empty", async () => (await inShell("aer.loadSession()"))?.spaces[0].name === "");
+});
+
+test("swiping away while naming a new space leaves the name with that space", async () => {
+  await aer.press('[aria-label="New space"]');
+  await until("the new space's empty field", () => inShell(`document.activeElement.matches("input.space-name") && document.activeElement.value === ""`));
+  await aer.shell.type("Work");
+  await inShell(`document.querySelector(".sidebar").dispatchEvent(new WheelEvent("wheel", { deltaX: -100, bubbles: true }))`);
+  await until("the first space", () => box(".space-dot:first-child.current"));
+  assert.equal(await box(".space-name"), undefined);
+  assert.equal(await inShell(`document.querySelector(".space-dot:nth-child(2)").title`), "Work");
+  await choose(".space-dot:nth-child(2)", "Delete space");
+});
+
+test("favourites fill each row equally, up to three across", async () => {
+  const added = [];
+  for (let n = 1; n <= 5; n++) {
+    const id = await aer.openTab("https://plain.example/fav/" + n, true);
+    added.push(id);
+    await choose(`.tab[data-id="${id}"] .tab-name`, "Add to favourites");
+    await until("the favourite", () => box(`.fav[data-id="${id}"]`));
+    const tiles = await inShell(`[...document.querySelectorAll(".fav")].map(b => ({ row: b.offsetTop, x: b.offsetLeft, width: b.offsetWidth }))`);
+    const rows = Object.values(Object.groupBy(tiles, tile => tile.row));
+    assert.deepEqual(rows.map(row => row.length), n <= 3 ? [n] : [3, n - 3]);
+    const width = (await box(".favs")).width;
+    for (const row of rows) {
+      assert.ok(row.every(tile => Math.abs(tile.width - row[0].width) <= 1));
+      assert.ok(Math.abs(row.at(-1).x + row.at(-1).width - row[0].x - width) <= 1);
+    }
+  }
+  for (const id of added) {
+    await choose(`.fav[data-id="${id}"]`, "Remove from favourites");
+    await inShell(`document.querySelector('.tab[data-id="${id}"] .tab-close').click()`);
+  }
+});
+
 test("the favourite one is on stands out from the paper, with its shadow down to the right", async () => {
   await aer.pressTab(ids.plain);
-  const at = await aer.hover(`.tab[data-id="${ids.plain}"] .tab-name`);
-  await aer.shell.click(at.x, at.y, "right");
-  await until("the menu", () => inShell(`!!document.querySelector(".menu-layer button")`));
-  await inShell(`[...document.querySelectorAll(".menu-layer button")].find(b => b.innerText === "Add to favourites").click()`);
+  await choose(`.tab[data-id="${ids.plain}"] .tab-name`, "Add to favourites");
   await until("the favourite", () => inShell(`!!document.querySelector(".fav.current")`));
   const { border, shadow } = await inShell(`(style => ({ border: style.borderTopWidth, shadow: style.boxShadow }))(getComputedStyle(document.querySelector(".fav.current")))`);
   assert.equal(border, "0px");
@@ -173,10 +229,7 @@ test("a hand that leaves the sidebar over the top of the window puts it away as 
 
 test("of two pages side by side both can be seen while the sidebar is out", { skip: STAND_IN && "ordinary Chrome shows one page at a time" }, async () => {
   await shortcut("toggle-sidebar");
-  const at = await aer.hover(`.tab[data-id="${ids.long}"] .tab-name`);
-  await aer.shell.click(at.x, at.y, "right");
-  await until("the menu", () => inShell(`!!document.querySelector(".menu-layer button")`));
-  await inShell(`[...document.querySelectorAll(".menu-layer button")].find(b => b.innerText === "Open in split view").click()`);
+  await choose(`.tab[data-id="${ids.long}"] .tab-name`, "Open in split view");
   await until("the second page", () => box(".page.other"));
   await shortcut("toggle-sidebar");
   await until("both to have the window", async () => (await box(".page.focus")).x === 6);

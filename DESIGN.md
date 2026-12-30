@@ -32,9 +32,9 @@ what it is, and what is worked often is there without unfolding anything.
   written in the computer's own typeface, white, in light weights, because it
   lies on a photograph.
 - Six sizes: `--type-mark` 11 for a mark or a count, `--type-quiet` 12 for a
-  second line, `--type` 13 for what is read, `--type-field` 15 for a field to
-  write in, `--type-head` 22 for a heading, `--type-name` 34 for the name of a
-  space. A letter inside a tile is sized to its tile and is not one of these.
+  second line, `--type` 13 for what is read, `--type-field` 15 for a field or
+  a space's name, `--type-head` 22 for a heading, `--type-name` 34 for the Aer
+  wordmark on an empty page. A letter inside a tile is sized to its tile.
 - Three weights: 400 for what is read, 500 for a name and for what is pressed,
   600 for a letter standing in for a picture.
 - Sentence case everywhere. No capitals for emphasis, no underlines: a word
@@ -89,6 +89,8 @@ shoulder, from one direction for everything.
 ## Where things go
 
 - The sidebar holds where the person can go: favourites, tabs, spaces.
+- Only named spaces have a heading. Up to three favourites share each row
+  equally, including the last row.
 - At its foot stands what is under way: what plays, a call, a download, work
   an agent is doing. One row each; under the hand a card opens into what its
   row has no room for.
