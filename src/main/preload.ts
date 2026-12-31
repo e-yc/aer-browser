@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld("aer", {
   onTabWorking: on("tab:working"),
   onTabAttention: on("tab:attention"),
   fetchFavicon: (url: string) => ipcRenderer.invoke("favicon:fetch", url),
+  fetchLargeMark: (url: string, target?: string) => ipcRenderer.invoke("favicon:large", target ? { url, target } : url),
   onLoginOffer: on("login:offer"),
   answerLogin: (offer: string, ok: boolean) => ipcRenderer.send("login:answer", { offer, ok }),
   listLogins: () => ipcRenderer.invoke("logins:list"),

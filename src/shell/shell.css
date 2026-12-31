@@ -43,8 +43,10 @@
   /* The light comes in over the left shoulder. What stands up from the paper throws its
      shadow down to the right; what is cut into it has one along the edges next to the light. */
   --tile: rgba(255, 255, 255, 0.72);
-  --raised: 0 0 0 0.5px rgba(22, 25, 27, 0.07), 1px 1.5px 1.5px rgba(22, 25, 27, 0.13), 3px 4px 6px -1px rgba(22, 25, 27, 0.16), 6px 9px 14px -4px rgba(22, 25, 27, 0.18);
+  --raised: 1px 1.5px 1.5px rgba(22, 25, 27, 0.13), 3px 4px 6px -1px rgba(22, 25, 27, 0.16), 6px 9px 14px -4px rgba(22, 25, 27, 0.18);
   --rising: 1px 1.5px 2px rgba(22, 25, 27, 0.1), 2px 3px 6px -1px rgba(22, 25, 27, 0.1);
+  /* What is carried is higher above the paper than anything that lies on it, and its shadow falls farther. */
+  --carried: 2px 3px 3px rgba(22, 25, 27, 0.12), 6px 9px 12px -2px rgba(22, 25, 27, 0.18), 14px 20px 30px -8px rgba(22, 25, 27, 0.22);
   --hollow: rgba(22, 25, 27, 0.045);
   --sunk: inset 1px 1px 0 rgba(22, 25, 27, 0.08), inset 1px 2px 4px rgba(22, 25, 27, 0.1), inset -1px -1px 0 rgba(255, 255, 255, 0.6);
   font-family: "Instrument Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -400,7 +402,8 @@ button:disabled {
   border-radius: var(--radius-row);
 }
 
-.fav > .fav-icon {
+.fav > .fav-icon,
+.drag-ghost > .fav-icon {
   display: grid;
   place-items: center;
   width: 100%;
@@ -429,7 +432,9 @@ button:disabled {
 }
 
 .fav img,
-.fav .mark.letter {
+.fav .mark.letter,
+.drag-ghost.tile img,
+.drag-ghost.tile .mark.letter {
   position: relative;
   width: 20px;
   height: 20px;
@@ -532,8 +537,28 @@ input.space-name {
   background: var(--ink);
 }
 
-.lifted {
-  opacity: 0.3;
+/* What has been picked up leaves its place empty, drawn as any place a thing can be put. */
+.tab.lifted,
+.tab.lifted.current,
+.tab.lifted:hover,
+.fav.lifted,
+.fav.lifted.current {
+  background: none;
+  box-shadow: none;
+  border-color: transparent;
+  outline: 1px dashed var(--stroke);
+  outline-offset: -1px;
+  transform: none;
+}
+
+.lifted > * {
+  visibility: hidden;
+}
+
+/* Coming to rest, it passes over what lies between. */
+.settling {
+  position: relative;
+  z-index: 5;
 }
 
 /* The right-click menu: a small frosted pane, its rows outlined as they are pointed at. */
@@ -733,24 +758,48 @@ input.space-name {
   }
 }
 
+/* What is carried is the thing itself, off the paper: upright, with no line round it, and its shadow thrown
+   farther than that of anything lying there. A tile over the favourites, a row over the tabs. */
 .drag-ghost {
   position: fixed;
   z-index: 6;
-  height: 34px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 0 12px;
-  line-height: 32px;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   font-weight: 500;
-  border: 1px solid var(--stroke-strong);
   border-radius: var(--radius-row);
   background: rgba(255, 255, 255, 0.6);
   backdrop-filter: blur(18px) saturate(1.4);
-  box-shadow: 0 10px 28px -12px rgba(20, 40, 60, 0.35);
+  box-shadow: var(--carried);
   pointer-events: none;
-  rotate: -1.2deg;
   -webkit-app-region: no-drag;
+}
+
+.drag-ghost > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drag-ghost > .mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+}
+
+/* A tile carries its own ground with it, or what it passes over would show through its tint. */
+.drag-ghost.tile,
+.dark .drag-ghost.tile,
+.black .drag-ghost.tile {
+  justify-content: center;
+  padding: 0;
+  background: linear-gradient(var(--tile), var(--tile)), var(--ground);
+  backdrop-filter: none;
 }
 
 .tab {
@@ -1189,6 +1238,36 @@ input.space-name {
       color var(--quick) ease;
   }
 
+  .fav {
+    transition:
+      outline-color var(--quick) ease,
+      box-shadow var(--steady) ease,
+      opacity var(--steady) ease,
+      transform var(--slow) var(--settle);
+  }
+
+  /* What is picked up rises from where it lay, and is a little nearer for as long as it is carried. */
+  .drag-ghost {
+    scale: 1.03;
+    transition:
+      width var(--quick) ease,
+      height var(--quick) ease,
+      scale var(--quick) var(--settle),
+      box-shadow var(--quick) ease;
+
+    @starting-style {
+      scale: 1;
+      box-shadow: none;
+    }
+  }
+
+  /* A favourite was pressed a little into the paper by the hand that picks it up. */
+  .drag-ghost.tile {
+    @starting-style {
+      scale: 0.97;
+    }
+  }
+
   /* Anything pressed gives a little. */
   .nav button:active:not(:disabled),
   .caption button:active,
@@ -1289,8 +1368,9 @@ input.space-name {
   --stroke: rgba(233, 234, 236, 0.16);
   --stroke-strong: rgba(233, 234, 236, 0.58);
   --tile: rgba(255, 255, 255, 0.1);
-  --raised: inset 1px 1px 0 -0.5px rgba(255, 255, 255, 0.16), 1px 1.5px 2px rgba(0, 0, 0, 0.45), 3px 4px 7px -1px rgba(0, 0, 0, 0.45), 6px 9px 16px -4px rgba(0, 0, 0, 0.55);
+  --raised: 1px 1.5px 2px rgba(0, 0, 0, 0.5), 3px 4px 7px -1px rgba(0, 0, 0, 0.5), 6px 9px 16px -4px rgba(0, 0, 0, 0.6);
   --rising: 1px 1.5px 2px rgba(0, 0, 0, 0.35), 2px 3px 7px -1px rgba(0, 0, 0, 0.35);
+  --carried: 2px 3px 4px rgba(0, 0, 0, 0.4), 6px 9px 14px -2px rgba(0, 0, 0, 0.45), 14px 20px 32px -8px rgba(0, 0, 0, 0.5);
   --hollow: rgba(0, 0, 0, 0.2);
   --sunk: inset 1px 1px 0 rgba(0, 0, 0, 0.24), inset 1px 2px 5px rgba(0, 0, 0, 0.3), inset -1px -1px 0 rgba(255, 255, 255, 0.055);
 }
@@ -1324,7 +1404,6 @@ input.space-name {
 
 .dark .drag-ghost {
   background: oklch(from var(--sky) 0.33 calc(c * 0.7) h / 0.8);
-  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.8);
 }
 
 .dark .bar-layer {
@@ -2944,10 +3023,15 @@ browser-action-list::part(action):hover {
   border-color: var(--stroke);
 }
 
-/* The favourite in front stands up from the paper, and one that is pointed at begins to. */
-.fav:hover {
-  background: color-mix(in srgb, var(--tile) 55%, transparent);
-  box-shadow: var(--rising);
+/* Under the hand a favourite gets the thin outline everything gets. Only the one in front stands up from the
+   paper, and it says so with its shadow alone. */
+.fav {
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+}
+
+.fav:hover:not(.current, .lifted, :focus-visible) {
+  outline-color: var(--stroke);
 }
 
 .fav.current {
@@ -2955,12 +3039,24 @@ browser-action-list::part(action):hover {
   box-shadow: var(--raised);
 }
 
-.fav.drop-before {
-  box-shadow: -4px 0 0 -2px var(--ink);
+/* Where a carried tab would land among the favourites: a line standing in the gap, as between two tabs. */
+.fav.drop-before::before,
+.favs.at-end .fav:last-of-type::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ink);
 }
 
-.favs.at-end .fav:last-of-type {
-  box-shadow: 4px 0 0 -2px var(--ink);
+.fav.drop-before::before {
+  left: -3px;
+}
+
+.favs.at-end .fav:last-of-type::after {
+  right: -3px;
 }
 
 .mark.letter {

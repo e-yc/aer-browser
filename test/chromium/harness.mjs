@@ -48,9 +48,8 @@ export async function until(what, ask, ms = 10000) {
 // A one-pixel red PNG, so a page has a real icon for the sidebar to show.
 const ICON = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
-// A square of one colour as a PNG, big enough to pass for a song's artwork.
-export function square(red, green, blue) {
-  const SIZE = 96;
+// A square of one colour as a PNG, big enough to pass for a song's artwork unless another size is asked for.
+export function square(red, green, blue, SIZE = 96) {
   const part = (name, data) => {
     const body = Buffer.concat([Buffer.from(name), data]);
     const length = Buffer.alloc(4);

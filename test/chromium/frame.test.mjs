@@ -18,6 +18,14 @@ const shortcut = name => inShell(`aerBridge.emit("shortcut", ${quoted(name)})`);
 const box = selector => inShell(`(r => r && { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom })(document.querySelector(${quoted(selector)})?.getBoundingClientRect())`);
 const is = name => inShell(`document.querySelector(".window").classList.contains(${quoted(name)})`);
 const move = (x, y) => aer.shell.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+// The left button of the mouse: pressed, moved while it is held, and let go.
+const held = (type, x, y) => aer.shell.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+const middle = async selector => (r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))(await box(selector));
+// What is being carried, as it is drawn: a tile or a row, how it is turned, how large, and what it shows.
+const carried = () =>
+  inShell(`(ghost => ghost && (style => ({ tile: ghost.classList.contains("tile"), turned: style.rotate, width: ghost.offsetWidth, height: ghost.offsetHeight, left: ghost.offsetLeft, top: ghost.offsetTop, picture: ghost.querySelector("img")?.src ?? "", says: ghost.innerText.trim(), line: style.borderTopWidth + " " + style.outlineStyle, shadow: style.boxShadow }))(getComputedStyle(ghost)))(document.querySelector(".drag-ghost"))`);
+const favourites = () => inShell(`[...document.querySelectorAll(".fav")].map(tile => tile.dataset.id)`);
+const stillPicture = () => inShell(`!!document.querySelector(".page").style.backgroundImage`);
 // What is left of the window on each side of the page, all around.
 const around = () => inShell(`(r => [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom].map(n => Math.round(n * 10) / 10))(document.querySelector(".page").getBoundingClientRect())`);
 const size = target => target.eval("[innerWidth, innerHeight]");
@@ -175,6 +183,103 @@ test("the favourite one is on stands out from the paper, with its shadow down to
   const thrown = shadow.split(/,(?![^(]*\))/).map(one => one.replace(/(rgba?|color|oklab|oklch)\([^)]*\)/, "").match(/-?[\d.]+px/g).map(parseFloat));
   const under = thrown.filter(([right, down, soft]) => soft > 0 && (right || down));
   assert.ok(under.length && under.every(([right, down]) => right > 0 && down > 0), "it is thrown elsewhere: " + shadow);
+  // And it is a shadow alone: no line round the tile, and none of light along its edge.
+  assert.doesNotMatch(shadow, /inset/);
+  assert.ok(thrown.every(([right, down]) => right > 0 && down > 0), "there is a line round it: " + shadow);
+});
+
+test("under the hand a favourite gets the thin outline everything gets, and no shadow", async () => {
+  await choose(`.tab[data-id="${ids.notes}"] .tab-name`, "Add to favourites");
+  const other = `.fav[data-id="${ids.notes}"]`;
+  await until("the second favourite", () => box(other));
+  const look = () => inShell(`(style => ({ line: style.outlineStyle + " " + style.outlineWidth, clear: /, 0\\)$/.test(style.outlineColor), shadow: style.boxShadow, ground: style.backgroundColor }))(getComputedStyle(document.querySelector(${quoted(other)})))`);
+  await move(600, 500);
+  const rest = await until("it to be at rest", async () => (state => state.clear && state)(await look()));
+  assert.deepEqual([rest.line, rest.shadow], ["solid 1px", "none"]);
+  await aer.hover(other);
+  const pointed = await until("its outline", async () => (state => !state.clear && state)(await look()));
+  assert.deepEqual([pointed.line, pointed.shadow, pointed.ground], ["solid 1px", "none", rest.ground]);
+  await move(600, 500);
+});
+
+test("a favourite that is picked up is carried as itself, upright, and leaves its place empty", async () => {
+  const fav = `.fav[data-id="${ids.notes}"]`;
+  const [from, at, before] = [await box(fav), await middle(fav), await favourites()];
+  const shown = await inShell(`document.querySelector(${quoted(fav)} + " img, " + ${quoted(fav)} + " .mark")?.src ?? ""`);
+  await held("mousePressed", at.x, at.y);
+  await held("mouseMoved", at.x + 4, at.y + 3);
+  await held("mouseMoved", at.x + 9, at.y + 7);
+  const it = await until("what is carried", carried);
+  assert.equal(it.tile, true);
+  assert.equal(it.turned, "none");
+  assert.deepEqual([it.width, it.height], [Math.round(from.width), Math.round(from.height)]);
+  // It has left from where it lay, by as much as the hand has moved.
+  assert.ok(Math.abs(it.left - (from.x + 9)) <= 1 && Math.abs(it.top - (from.y + 7)) <= 1, "it is at " + [it.left, it.top]);
+  assert.equal(it.picture, shown);
+  assert.equal(it.line, "0px none");
+  assert.notEqual(it.shadow, "none");
+  // Where it lay there is an empty place, drawn as any place a thing can be put.
+  const place = await inShell(`(tile => ({ lifted: tile.classList.contains("lifted"), line: getComputedStyle(tile).outlineStyle, inside: getComputedStyle(tile.firstElementChild).visibility }))(document.querySelector(${quoted(fav)}))`);
+  assert.deepEqual(place, { lifted: true, line: "dashed", inside: "hidden" });
+  // Within the sidebar nothing lies over the page, which stays as it is.
+  assert.equal(await stillPicture(), false);
+  await held("mouseReleased", at.x + 9, at.y + 7);
+  await until("it to be put down", async () => !(await carried()));
+  assert.deepEqual(await favourites(), before);
+});
+
+test("carried out over the page it lies over a picture of it, and the page is live again once it is let go", { skip: STAND_IN && "ordinary Chrome has no page above the shell" }, async () => {
+  const fav = `.fav[data-id="${ids.notes}"]`;
+  const [at, over, before] = [await middle(fav), await middle(".page"), await favourites()];
+  await held("mousePressed", at.x, at.y);
+  await held("mouseMoved", at.x + 6, at.y);
+  await held("mouseMoved", over.x, over.y);
+  await until("the page to be a picture", stillPicture);
+  const it = await carried();
+  assert.equal(it.tile, true);
+  const room = await box(".page");
+  assert.ok(it.left > room.x && it.top > room.y && it.left + it.width < room.right && it.top + it.height < room.bottom, "it is not over the page");
+  // Let go there, it goes nowhere: back to where it lay.
+  await held("mouseReleased", over.x, over.y);
+  await until("it to be put down", async () => !(await carried()));
+  await until("the page to be live again", async () => !(await stillPicture()));
+  assert.deepEqual(await favourites(), before);
+});
+
+test("over the tabs it is a row with its name, and let go before another favourite it lies there", async () => {
+  const [fav, first] = [`.fav[data-id="${ids.notes}"]`, `.fav[data-id="${ids.plain}"]`];
+  const [at, tabs, before] = [await middle(fav), await middle(`.tab[data-id="${ids.long}"]`), await favourites()];
+  assert.deepEqual(before, [ids.plain, ids.notes]);
+  await held("mousePressed", at.x, at.y);
+  await held("mouseMoved", at.x, at.y + 6);
+  await held("mouseMoved", tabs.x, tabs.y);
+  const row = await until("it to be a row", async () => (it => it && !it.tile && it)(await carried()));
+  assert.equal(row.turned, "none");
+  assert.match(row.says, /Notes|notes\.example/);
+  // Back over the favourites it is a tile again, and the one it would lie before shows where.
+  const there = await box(first);
+  await held("mouseMoved", there.x + 6, there.y + there.height / 2);
+  await until("it to be a tile again", async () => (await carried())?.tile);
+  await until("where it would land", () => inShell(`document.querySelector(${quoted(first)}).classList.contains("drop-before")`));
+  await held("mouseReleased", there.x + 6, there.y + there.height / 2);
+  await until("it to lie first", async () => (await favourites())[0] === ids.notes);
+  assert.deepEqual(await favourites(), [ids.notes, ids.plain]);
+  await until("it to be put down", async () => !(await carried()));
+  await choose(fav, "Remove from favourites");
+});
+
+test("a favourite's tile shows its site's larger mark, taken through its page", { skip: STAND_IN && "the host is the one that asks" }, async () => {
+  web.site("marked.example", url =>
+    url.pathname === "/mark.png" ? { type: "image/png", body: square(20, 120, 200, 192) } : url.pathname === "/favicon.ico" ? { type: "image/png", body: square(20, 120, 200, 32) } : page("Marked", "", `<link rel="icon" sizes="192x192" href="/mark.png">`),
+  );
+  const id = await aer.openTab("https://marked.example/", true);
+  const [row, fav] = [`.tab[data-id="${id}"]`, `.fav[data-id="${id}"]`];
+  await choose(row + " .tab-name", "Add to favourites");
+  // As many dots as a tile can use, and no more than that is kept.
+  const mark = await until("its larger mark", () => inShell(`(img => img && img.naturalWidth > 64 && { width: img.width, dots: img.naturalWidth })(document.querySelector(${quoted(fav + " img")}))`));
+  assert.deepEqual(mark, { width: 20, dots: 128 });
+  await choose(fav, "Remove from favourites");
+  await inShell(`document.querySelector('${row} .tab-close').click()`);
 });
 
 test("with the sidebar put away the page has the window, but for the same margin all around", async () => {

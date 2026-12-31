@@ -59,13 +59,28 @@ Depth says something or it is not there. The light comes in over the left
 shoulder, from one direction for everything.
 
 - What matters most stands up from the paper and throws a soft shadow down to
-  the right (`--raised`, `--rising`): the favourite in front.
+  the right (`--raised`, `--rising`): the favourite in front. It is a shadow
+  and nothing else: no line round the thing, and none of light along its edge.
+- What is carried is higher still, and its shadow falls farthest
+  (`--carried`).
 - What is written into is cut into the paper (`--sunk`, `--hollow`): the
   address in the sidebar.
 - A video lifted out of its page leaves a hole there that shows the ground,
   and the window glides out of it and back into it.
 - No light along edges, no glow, no glass in the shell. Glass is for the page
   a new tab opens on, where a field lies on a photograph.
+
+## Carrying
+
+- A tab or a favourite that is picked up is carried as itself: a favourite's
+  tile for as long as it would land among the favourites, a row for as long as
+  it would land among the tabs. It is upright and has no line round it.
+- Where it lay there is an empty place, drawn dashed as any place a thing can
+  be put. Where it would land a line stands in the gap, unless that is where
+  it lay already. Nothing shifts under the hand.
+- The page is a layer above the shell. What is carried out over it lies over a
+  still picture of the page; within the sidebar the page stays live.
+- Let go, it glides to where it lies now, and what made room glides with it.
 
 ## Motion
 
@@ -93,6 +108,10 @@ shoulder, from one direction for everything.
   equally, including the last row.
 - Favourites keep their 20 px icons in full colour. A touch of each site's
   colour tints its tile, and the shadow shows which favourite is in front.
+  Under the hand a favourite gets the thin outline everything gets.
+- A tile shows its site's mark at its best: one drawn to any size, or a
+  picture of 64 dots or more, asked of the site once and kept. A tab's icon is
+  too coarse for a tile and stands in only until the site has answered.
 - At its foot stands what is under way: what plays, a call, a download, work
   an agent is doing. One row each; under the hand a card opens into what its
   row has no room for.

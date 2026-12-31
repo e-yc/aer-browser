@@ -35,6 +35,9 @@ type Tab = {
   url: string;
   title: string;
   favicon?: string;
+  mark?: string; // its site's mark at its best, for a favourite's tile, where it is shown larger than on a tab
+  markOf?: string; // the site that mark is of
+  markAt?: number; // and when it was fetched
   loaded?: boolean;
   canGoBack?: boolean;
   canGoForward?: boolean;
@@ -76,7 +79,9 @@ type Settings = {
   protectLess: string[]; // known ones the person took off
 };
 const DEFAULTS: Settings = { search: "google", archiveHours: 12, pip: true, corner: true, glance: true, block: true, little: true, sidebarWidth: 248, tabs: "side", side: "left", address: "top", cards: true, quietSites: [], pulls: true, pullsOpen: true, calendars: [], behind: "photo", sharp: false, unfinished: true, hiddenSites: [], protect: true, protectMore: [], protectLess: [] };
-type Drag = { id: string; label: string; x: number; y: number; width: number; drop: Drop | null };
+// What is being carried: the tab, whether it is shown as a favourite's tile or as a row, what its tile is tinted
+// with, where it is, and where it would land.
+type Drag = { id: string; tab: Tab; label: string; tile: boolean; tint?: Tint; x: number; y: number; width: number; height: number; drop: Drop | null };
 // What was under the pointer when the page was right-clicked.
 type PageMenu = { id: string; x: number; y: number; link: string; image: string; selection: string; editable: boolean; canCopy: boolean; canPaste: boolean; scroll: "aer" | "site" | "detected"; host: string; boosted: boolean };
 type Session = { tabs: Tab[]; activeId: string | null; spaces?: Space[]; spaceId?: string; theme?: Theme; split?: [string, string] | null; folders?: Folder[]; archived?: Archived[]; settings?: Partial<Settings>; pullsSeen?: Record<string, string>; floating?: Floating[] };
@@ -158,6 +163,7 @@ declare const aer: {
   listLogins(): Promise<{ id: string; host: string; user: string }[]>;
   removeLogin(id: string): Promise<{ id: string; host: string; user: string }[]>;
   fetchFavicon(url: string): Promise<string>;
+  fetchLargeMark(url: string, target?: string): Promise<string>;
   connectClaude(): Promise<string>;
   listWindows(): Promise<{ hwnd: string; title: string }[]>;
   onCramped(handler: (need: { id: string; width: number; height: number } | null) => void): () => void;
@@ -351,8 +357,33 @@ function favouriteColour(image: HTMLImageElement) {
   return { colour: `rgb(${r} ${g} ${b})`, tone };
 }
 
-function FavouriteIcon({ tab, onError }: { tab: Tab; onError: () => void }) {
-  const [accent, setAccent] = useState<ReturnType<typeof favouriteColour>>();
+// What a favourite's tile shows: its site's mark at its best, for as long as it stands on that site, and the
+// tab's own icon else.
+const tileMark = (tab: Tab) => (tab.mark && tab.markOf === hostOf(tab.url) ? tab.mark : tab.favicon);
+// A mark a site handed over, as a tile keeps it: nothing if it is no larger than a tab's icon, a drawing as it
+// is, and a picture made no larger than a tile can use, so that what is saved with the tabs stays small.
+async function markForTile(picture: string | undefined): Promise<string> {
+  if (!picture?.startsWith("data:image/")) return "";
+  if (picture.startsWith("data:image/svg+xml")) return picture.length < 140_000 ? picture : "";
+  const image = new Image();
+  image.src = picture;
+  await image.decode();
+  const [wide, tall] = [image.naturalWidth, image.naturalHeight];
+  if (Math.max(wide, tall) < 64) return "";
+  if (Math.max(wide, tall) <= 160 && picture.length < 60_000) return picture;
+  const sheet = document.createElement("canvas");
+  const scale = 128 / Math.max(wide, tall);
+  Object.assign(sheet, { width: Math.round(wide * scale), height: Math.round(tall * scale) });
+  const pen = sheet.getContext("2d")!;
+  pen.imageSmoothingQuality = "high";
+  pen.drawImage(image, 0, 0, sheet.width, sheet.height);
+  return sheet.toDataURL("image/png");
+}
+type Tint = ReturnType<typeof favouriteColour>;
+// first: the tint its tile had where it lay, for one that is being carried, so that it is itself from the first moment.
+function FavouriteIcon({ tab, onError, first }: { tab: Tab; onError: () => void; first?: Tint }) {
+  const [accent, setAccent] = useState<Tint>(first);
+  const shown = tileMark(tab);
   const wash = useRef<HTMLCanvasElement>(null);
   function loaded(image: HTMLImageElement) {
     // Electron can supply a remote URL. Draw it into one pixel without
@@ -368,8 +399,8 @@ function FavouriteIcon({ tab, onError }: { tab: Tab; onError: () => void }) {
   }
   return (
     <span class="fav-icon" data-tone={accent?.tone} style={{ "--accent": accent?.colour }}>
-      {tab.favicon && !tab.favicon.startsWith("data:") && <canvas ref={wash} width="1" height="1" aria-hidden="true" />}
-      {tab.favicon ? <img src={tab.favicon} alt="" draggable={false} onError={onError} onLoad={e => loaded(e.currentTarget)} /> : <LetterMark tab={tab} />}
+      {shown && !shown.startsWith("data:") && <canvas ref={wash} width="1" height="1" aria-hidden="true" />}
+      {shown ? <img src={shown} alt="" draggable={false} onError={onError} onLoad={e => loaded(e.currentTarget)} /> : <LetterMark tab={tab} />}
     </span>
   );
 }
@@ -813,14 +844,22 @@ function App() {
     });
   }
 
+  // What is carried is the thing itself: a favourite's tile for as long as it would land among the favourites,
+  // a row for as long as it would land among the tabs. It leaves from where it lay.
+  const dragFrozen = useRef(false); // the page is a still picture because something carried lies over it
+  // Where what was carried was let go, and where everything else in the sidebar lay just then.
+  const landing = useRef<{ id: string; x: number; y: number; lay: Map<string, DOMRect> } | null>(null);
   function grab(event: PointerEvent, tab: Tab) {
     if (event.button !== 0 || (event.target as Element).closest(".tab-close, .tab-act, .history, input")) return;
     const el = event.currentTarget as HTMLElement;
     const from = el.getBoundingClientRect();
     const x0 = event.clientX;
     const y0 = event.clientY;
-    const width = Math.max(from.width, 170);
+    const wasTile = tab.kind === "fav";
+    const icon = el.querySelector<HTMLElement>(".fav-icon");
+    const tint = icon?.style.getPropertyValue("--accent") ? ({ colour: icon.style.getPropertyValue("--accent"), tone: icon.dataset.tone } as Tint) : undefined;
     let moving = false;
+    let carried: Drag | null = null;
     const move = (e: PointerEvent) => {
       if (!moving && Math.hypot(e.clientX - x0, e.clientY - y0) < 5) return;
       if (!moving) {
@@ -830,7 +869,36 @@ function App() {
         setHover(null);
         el.setPointerCapture(e.pointerId);
       }
-      setDrag({ id: tab.id, label: labelOf(tab), x: Math.min(from.left, x0 - 24) + e.clientX - x0, y: from.top + e.clientY - y0, width, drop: dropAt(e.clientX, e.clientY, tab.id) });
+      const aside = asideRef.current!;
+      const drop = dropAt(e.clientX, e.clientY, tab.id);
+      const tile = (drop?.kind ?? tab.kind) === "fav";
+      let place: { x: number; y: number; width: number; height: number };
+      if (tile === wasTile) {
+        // As it lay: a tile exactly, a row by its own left end or by the hand, whichever is nearer.
+        place = wasTile
+          ? { x: from.left + e.clientX - x0, y: from.top + e.clientY - y0, width: from.width, height: from.height }
+          : { x: Math.min(from.left, x0 - 24) + e.clientX - x0, y: from.top + e.clientY - y0, width: Math.max(from.width, 170), height: from.height };
+      } else if (tile) {
+        // A row that would become a favourite is as large as the favourites are, under the hand.
+        const one = aside.querySelector<HTMLElement>(".fav:not(.lifted)");
+        const width = one?.offsetWidth ?? 72;
+        const height = one?.offsetHeight ?? 30;
+        place = { x: e.clientX - width / 2, y: e.clientY - height / 2, width, height };
+      } else {
+        // A favourite that would become a tab is a row, held near its left end.
+        const width = strip ? 170 : Math.max(170, aside.querySelector<HTMLElement>(".tabs")?.clientWidth ?? 0);
+        place = { x: e.clientX - 24, y: e.clientY - 17, width, height: 34 };
+      }
+      // The page is a native layer above everything the shell draws, so what is carried out over it is seen
+      // only over a still picture of it. Within the sidebar the page stays live.
+      const stage = document.querySelector(".stage")?.getBoundingClientRect();
+      const out = !!stage && place.x < stage.right && place.x + place.width > stage.left && place.y < stage.bottom && place.y + place.height > stage.top;
+      if (out && !dragFrozen.current && !state.current.bar && !peekFrozen.current && !stripFrozen.current && !glanceRef.current && !menuRef.current) {
+        dragFrozen.current = true;
+        void freeze(true);
+      }
+      carried = { id: tab.id, tab, label: labelOf(tab), tile, tint, ...place, drop };
+      setDrag(carried);
     };
     const end = (e: PointerEvent) => {
       window.removeEventListener("pointermove", move);
@@ -838,6 +906,8 @@ function App() {
       window.removeEventListener("pointercancel", end);
       if (!moving) return;
       const drop = e.type === "pointerup" ? dropAt(e.clientX, e.clientY, tab.id) : null;
+      // It comes to rest from where it was let go: in its new place, or back in the one it left.
+      landing.current = carried && { id: tab.id, x: carried.x, y: carried.y, lay: new Map([...asideRef.current!.querySelectorAll<HTMLElement>("[data-id]")].map(row => [row.dataset.id!, row.getBoundingClientRect()])) };
       setDrag(null);
       if (drop) moveTab(tab.id, drop);
       // The release is followed by a click, which must not also open the tab.
@@ -850,6 +920,33 @@ function App() {
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
   }
+  // Once the list is drawn again without what was carried, the tab glides from where it was let go to where it
+  // lies now, whatever made room for it glides to where it lies now, and only then does the live page come back.
+  useLayoutEffect(() => {
+    const from = landing.current;
+    if (!from || drag) return;
+    landing.current = null;
+    const back = () => {
+      if (!dragFrozen.current) return;
+      dragFrozen.current = false;
+      if (!state.current.bar && !peekFrozen.current && !stripFrozen.current) thaw();
+    };
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return back();
+    const glides: Promise<unknown>[] = [];
+    for (const row of asideRef.current?.querySelectorAll<HTMLElement>("[data-id]") ?? []) {
+      const to = row.getBoundingClientRect();
+      const was = row.dataset.id === from.id ? from : from.lay.get(row.dataset.id!);
+      if (!was || !to.width) continue;
+      const [dx, dy] = [was.x - to.x, was.y - to.y];
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      // The one that was carried passes over what lies between.
+      if (row.dataset.id === from.id) row.classList.add("settling");
+      const glide = row.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+      glides.push(glide.finished.catch(() => {}).then(() => row.classList.remove("settling")));
+    }
+    // A window that is not painting never finishes a glide: it is not waited for longer than it would take.
+    void Promise.race([Promise.all(glides), new Promise(done => setTimeout(done, 320))]).then(back);
+  });
   const pageRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLInputElement>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
@@ -913,6 +1010,8 @@ function App() {
   // Unnamed spaces still need distinct destinations in menus and for screen readers.
   const spaceLabel = (s: Space) => s.name || "Space " + (spaces.indexOf(s) + 1);
   const favs = tabs.filter(t => t.kind === "fav");
+  // A favourite carried over its own place would land where it lies already: there is nothing to show then.
+  const stays = !!drag && drag.tab.kind === "fav" && drag.drop?.kind === "fav" && (favs[favs.findIndex(t => t.id === drag.id) + 1]?.id ?? null) === drag.drop.beforeId;
   const pins = tabs.filter(t => t.kind === "pin" && t.spaceId === spaceId);
   const today = tabs.filter(t => t.kind === "tab" && t.spaceId === spaceId);
 
@@ -1478,6 +1577,29 @@ function App() {
       say("Pull requests can be turned on again in settings");
     }
   }
+
+  // A favourite's tile shows its site's mark larger than a tab does, so each favourite's site is asked for the
+  // best it has: once while its tab sleeps, through its page when that is open, and again when a month has gone
+  // by. Until it answers, and where it has nothing better, the tile shows the tab's own icon. A page that had
+  // nothing to say may not have been there yet: it is asked twice more, a while apart, as the tab goes on.
+  const markAsked = useRef(new Map<string, { times: number; at: number }>());
+  useEffect(() => {
+    if (!ready) return;
+    for (const tab of tabs) {
+      const host = tab.kind === "fav" && /^https?:/.test(tab.url) ? hostOf(tab.url) : "";
+      // Through its page only once the browser has said that it has come to rest: a tab that is only just back
+      // from the last time has no page yet, though it is counted as open.
+      const open = !!tab.loaded && tab.loading === false && !tab.protected;
+      const asked = host + (open ? " through its page" : "");
+      const before = markAsked.current.get(asked);
+      if (!host || (before && (!open || before.times >= 3 || Date.now() - before.at < 15_000)) || (tab.markOf === host && Date.now() - (tab.markAt ?? 0) < 30 * 24 * 3600 * 1000)) continue;
+      markAsked.current.set(asked, { times: (before?.times ?? 0) + 1, at: Date.now() });
+      void (async () => {
+        const mark = await markForTile(await aer.fetchLargeMark(tab.url, open ? tab.id : undefined));
+        if (mark) setTabs(list => list.map(t => (t.kind === "fav" && hostOf(t.url) === host ? { ...t, mark, markOf: host, markAt: Date.now() } : t)));
+      })().catch(() => {});
+    }
+  }, [tabs, ready]);
 
   // A tab that has never been opened here (an imported one) has no icon yet.
   // Each such site is asked for its icon once, one site at a time.
@@ -2440,7 +2562,7 @@ function App() {
   useEffect(() => {
     if (!ready) return;
     const timer = setTimeout(() => {
-      const kept = tabs.filter(t => !t.url.startsWith("aer://window")).map(({ id, kind, spaceId: sid, url, title, favicon, name, home, folder, seen, cwd, base, task, agent }) => ({ id, kind, spaceId: sid, url, title, favicon, name, home, folder, seen, cwd, base, task, agent }));
+      const kept = tabs.filter(t => !t.url.startsWith("aer://window")).map(({ id, kind, spaceId: sid, url, title, favicon, mark, markOf, markAt, name, home, folder, seen, cwd, base, task, agent }) => ({ id, kind, spaceId: sid, url, title, favicon, mark, markOf, markAt, name, home, folder, seen, cwd, base, task, agent }));
       aer.saveSession({ ...session, tabs: kept });
     }, 400);
     return () => clearTimeout(timer);
@@ -3187,12 +3309,12 @@ function App() {
           </button>
         )}
         {(favs.length > 0 || drag) && (
-          <div class={"favs" + (drag?.drop?.kind === "fav" ? " target" + (drag.drop.beforeId ? "" : " at-end") : "")}>
+          <div class={"favs" + (drag?.drop?.kind === "fav" ? " target" + (drag.drop.beforeId || stays ? "" : " at-end") : "")}>
             {favs.map(tab => (
               <button
                 key={tab.id}
                 data-id={tab.id}
-                class={"fav" + (tab.id === activeId ? " current" : "") + (drag?.id === tab.id ? " lifted" : "") + (drag?.drop?.kind === "fav" && drag.drop.beforeId === tab.id ? " drop-before" : "")}
+                class={"fav" + (tab.id === activeId ? " current" : "") + (drag?.id === tab.id ? " lifted" : "") + (drag?.drop?.kind === "fav" && drag.drop.beforeId === tab.id && !stays ? " drop-before" : "")}
                 title={labelOf(tab)}
                 aria-label={labelOf(tab)}
                 data-rest={tab.id}
@@ -3200,7 +3322,7 @@ function App() {
                 onClick={() => !dragging.current && activate(tab.id)}
                 onContextMenu={() => tabMenu(tab)}
               >
-                <FavouriteIcon key={tab.favicon} tab={tab} onError={() => patch(tab.id, { favicon: "" })} />
+                <FavouriteIcon key={tileMark(tab)} tab={tab} onError={() => patch(tab.id, tileMark(tab) === tab.mark ? { mark: undefined, markOf: undefined } : { favicon: "" })} />
                 {brief(sites.tagOf(tab, sites.reportOf(tab))) && <span class="fav-tag">{brief(sites.tagOf(tab, sites.reportOf(tab)))}</span>}
                 {stateOf(tab)}
               </button>
@@ -3344,8 +3466,9 @@ function App() {
         }}
       />
       {drag && (
-        <div class="drag-ghost" style={{ left: drag.x + "px", top: drag.y + "px", width: drag.width + "px" }}>
-          {drag.label}
+        <div class={"drag-ghost" + (drag.tile ? " tile" : "")} style={{ left: drag.x + "px", top: drag.y + "px", width: drag.width + "px", height: drag.height + "px" }}>
+          {drag.tile ? <FavouriteIcon key={tileMark(drag.tab)} tab={drag.tab} first={drag.tint} onError={() => {}} /> : drag.tab.favicon && <img class="mark" src={drag.tab.favicon} alt="" draggable={false} />}
+          {!drag.tile && <span>{drag.label}</span>}
         </div>
       )}
 

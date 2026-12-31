@@ -15,6 +15,7 @@
     "test:carry": "node --test test/carry.test.mjs",
     "test:updates": "node --test test/updates.test.mjs",
     "test:photo": "node --test test/photo.test.mjs",
+    "test:mark": "node --test test/mark.test.mjs",
     "test:begun": "node --test test/begun.test.mjs",
     "test:protected": "node --test test/protected.test.mjs",
     "test:chromium": "node --test --test-concurrency=1 --test-timeout=200000 test/chromium/aer.test.mjs test/chromium/host.test.mjs test/chromium/media.test.mjs test/chromium/cards.test.mjs test/chromium/frame.test.mjs test/chromium/newtab.test.mjs test/chromium/photo.test.mjs test/chromium/begun.test.mjs test/chromium/lift.test.mjs test/chromium/protected.test.mjs test/chromium/floating.test.mjs test/chromium/hole.test.mjs test/chromium/hover.test.mjs test/chromium/window.test.mjs test/chromium/builds.test.mjs test/chromium/ported.test.mjs",

@@ -16,6 +16,7 @@ import { recall, remember } from "./memory";
 import { TerminalActivity } from "./terminal-activity";
 import { arcSidebarFile, connectClaude, launcherName, readArc, userName, writeLauncher, ZAP_JS, PIP_OUT, PIP_BACK } from "./work";
 import { photographs } from "./photo";
+import { largeMark } from "./mark";
 import { begun } from "./begun";
 import { execFile, execFileSync } from "node:child_process";
 
@@ -1533,6 +1534,8 @@ function registerBridge() {
   ipcMain.handle("history:top", () => topSites());
   ipcMain.handle("user:name", () => userName());
   const photos = photographs(path.join(app.getPath("userData"), "photos"));
+  // A site's mark at its best, for a favourite's tile.
+  ipcMain.handle("favicon:large", (_e, asked: string | { url: string }) => largeMark(typeof asked === "string" ? asked : asked.url, (address, how) => net.fetch(address, how)));
   ipcMain.handle("photo:get", (_e, asked?: { have?: string; another?: boolean }) => photos.of({ have: asked?.have, another: !!asked?.another }));
   // What was begun and left before its end. This build has no program of its own in the pages:
   // a thing opened again is put at its place by the shell, through the buttons its site offers.

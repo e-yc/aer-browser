@@ -9,7 +9,7 @@ declare const chrome: { send: (name: string, args: unknown[]) => void };
 type Listener = (event: unknown, payload: any) => void;
 const waiting = new Map<number, { channel: string; done: (value: any) => void }>();
 const LISTS = new Set(["agents:list", "logins:list", "logins:remove", "extensions:list", "extensions:remove", "windows:list", "history:search", "history:recent"]);
-const HOSTED = /^(agent:|term:|task:|arc:|boost:|update:|site:|hole:|begun:|agents:list$|folder:pick$|mcp:connect$|favicon:fetch$|user:name$|photo:get$)/;
+const HOSTED = /^(agent:|term:|task:|arc:|boost:|update:|site:|hole:|begun:|agents:list$|folder:pick$|mcp:connect$|favicon:(fetch|large)$|user:name$|photo:get$)/;
 // Where the last right-click on a page was, for hiding the element there.
 let menuAt = { id: "", x: 0, y: 0 };
 const listeners = new Map<string, Set<Listener>>();
@@ -157,6 +157,8 @@ const post = (id: number, channel: string, payload: unknown) => {
     const host = (window as any).aerHost as ((message: string) => void) | undefined;
     if (channel === "site:act") payload = { ...(payload as object), target: targetOf.get((payload as { id: string }).id) ?? "" };
     if (channel === "site:look") payload = (payload && targetOf.get(payload as string)) ?? null;
+    // A favourite's page is known to the shell by its tab and to the host by the browser's name for it.
+    if (channel === "favicon:large" && payload && typeof payload === "object") payload = { ...(payload as object), target: targetOf.get((payload as { target: string }).target) ?? "" };
     if (!host) return void (id ? queueMicrotask(() => (window as any).aerBridge.reply(id, null)) : unheard.set(channel, payload === undefined ? null : payload));
     if (channel === "agent:send") payload = { ...(payload as object), target: targetOf.get((payload as { tab: string }).tab) ?? null };
     return host(JSON.stringify({ id, channel, payload: payload === undefined ? null : payload }));

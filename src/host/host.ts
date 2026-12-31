@@ -34,6 +34,7 @@ import { ownCopy } from "./shell-copy";
 import { dataDir, sayGone, sayRunning, startAgain } from "./update";
 import { asFromTerminal, forOthers, launcherName, writeLauncher, arcSidebarFile, readArc, connectClaude, createTask, diffOf, fetchFavicon, removeTask, userName, ZAP_JS } from "../main/work";
 import { photographs } from "../main/photo";
+import { asMark, largeMark, rankMarks, type Link } from "../main/mark";
 
 const WINDOWS = process.platform === "win32";
 const MAC = process.platform === "darwin";
@@ -247,6 +248,49 @@ const evaluate = async (page: Page, expression: string) => {
   if (done.exceptionDetails) throw new Error(done.exceptionDetails.exception?.description ?? done.exceptionDetails.text);
   return done.result.value;
 };
+
+const hostOf = (address: string) => {
+  try {
+    return new URL(address).hostname;
+  } catch {
+    return "";
+  }
+};
+
+// A site's mark at its best by way of a page that is open on it. The page says which marks it names once its
+// scripts have run, and the browser fetches the picture as itself, with what the page may send: a site that
+// turns the host away lets its own page in.
+async function markThrough(page: Page): Promise<string> {
+  if (!/^https?:/.test(page.url)) return "";
+  const links = (await evaluate(
+    page,
+    `(async () => {
+      for (let turn = 0; turn < 40 && document.readyState !== "complete"; turn++) await new Promise(done => setTimeout(done, 200));
+      return [...document.querySelectorAll("link[rel][href]")].map(link => ({ rel: link.rel, href: link.href, sizes: link.getAttribute("sizes") || "", type: link.type || "" }));
+    })()`,
+  )) as Link[];
+  const frame = (await cdp("Page.getFrameTree", {}, page.session)).frameTree.frame.id;
+  for (const { address } of rankMarks(links, page.url)) {
+    const { resource } = await cdp("Network.loadNetworkResource", { frameId: frame, url: address, options: { disableCache: false, includeCredentials: true } }, page.session).catch(() => ({ resource: null }));
+    if (!resource?.success || !resource.stream) continue;
+    const parts: Buffer[] = [];
+    try {
+      // Never more than a tile's picture may weigh, and a little: the rest of a heavier one is not waited for.
+      for (let read = 0; read < 500_000; ) {
+        const part = await cdp("IO.read", { handle: resource.stream, size: 131072 }, page.session);
+        const bytes = Buffer.from(part.data ?? "", part.base64Encoded ? "base64" : "utf8");
+        parts.push(bytes);
+        read += bytes.length;
+        if (part.eof || !bytes.length) break;
+      }
+    } finally {
+      void cdp("IO.close", { handle: resource.stream }, page.session).catch(() => {});
+    }
+    const mark = asMark(Buffer.concat(parts));
+    if (mark) return mark;
+  }
+  return "";
+}
 
 // A page out of sight stands still: it draws nothing, and neither a key nor a
 // press gets to it. For whoever works in one, or looks at a picture of it, it
@@ -1044,6 +1088,14 @@ async function fromShell(channel: string, payload: any): Promise<unknown> {
   if (channel === "task:create") return createTask(String(payload.repo), String(payload.name));
   if (channel === "task:remove") return removeTask(String(payload.repo), String(payload.dir));
   if (channel === "favicon:fetch") return fetchFavicon(String(payload));
+  if (channel === "favicon:large") {
+    // The page that is open on the site is asked first, and the site's front page where there is none or it has nothing.
+    const url = String(typeof payload === "string" ? payload : (payload?.url ?? ""));
+    const page = typeof payload === "object" && payload?.target ? pages.get(String(payload.target)) : undefined;
+    // A tab only just opened is not on its site yet: it is given a moment to get there.
+    for (let turn = 0; page && turn < 40 && hostOf(page.url) !== hostOf(url); turn++) await new Promise(done => setTimeout(done, 200));
+    return (page && hostOf(page.url) === hostOf(url) && (await markThrough(page).catch(() => ""))) || largeMark(url);
+  }
   if (channel === "user:name") return userName();
   if (channel === "photo:get") return photos.of({ have: payload?.have ? String(payload.have) : undefined, another: !!payload?.another });
   if (channel === "begun:list") return unfinished.all();
